@@ -1,0 +1,61 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { CATALOG, NOTATION_DOC } from './catalog.ts'
+import { InputError, MIME, render } from './engine.ts'
+
+function json(res: ServerResponse, status: number, value: unknown) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(value, null, 2))
+}
+
+async function readBody(req: IncomingMessage) {
+  const chunks: Buffer[] = []
+  let length = 0
+  for await (const chunk of req) {
+    length += chunk.length
+    if (length > 2 * 1024 * 1024) throw new InputError('请求体超过 2 MiB')
+    chunks.push(chunk)
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString()) as unknown }
+  catch { throw new InputError('请求体不是有效的 JSON') }
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse) {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  const { pathname, searchParams } = new URL(req.url || '/', 'http://127.0.0.1')
+  if (req.method === 'GET' && pathname === '/health') return json(res, 200, { ok: true, service: 'se-diagram-api' })
+  if (req.method === 'GET' && pathname === '/') return json(res, 200, {
+    catalog: 'GET /api/v1/catalog', render: 'POST /api/v1/render', sample: '/api/v1/examples/flowchart.png',
+    formats: Object.keys(MIME), example: CATALOG.flowchart.example,
+  })
+  if (req.method === 'GET' && pathname === '/api/v1/catalog') {
+    return json(res, 200, { types: Object.values(CATALOG), erNotations: NOTATION_DOC, formats: Object.keys(MIME) })
+  }
+  let input: unknown
+  const example = pathname.match(/^\/api\/v1\/examples\/(\w+)\.(\w+)$/)
+  if (req.method === 'GET' && example && Object.hasOwn(CATALOG, example[1])) {
+    input = { ...CATALOG[example[1] as keyof typeof CATALOG].example, format: example[2], notation: searchParams.get('notation') ?? 'chen' }
+  } else if (pathname === '/api/v1/render') {
+    if (req.method !== 'POST') return json(res, 405, { error: '请使用 POST' })
+    if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
+      return json(res, 415, { error: '需要 Content-Type: application/json' })
+    input = await readBody(req)
+  } else return json(res, 404, { error: '接口不存在' })
+  const { data, mime, filename } = await render(input)
+  const disposition = mime.startsWith('image/') ? 'inline' : 'attachment'
+  res.writeHead(200, {
+    'Content-Type': mime, 'Content-Length': data.length,
+    'Content-Disposition': `${disposition}; filename="${filename}"`,
+  })
+  res.end(data)
+}
+
+export function createApi() {
+  return createServer((req, res) => {
+    handle(req, res).catch(error => {
+      if (error instanceof InputError) return json(res, 400, { error: error.message })
+      console.error(error)
+      json(res, 500, { error: '生成图表失败，请检查服务日志' })
+    })
+  })
+}

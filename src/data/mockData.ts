@@ -607,7 +607,7 @@ export const activitySystemJson: string = JSON.stringify(
     ],
     edges: [
       { id: 'f1', source: 'a_start', target: 'a_submit' },
-      { id: 'f3', source: 'a_start', target: 'a_check', data: { guard: '提交后' } },
+      { id: 'f3', source: 'a_submit', target: 'a_check' },
       { id: 'f4', source: 'a_check', target: 'a_assign', data: { guard: '是' } },
       { id: 'f5', source: 'a_check', target: 'a_paid', data: { guard: '否' } },
       { id: 'f6', source: 'a_assign', target: 'a_visit' },

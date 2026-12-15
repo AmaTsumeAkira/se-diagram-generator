@@ -1,5 +1,6 @@
+import { parseMermaidActivity, splitMermaidEdgeLine } from '../src/utils/mermaidActivity.ts'
 import assert from 'node:assert/strict'
-import { renderSvg } from './engine.ts'
+import { render, renderSvg } from './engine.ts'
 import { flowchartSampleJson } from '../src/data/mockData.ts'
 
 // The longer rejection path must not steal the affirmative branch's main axis.
@@ -45,3 +46,37 @@ const returnPath = sampleSvg.match(/data-from="login_error" data-to="login_input
 assert.ok(returnPath)
 assert.equal((returnPath[1].match(/ L /g) || []).length, 2, 'Retry must have only one bend')
 console.log('PASS affirmative main axis, retry loop, horizontal error branch, and compact return path')
+
+const login = `flowchart TD
+    A[开始] --> B[输入账号密码]
+    B --> C{格式校验通过?}
+    C -- 否 --> B
+    C -- 是 --> D{账号密码正确?}
+    D -- 是 --> E[登录成功]
+    D -- 否 --> F[提示登录失败]
+    E --> G[结束]
+    F --> G`
+const pasted = login.replaceAll('\n ', '\\\n&#x20;')
+for (const text of [login, pasted, pasted.replaceAll('\n', '\r\n'), login.replace(/-- (是|否) -->/g, '-->|$1|')]) {
+  const flow = parseMermaidActivity(text)
+  assert.ok(flow)
+  assert.deepEqual(flow.nodes.map(n => n.nodeType), ['start', 'action', 'decision', 'decision', 'action', 'action', 'end'])
+  const index = (id: string) => flow.nodes.findIndex(n => n.id === id)
+  assert.deepEqual(flow.edges.map(e => [index(e.source), index(e.target), e.guard ?? '']), [
+    [0, 1, ''], [1, 2, ''], [2, 1, '否'], [2, 3, '是'], [3, 4, '是'], [3, 5, '否'], [4, 6, ''], [5, 6, ''],
+  ])
+}
+assert.deepEqual(splitMermaidEdgeLine('A[显示 --> 符号] -- 校验失败 --> B -->|通过| C'), {
+  parts: ['A[显示 --> 符号]', 'B', 'C'], guards: ['校验失败', '通过'],
+})
+assert.equal(parseMermaidActivity('flowchart TD\nA --> B\nB -- 否 -->'), null)
+assert.equal(parseMermaidActivity('flowchart TD\nA[开始审核] --> B[结束] --> C')?.nodes[1].nodeType, 'action')
+const imported = (await render({ mermaid: pasted, format: 'svg' })).data.toString()
+assert.match(imported, /flow-shape flow-start/)
+assert.match(imported, /flow-shape flow-end/)
+assert.equal(imported.match(/<path class="flow-edge/g)?.length, 8)
+const retry = imported.match(/flow-edge-back"[^>]* d="M ([\d.-]+) [\d.-]+ L ([\d.-]+)/)
+assert.ok(retry && Math.abs(Number(retry[1]) - Number(retry[2])) <= 40)
+const merge = imported.match(/flow-edge-merge"[^>]* d="([^"]+)"/)
+assert.ok(merge && merge[1].split(' L ').length === 3)
+console.log('PASS copied Mermaid, both condition styles, terminal shapes, local retry and separate end ports')

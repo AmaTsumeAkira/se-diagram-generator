@@ -1,0 +1,40 @@
+import { useEffect, useState } from 'react'
+import type { DiagramConfig } from '../types/diagram'
+import { needsErLayout } from '../utils/erPlacement'
+
+const cache = new WeakMap<DiagramConfig, DiagramConfig>()
+type Result = { source: DiagramConfig; config: DiagramConfig; error?: string }
+
+export function useErElkLayout(source: DiagramConfig, enabled: boolean) {
+  const [result, setResult] = useState<Result | null>(null)
+  const run = enabled && needsErLayout(source.nodes)
+  useEffect(() => {
+    if (!run || cache.has(source)) return
+    let worker: Worker | undefined
+    let stopped = false
+    const timer = window.setTimeout(() => finish({ error: 'Layout timed out' }), 30000)
+    function stop() {
+      stopped = true
+      window.clearTimeout(timer)
+      worker?.terminate()
+    }
+    function finish({ config, error }: { config?: DiagramConfig; error?: string }) {
+      if (stopped) return
+      stop()
+      if (config) cache.set(source, config)
+      setResult({ source, config: config ?? source, error })
+    }
+    try {
+      worker = new Worker(new URL('../utils/erLayout.worker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = event => finish(event.data)
+      worker.onerror = event => finish({ error: event.message || 'Layout failed' })
+      worker.postMessage(source)
+    } catch (error) {
+      queueMicrotask(() => finish({ error: String(error) }))
+    }
+    return stop
+  }, [source, run])
+  const current = run && result?.source === source ? result : null
+  const cached = run ? cache.get(source) : undefined
+  return { config: cached ?? current?.config ?? source, pending: run && !cached && !current, error: current?.error }
+}

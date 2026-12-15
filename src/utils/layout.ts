@@ -445,3 +445,37 @@ export function layeredLayoutOf(
   }
   return pos
 }
+
+// Size deployment nodes before routing so intermediate nodes and technology
+// captions are obstacles, even when the input order is unrelated to the topology.
+export function deploymentLayout(nodes: Node<DiagramNodeData>[], edges: Edge[]) {
+  const graph = new dagre.graphlib.Graph({ multigraph: true })
+  graph.setGraph({ rankdir: 'LR', ranksep: 72, nodesep: 54, marginx: 36, marginy: 36 })
+  const widthOf = (text: string, size: number) =>
+    [...text].reduce((w, ch) => w + size * (ch.charCodeAt(0) > 127 ? 1 : 0.62), 0)
+  const ids = new Map(nodes.map((node, i) => [node.id, 'n' + i]))
+  for (const node of nodes) {
+    const width = Math.ceil(Math.max(150, widthOf(node.data.label, 12) + 32, widthOf(String(node.data.technology || ''), 10) + 28))
+    graph.setNode(ids.get(node.id)!, { width, height: 90 })
+  }
+  const links = edges.flatMap((edge, i) => {
+    const v = ids.get(edge.source), w = ids.get(edge.target)
+    if (!v || !w) return []
+    const label = String(edge.label || edge.data?.label || '')
+    const key = { v, w, name: 'e' + i }
+    graph.setEdge(key, { labelpos: 'c', width: label ? widthOf(label, 11) + 12 : 0, height: label ? 20 : 0 })
+    return [{ edge, key, label }]
+  })
+  if (nodes.length) dagre.layout(graph)
+  return {
+    nodes: nodes.map(node => {
+      const { x, y, width, height } = graph.node(ids.get(node.id)!)
+      return { node, x: x - width / 2, y: y - height / 2, w: width, h: height }
+    }),
+    links: links.map(({ edge, key, label }) => {
+      const route = graph.edge(key)
+      return { edge, label, points: route.points, x: Number(route.x), y: Number(route.y) }
+    }),
+    width: graph.graph().width || 400, height: graph.graph().height || 300,
+  }
+}

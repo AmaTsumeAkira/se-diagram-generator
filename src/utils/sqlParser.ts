@@ -1,3 +1,4 @@
+import { fieldsFromTable } from './erFields'
 // ====== SQL DDL Parser for ER Diagram Generation ======
 //
 // 不依赖 AI 的实体 / 关系识别。
@@ -12,7 +13,7 @@
 //   · 同表多个外键不再被折叠
 // 命名与联系动词的推断见 utils/sqlNaming.ts（注释优先，其次内置词表，未命中保留原文）。
 
-import { resolveRelationLabel, resolveTableLabel } from './sqlNaming'
+import { resolveRelationLabel, resolveTableLabel, resolveSelfReferenceRoles } from './sqlNaming'
 
 export interface SqlColumn {
   name: string
@@ -62,6 +63,8 @@ export interface ERRelationship {
   label: string
   sourceTable: string
   targetTable: string
+  sourceRole?: string
+  targetRole?: string
   sourceCardinality: string  // '1' 或 'N'
   targetCardinality: string  // '1' 或 'N'
 }
@@ -629,9 +632,12 @@ export function deriveRelationships(tables: SqlTable[]): ERRelationship[] {
 
       // 外键侧是"多"侧；被唯一约束覆盖时（PK 兼 FK、UNIQUE 外键）退化为 1:1
       const oneToOne = !!fk.isUnique
+      const roles = table.name === fk.refTable ? resolveSelfReferenceRoles(fk.column) : undefined
       relationships.push({
         id: `rel_${table.name}_${fk.column}`,
         label: resolveRelationLabel(fk.column, fk.refTable, fk.comment),
+        sourceRole: roles?.[0],
+        targetRole: roles?.[1],
         sourceTable: fk.refTable,
         targetTable: table.name,
         sourceCardinality: '1',
@@ -720,6 +726,7 @@ export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}): ErMo
 // ====== Convert parse result to ER diagram node/edge config ======
 
 export interface ERNodeConfig {
+  fields?: ReturnType<typeof fieldsFromTable>
   id: string
   type: string  // 'erEntity' or 'erDiamond'
   label: string
@@ -729,6 +736,8 @@ export interface EREdgeConfig {
   id: string
   source: string
   target: string
+  sourceRole?: string
+  targetRole?: string
   sourceCard?: string
   targetCard?: string
 }
@@ -757,7 +766,7 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
   for (const table of entities) {
     const id = claimId(`ent_${table.name}`)
     entityId.set(table.name, id)
-    nodes.push({ id, type: 'erEntity', label: table.label || table.name })
+    nodes.push({ id, type: 'erEntity', label: table.label || table.name, fields: fieldsFromTable(table) })
   }
 
   for (const rel of relationships) {
@@ -771,6 +780,7 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
       id: `e_${source}_${diamondId}`,
       source,
       target: diamondId,
+      sourceRole: rel.sourceRole,
       sourceCard: rel.sourceCardinality,
       targetCard: '',
     })
@@ -779,6 +789,7 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
       source: diamondId,
       target,
       sourceCard: '',
+      targetRole: rel.targetRole,
       targetCard: rel.targetCardinality,
     })
   }

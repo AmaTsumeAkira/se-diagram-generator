@@ -1,14 +1,12 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toPng } from 'html-to-image'
-import { useCaseSvg, structureSvg, entitySvg, erSvg, sequenceSvg, classSvg, activitySvg, deploymentSvg, flowchartSvg } from '../../utils/svgExport'
-import { useCaseDrawio, structureDrawio, entityDrawio, erDrawio, sequenceDrawio, classDrawio, activityDrawio, deploymentDrawio, flowchartDrawio } from '../../utils/drawioExport'
-import { useCaseVisio, structureVisio, entityVisio, erVisio, sequenceVisio, classVisio, activityVisio, deploymentVisio, flowchartVisio } from '../../utils/visioExport'
+import { buildSvg, buildDrawio, buildVisio } from '../../utils/exportDiagram'
 import type { Node, Edge } from '@xyflow/react'
-import type { DiagramNodeData, ERNotation } from '../../types/diagram'
+import type { DiagramNodeData, DiagramType, ERNotation } from '../../types/diagram'
 
 interface Props {
-  active: string
+  active: DiagramType
   config: { nodes: Node<DiagramNodeData>[]; edges: Edge[] }
   flowRef: React.RefObject<HTMLDivElement | null>
   /** ER 图的表示法：导出与屏幕上看到的一致 */
@@ -17,60 +15,13 @@ interface Props {
 }
 
 function buildGroups(nodes: Node<DiagramNodeData>[], edges: Edge[], active: string) {
-  if (active === 'structure') {
-    const childrenMap = new Map<string, string[]>()
-    const parentMap = new Map<string, string>()
-    edges.forEach((e) => {
-      const list = childrenMap.get(e.source) || []
-      list.push(e.target); childrenMap.set(e.source, list)
-      parentMap.set(e.target, e.source)
-    })
-    const rootId = nodes.find((n) => !parentMap.has(n.id))?.id
-    if (!rootId) return [{ ids: nodes.map((n) => n.id) }]
-    const lv1 = childrenMap.get(rootId) || []
-    return lv1.map((modId) => {
-      const ids = [modId]
-      const queue = [...(childrenMap.get(modId) || [])]
-      while (queue.length) { const c = queue.shift()!; ids.push(c); queue.push(...(childrenMap.get(c) || [])) }
-      return { ids }
-    })
-  }
+  if (active !== 'usecase' && active !== 'entity') return []
   const sources = nodes.filter((n) => active === 'usecase' ? n.type === 'actor' : n.type === 'rectangle')
   return sources.map((src) => {
     const ids = [src.id]
     edges.filter((e) => e.source === src.id).forEach((e) => ids.push(e.target))
     return { ids }
   })
-}
-
-function buildSvg(active: string, nodes: Node<DiagramNodeData>[], edges: Edge[], erNotation: ERNotation = 'chen') {
-  switch (active) {
-    case 'usecase': return useCaseSvg(nodes, edges)
-    case 'structure': return structureSvg(nodes, edges)
-    case 'entity': return entitySvg(nodes, edges)
-    case 'er': return erSvg(nodes, edges, { notation: erNotation })
-    case 'sequence': return sequenceSvg(nodes, edges)
-    case 'class': return classSvg(nodes, edges)
-    case 'activity': return activitySvg(nodes, edges)
-    case 'deployment': return deploymentSvg(nodes, edges)
-    case 'flowchart': return flowchartSvg(nodes, edges)
-    default: return ''
-  }
-}
-
-function buildDrawio(active: string, nodes: Node<DiagramNodeData>[], edges: Edge[]) {
-  switch (active) {
-    case 'usecase': return useCaseDrawio(nodes, edges)
-    case 'structure': return structureDrawio(nodes, edges)
-    case 'entity': return entityDrawio(nodes, edges)
-    case 'er': return erDrawio(nodes, edges)
-    case 'sequence': return sequenceDrawio(nodes, edges)
-    case 'class': return classDrawio(nodes, edges)
-    case 'activity': return activityDrawio(nodes, edges)
-    case 'deployment': return deploymentDrawio(nodes, edges)
-    case 'flowchart': return flowchartDrawio(nodes, edges)
-    default: return ''
-  }
 }
 
 // 这些类型的 PNG 走「SVG → Canvas」（iframe/跨域 DOM 截不了图）；程序流程图同样由 SVG 渲染，故一并纳入
@@ -85,43 +36,47 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
   const [splitLabels, setSplitLabels] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
 
-  const groups = buildGroups(config.nodes, config.edges, active)
-  const nodeMap = new Map(config.nodes.map((n) => [n.id, n]))
-
-  const getBox = (nodeIds: string[]) => {
-    const el = (flowRef.current?.querySelector('.react-flow') || flowRef.current?.querySelector('.drawio-wrapper')) as HTMLElement | null
-    if (!el) return null
-    const flowRect = el.getBoundingClientRect()
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    nodeIds.forEach((id) => {
-      const dom = el.querySelector(`[data-id="${id}"]`) as HTMLElement | null
-      if (!dom) return
-      const r = dom.getBoundingClientRect()
-      minX = Math.min(minX, r.left - flowRect.left)
-      minY = Math.min(minY, r.top - flowRect.top)
-      maxX = Math.max(maxX, r.right - flowRect.left)
-      maxY = Math.max(maxY, r.bottom - flowRect.top)
-    })
-    return minX === Infinity ? null : { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
-  }
-
-  const crop = (img: HTMLImageElement, box: { x: number; y: number; w: number; h: number }, pad: number, scale = 2) => {
-    const sx = Math.max(0, box.x - pad) * scale
-    const sy = Math.max(0, box.y - pad) * scale
-    const sw = (box.w + pad * 2) * scale
-    const sh = (box.h + pad * 2) * scale
-    const canvas = document.createElement('canvas')
-    canvas.width = sw; canvas.height = sh
-    const ctx = canvas.getContext('2d')!
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh)
-    return canvas.toDataURL('image/png')
-  }
-
+  const [previewFailed, setPreviewFailed] = useState(false)
   useEffect(() => {
+    const groups = buildGroups(config.nodes, config.edges, active)
+    const nodeMap = new Map(config.nodes.map((n) => [n.id, n]))
+
+    const getBox = (nodeIds: string[]) => {
+      const el = (flowRef.current?.querySelector('.react-flow') || flowRef.current?.querySelector('.drawio-wrapper')) as HTMLElement | null
+      if (!el) return null
+      const flowRect = el.getBoundingClientRect()
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      nodeIds.forEach((id) => {
+        const dom = el.querySelector(`[data-id="${CSS.escape(id)}"]`) as HTMLElement | null
+        if (!dom) return
+        const r = dom.getBoundingClientRect()
+        minX = Math.min(minX, r.left - flowRect.left)
+        minY = Math.min(minY, r.top - flowRect.top)
+        maxX = Math.max(maxX, r.right - flowRect.left)
+        maxY = Math.max(maxY, r.bottom - flowRect.top)
+      })
+      return minX === Infinity ? null : { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
+    }
+
+    const crop = (img: HTMLImageElement, box: { x: number; y: number; w: number; h: number }, pad: number, scale = 2) => {
+      const sx = Math.max(0, box.x - pad) * scale
+      const sy = Math.max(0, box.y - pad) * scale
+      const sw = (box.w + pad * 2) * scale
+      const sh = (box.h + pad * 2) * scale
+      const canvas = document.createElement('canvas')
+      canvas.width = sw; canvas.height = sh
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh)
+      return canvas.toDataURL('image/png')
+    }
+
     let cancelled = false
     ;(async () => {
       setLoading(true)
+      setPreviewFailed(false)
+      setFullUrl('')
+      setSplitUrls([])
 
       // 结构图：iframe 跨域无法截图，用 SVG 转 Canvas
       if (svgPngExportTypes.has(active)) {
@@ -132,7 +87,8 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
         const img = new Image()
         const svgBlob = new Blob([svg], { type: 'image/svg+xml' })
         const url = URL.createObjectURL(svgBlob)
-        await new Promise<void>((r, j) => { img.onload = () => r(); img.onerror = () => j(new Error('Image load failed')); img.src = url })
+        try { await new Promise<void>((r, j) => { img.onload = () => r(); img.onerror = () => j(new Error('Image load failed')); img.src = url }) }
+        finally { URL.revokeObjectURL(url) }
         if (cancelled) return
         const canvas = document.createElement('canvas')
         const scale = 2
@@ -143,7 +99,6 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
         if (cancelled) return
         setFullUrl(canvas.toDataURL('image/png'))
         setSplitUrls([]); setSplitLabels([])
-        URL.revokeObjectURL(url)
         setLoading(false)
         return
       }
@@ -174,9 +129,14 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
       if (cancelled) return
       setSplitUrls(urls); setSplitLabels(labels)
       setLoading(false)
-    })()
+    })().catch(error => {
+      if (cancelled) return
+      console.error('Preview failed', error)
+      setPreviewFailed(true)
+      setLoading(false)
+    })
     return () => { cancelled = true }
-  }, [])
+  }, [active, config.nodes, config.edges, erNotation, flowRef])
 
   const dl = (url: string, name: string, ext = 'png') => {
     const a = document.createElement('a'); a.download = `${name}.${ext}`; a.href = url; a.click()
@@ -192,7 +152,7 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
   }
 
   const handleDrawio = () => {
-    const xml = buildDrawio(active, config.nodes, config.edges)
+    const xml = buildDrawio(active, config.nodes, config.edges, erNotation)
     if (!xml) return
     const blob = new Blob([xml], { type: 'application/xml' })
     const url = URL.createObjectURL(blob)
@@ -202,17 +162,10 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
 
   const handleVisio = async () => {
     try {
-      switch (active) {
-        case 'usecase': await useCaseVisio(config.nodes, config.edges); break
-        case 'structure': await structureVisio(config.nodes, config.edges); break
-        case 'entity': await entityVisio(config.nodes, config.edges); break
-        case 'er': await erVisio(config.nodes, config.edges); break
-        case 'sequence': await sequenceVisio(config.nodes, config.edges); break
-        case 'class': await classVisio(config.nodes, config.edges); break
-        case 'activity': await activityVisio(config.nodes, config.edges); break
-        case 'deployment': await deploymentVisio(config.nodes, config.edges); break
-        case 'flowchart': await flowchartVisio(config.nodes, config.edges); break
-      }
+      const { blob, name } = await buildVisio(active, config.nodes, config.edges, erNotation)
+      const url = URL.createObjectURL(blob)
+      dl(url, name.slice(0, -5), 'vsdx')
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (err) {
       console.error('Visio export failed:', err)
     }
@@ -242,6 +195,7 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
         </div>
 
         <div className="flex-1 overflow-y-auto p-4">
+          {previewFailed && <p role="alert">{t('export.previewFailed')}</p>}
           {loading && <div className="text-center text-sm text-gray-400 py-8">{t('export.generating')}</div>}
 
           {!loading && (

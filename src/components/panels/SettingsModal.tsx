@@ -1,65 +1,18 @@
-import { useState, useEffect } from 'react'
+import { API_KEY_LS_KEY, API_URL_LS_KEY, MODEL_LS_KEY, THINKING_LS_KEY, DEFAULT_API_URL, DEFAULT_MODEL, getApiKey, getApiUrl, getAiModel, getAiThinking } from '../../utils/aiSettings'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
   onClose: () => void
 }
 
-export const API_KEY_LS_KEY = 'diagram-ai-api-key'
-export const API_URL_LS_KEY = 'diagram-ai-api-url'
-export const MODEL_LS_KEY = 'diagram-ai-model'
-export const THINKING_LS_KEY = 'diagram-ai-thinking'
-
-const DEFAULT_API_URL = 'https://opencode.ai/zen/go/v1/chat/completions'
-const DEFAULT_MODEL = 'deepseek-v4-pro'
-
-export function getApiKey(): string {
-  try {
-    return localStorage.getItem(API_KEY_LS_KEY) || ''
-  } catch (e) {
-    return ''
-  }
-}
-
-export function getApiUrl(): string {
-  try {
-    return localStorage.getItem(API_URL_LS_KEY) || DEFAULT_API_URL
-  } catch (e) {
-    return DEFAULT_API_URL
-  }
-}
-
-export function getAiModel(): string {
-  try {
-    return localStorage.getItem(MODEL_LS_KEY) || DEFAULT_MODEL
-  } catch (e) {
-    return DEFAULT_MODEL
-  }
-}
-
-export function getAiThinking(): boolean {
-  try {
-    const val = localStorage.getItem(THINKING_LS_KEY)
-    return val === null ? true : val === 'true'
-  } catch (e) {
-    return true
-  }
-}
-
 export default function SettingsModal({ onClose }: Props) {
   const { t } = useTranslation()
-  const [apiKey, setApiKey] = useState('')
-  const [apiUrl, setApiUrl] = useState('')
-  const [model, setModel] = useState('')
-  const [thinking, setThinking] = useState(true)
+  const [apiKey, setApiKey] = useState(getApiKey)
+  const [apiUrl, setApiUrl] = useState(getApiUrl)
+  const [model, setModel] = useState(getAiModel)
+  const [thinking, setThinking] = useState(getAiThinking)
   const [showSaved, setShowSaved] = useState(false)
-
-  useEffect(() => {
-    setApiKey(getApiKey())
-    setApiUrl(getApiUrl())
-    setModel(getAiModel())
-    setThinking(getAiThinking())
-  }, [])
 
   const handleSave = () => {
     try {

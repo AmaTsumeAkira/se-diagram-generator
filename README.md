@@ -19,7 +19,7 @@
 - **导入/导出数据** — JSON 完整配置 + Markdown 快速格式，一键导入导出
 - **本地持久化** — localStorage 自动保存，刷新不丢失
 - **国际化** — 中文 / English 切换
-- **MCP 本地服务** — 外部 AI（Claude Desktop / Cursor / Claude Code 等）通过 MCP 工具生成图并实时推送到编辑器，也能读回当前图、导出 SVG / Visio；仅本地开发模式显示入口（线上站点默认隐藏，`?mcp=1` 可开启），详见 [mcp/README.md](mcp/README.md)
+- **本地 HTTP API** — 可直接提交图表 JSON、Mermaid 流程图或 SQL 建表语句，返回 PNG、SVG、draw.io、Visio 或可导入的 JSON。详见 [API 文档](api/README.md)。
 
 ## 本地运行
 
@@ -28,10 +28,25 @@ npm install
 npm run dev
 ```
 
-可选：启动本地 MCP 服务（另开一个终端，编辑器工具栏点 MCP 徽标即可连接）：
+只需通过脚本生成文件时，安装依赖后单独运行 `npm run api` 即可。服务默认监听 [127.0.0.1:4711](http://127.0.0.1:4711/)。另开终端试用示例。
 
 ```bash
-npm run mcp
+curl -fsS --json @api/examples/login.json http://127.0.0.1:4711/api/v1/render -o login.png
+```
+
+## 导入与恢复
+
+JSON 支持导入全部或部分图表。每张图需要包含 `nodes` 和 `edges` 数组，两个空数组表示清空该图。纯文本导入只替换当前图，Markdown 只替换识别到的用例图、功能结构图和实体属性图。确认前可以检查每张图的节点数变化。
+
+浏览器在本地保留最近一次成功备份的导入前数据。通过「更多 → 恢复导入前的图表」可以恢复受影响的图。重要修改仍建议单独导出 JSON。
+
+## 本地检查
+
+```bash
+npm run lint
+npm run typecheck:api
+npm test
+npm run build
 ```
 
 ## 技术栈

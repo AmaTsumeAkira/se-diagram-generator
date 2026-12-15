@@ -1,0 +1,54 @@
+# 本地图表 HTTP API
+
+在项目根目录执行 `npm ci` 安装依赖，再运行 `npm run api`。默认地址为 [http://127.0.0.1:4711/](http://127.0.0.1:4711/)。可用 `DIAGRAM_API_PORT=4800 npm run api` 更换端口。前台运行时按 Ctrl+C 停止。
+
+只监听本机回环地址，无需浏览器或 AI 密钥。每次请求独立生成文件，服务不读写编辑器状态，也不替调用方保存文件。建议使用本机脚本调用。网页跨域访问默认关闭。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | [/health](http://127.0.0.1:4711/health) | 健康检查 |
+| GET | [/api/v1/catalog](http://127.0.0.1:4711/api/v1/catalog) | 九类图的字段、示例和 ER 表示法 |
+| GET | `/api/v1/examples/{type}.{format}` | 直接查看 [流程图 PNG](http://127.0.0.1:4711/api/v1/examples/flowchart.png) 或 [ER 表格 SVG](http://127.0.0.1:4711/api/v1/examples/er.svg?notation=table) |
+| POST | `/api/v1/render` | 接收 application/json，响应体直接返回文件 |
+
+## 生成图片
+
+在项目根目录运行下列命令。示例请求分别见 [login.json](examples/login.json) 和 [orders.json](examples/orders.json)。
+
+```sh
+curl -fsS --json @api/examples/login.json http://127.0.0.1:4711/api/v1/render -o login.png
+curl -fsS --json @api/examples/orders.json http://127.0.0.1:4711/api/v1/render -o orders.png
+```
+
+也可以直接提交节点和连线。
+
+```sh
+curl -fsS http://127.0.0.1:4711/api/v1/render -o usecase.svg --json '{
+  "type":"usecase",
+  "format":"svg",
+  "nodes":[{"id":"a","type":"actor","label":"用户"},{"id":"u","type":"usecase","label":"登录"}],
+  "edges":[{"source":"a","target":"u"}]
+}'
+```
+
+## 输入和返回值
+
+每次请求选择一种输入。
+
+- `type`、`nodes`、`edges` 适用于全部九类图。节点的 `id` 在图内唯一，连线的 `source` 和 `target` 指向已有节点。可直接使用目录中的 `example`。
+- `mermaid` 接收编辑器支持的 Mermaid 流程图子集，默认生成 `flowchart`，也可指定 `type: "activity"`。支持方框、判断、起止、链式箭头及分支标签，使用项目自身布局。复杂样式和子图可能被忽略。
+- `sql` 接收 CREATE TABLE 语句，自动生成 `er`，保留连接表。解析在本地完成，不会连接数据库或执行 SQL。
+
+可选参数如下。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| format | png | png、svg、drawio、vsdx、json。json 返回可在网页编辑器导入的单图配置包 |
+| scale | 2 | PNG 缩放倍数，范围 0.5 至 4 |
+| notation | chen | ER 支持 chen 陈氏、entity 实体直连、attribute 字段环绕、table 表格型 |
+
+请求体最多 2 MiB，节点 1 至 500 个，边最多 1000 条。PNG 单边最多 16384 像素，总像素不超过 3200 万。超大图建议导出 SVG。PNG 中文显示依赖系统字体。
+
+成功返回 HTTP 200。失败时返回 JSON 对象，`error` 字段说明原因。400 表示输入有误，404 表示路径不存在，405 表示渲染方法有误，415 表示内容类型不支持，500 表示渲染失败。
+
+运行 `npm run api:smoke` 在独立临时端口验证 HTTP 接口，运行 `npm test` 执行完整回归。

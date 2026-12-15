@@ -1,8 +1,8 @@
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData, ERField, ERNotation } from '../types/diagram'
 import { layoutTreeStructure } from './layout'
-import { collectERRelations, routeRelations, scoreLayout, anchorOutside } from './erRouting'
-import { rankOfFlow, layeredLayoutOf } from './layout'
+import { hasCenteredAnchors, diamondOnPath, collectERRelations, routeRelations, scoreLayout, anchorOutside } from './erRouting'
+import { deploymentLayout, layeredLayoutOf } from './layout'
 import { estimateEntityWidth, ringOrderedCells, ER_ENTITY_FONT } from './erLayout'
 
 type DNode = Node<DiagramNodeData>
@@ -66,17 +66,19 @@ export function useCaseSvg(nodes: DNode[], edges: Edge[]): string {
   })
 
   const cols = Math.ceil(Math.sqrt(groups.size))
-  const cellW = 380; const spacing = 48
+  const spacing = 48
+  const maxRadius = Math.max(55, ...nodes.filter(n => n.type === 'usecase').map(n => Math.ceil(textWidth(n.data.label, fontSize(n.data)) / 2) + 18))
+  const cellW = 220 + maxRadius * 2
+  const cellH = Math.max(180, ...Array.from(groups.values(), g => g.useCases.length * spacing + 40))
   let svg = ''; const boxes: { x: number; y: number; w: number; h: number }[] = []
   let gi = 0
 
   groups.forEach((g) => {
     const ci = gi % cols; const ri = Math.floor(gi / cols)
-    const baseX = ci * cellW; const baseY = ri * 360
-    const actorY = baseY + 160
-    const ucBlockH = (g.useCases.length - 1) * spacing + 30
-    const startY = baseY + 140 - ucBlockH / 2
-    const ucCx = baseX + 280
+    const baseX = ci * cellW; const baseY = ri * cellH
+    const actorY = baseY + cellH / 2 - 40
+    const startY = baseY + (cellH - (g.useCases.length - 1) * spacing) / 2
+    const ucCx = baseX + 180 + maxRadius
     const maxW = g.useCases.reduce((m, uc) => {
       const lbl = safeLabel(uc.data)
       return Math.max(m, textWidth(lbl, fontSize(uc.data)))
@@ -87,7 +89,7 @@ export function useCaseSvg(nodes: DNode[], edges: Edge[]): string {
     const ax = baseX + 40; const ay = actorY
     const actorFs = fontSize(g.actor.data)
     const actorFont = esc(fontFamily(g.actor.data))
-    svg += `<g stroke="#000" stroke-width="1.5" fill="none"><circle cx="${ax + 27}" cy="${ay + 12}" r="10"/><line x1="${ax + 27}" y1="${ay + 22}" x2="${ax + 27}" y2="${ay + 68}"/><line x1="${ax + 27}" y1="${ay + 40}" x2="${ax}" y2="${ay + 40}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 10}" y2="${ay + 102}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 44}" y2="${ay + 102}"/></g>`
+    svg += `<g stroke="#000" stroke-width="1.5" fill="none"><circle cx="${ax + 27}" cy="${ay + 12}" r="10"/><line x1="${ax + 27}" y1="${ay + 22}" x2="${ax + 27}" y2="${ay + 68}"/><line x1="${ax + 55}" y1="${ay + 40}" x2="${ax}" y2="${ay + 40}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 10}" y2="${ay + 102}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 44}" y2="${ay + 102}"/></g>`
     svg += `<text x="${ax + 27}" y="${ay + 120}" font-family="${actorFont}" font-size="${actorFs}" text-anchor="middle" fill="#000">${esc(safeLabel(g.actor.data))}</text>`
 
     // use case ellipses + lines
@@ -100,7 +102,7 @@ export function useCaseSvg(nodes: DNode[], edges: Edge[]): string {
       svg += `<text x="${ucCx}" y="${ucy + ucFs * 0.35}" font-family="${ucFont}" font-size="${ucFs}" text-anchor="middle" fill="#000">${esc(safeLabel(uc.data))}</text>`
     })
 
-    boxes.push({ x: baseX, y: baseY, w: cellW, h: 360 })
+    boxes.push({ x: baseX, y: baseY, w: cellW, h: cellH })
     gi++
   })
 
@@ -180,38 +182,43 @@ export function structureSvg(nodes: DNode[], edges: Edge[]): string {
 export function entitySvg(nodes: DNode[], edges: Edge[]): string {
   const entities = nodes.filter((n) => n.type === 'rectangle')
   const cols = Math.ceil(Math.sqrt(entities.length))
-  const cellW = 400; const cellH = 400
-  const cyOff = 220
+  const maxCount = Math.max(1, ...entities.map(ent => edges.filter(e => e.source === ent.id).length))
+  const maxRx = Math.max(45, ...nodes.filter(n => n.type === 'ellipse').map(n => Math.ceil(textWidth(n.data.label, fontSize(n.data)) / 2) + 14))
+  const orbit = 100 + maxCount * 10 + (maxRx - 45)
+  const cellW = 2 * (orbit + maxRx + 20)
+  const cellH = 2 * (Math.ceil(orbit * 0.55) + 40)
   let svg = ''; const boxes: { x: number; y: number; w: number; h: number }[] = []
 
   entities.forEach((ent, ei) => {
     const ci = ei % cols; const ri = Math.floor(ei / cols)
     const baseX = ci * cellW; const baseY = ri * cellH
-    const cx = baseX + 200; const cy = baseY + cyOff
+    const cx = baseX + cellW / 2; const cy = baseY + cellH / 2
     const entEdges = edges.filter((e) => e.source === ent.id)
     const entFs = fontSize(ent.data)
     const entFont = esc(fontFamily(ent.data))
     const attrIds = new Set(entEdges.map((e) => e.target))
     const attrs = nodes.filter((n) => n.type === 'ellipse' && attrIds.has(n.id))
     const n = attrs.length
-    const a = 100 + n * 10; const b = Math.round(a * 0.55)
-
-    // entity rectangle
-    const ew = 90; const eh = 36
-    svg += `<rect x="${cx - ew / 2}" y="${cy - eh / 2}" width="${ew}" height="${eh}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
-    svg += `<text x="${cx}" y="${cy + entFs * 0.35}" font-family="${entFont}" font-size="${entFs}" text-anchor="middle" fill="#000">${esc(safeLabel(ent.data))}</text>`
+    const a = 100 + n * 10 + (maxRx - 45); const b = Math.round(a * 0.55)
 
     // attributes + lines
+    let ellipses = ''
     attrs.forEach((attr, ai) => {
       const angle = -Math.PI / 2 + (2 * Math.PI * ai) / n
       const ax = cx + a * Math.cos(angle); const ay = cy + b * Math.sin(angle)
-      const rx = 45; const ry = 18
+      const rx = maxRx; const ry = 18
       const attrFs = fontSize(attr.data)
       const attrFont = esc(fontFamily(attr.data))
       svg += `<line x1="${cx}" y1="${cy}" x2="${ax}" y2="${ay}" stroke="#000" stroke-width="1.2"/>`
-      svg += `<ellipse cx="${ax}" cy="${ay}" rx="${rx}" ry="${ry}" fill="#fff" stroke="#000" stroke-width="1.2"/>`
-      svg += `<text x="${ax}" y="${ay + attrFs * 0.35}" font-family="${attrFont}" font-size="${attrFs}" text-anchor="middle" fill="#000">${esc(safeLabel(attr.data))}</text>`
+      ellipses += `<ellipse cx="${ax}" cy="${ay}" rx="${rx}" ry="${ry}" fill="#fff" stroke="#000" stroke-width="1.2"/>`
+      ellipses += `<text x="${ax}" y="${ay + attrFs * 0.35}" font-family="${attrFont}" font-size="${attrFs}" text-anchor="middle" fill="#000">${esc(safeLabel(attr.data))}</text>`
     })
+
+    svg += ellipses
+    // entity rectangle
+    const ew = Math.max(90, textWidth(ent.data.label, entFs) + 24); const eh = 36
+    svg += `<rect x="${cx - ew / 2}" y="${cy - eh / 2}" width="${ew}" height="${eh}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+    svg += `<text x="${cx}" y="${cy + entFs * 0.35}" font-family="${entFont}" font-size="${entFs}" text-anchor="middle" fill="#000">${esc(safeLabel(ent.data))}</text>`
 
     boxes.push({ x: baseX, y: baseY, w: cellW, h: cellH })
   })
@@ -309,16 +316,20 @@ export function sequenceSvg(nodes: DNode[], edges: Edge[]): string {
     const tgtX = startX + tgtIdx * spacing + 60
     const y = msgTop + i * 60
 
-    const msgData = (msg.data as any) || {}
+    const msgData = msg.data || {}
     const msgType = msgData.messageType || 'sync'
     const dashAttr = msgType === 'return' ? ' stroke-dasharray="6,3"' : ''
     const marker = msgType === 'sync' ? 'url(#arrow)' : 'url(#open-arrow)'
-    svg += `<line x1="${srcX}" y1="${y}" x2="${tgtX}" y2="${y}" stroke="#000" stroke-width="1.5" marker-end="${marker}"${dashAttr}/>`
+    if (srcIdx === tgtIdx) {
+      svg += `<path d="M ${srcX} ${y} h 54 v 26 h -54" fill="none" stroke="#000" stroke-width="1.5" marker-end="${marker}"${dashAttr}/>`
+    } else svg += `<line x1="${srcX}" y1="${y}" x2="${tgtX}" y2="${y}" stroke="#000" stroke-width="1.5" marker-end="${marker}"${dashAttr}/>`
 
     // 消息文字标签
-    const msgLabel = (msg.label as string) || msgData.label || ''
+    const msgLabel = (msg.label as string) || String(msgData.label || '')
     if (msgLabel) {
-      const midX = (srcX + tgtX) / 2
+      const midX = srcIdx === tgtIdx ? srcX + 27 : (srcX + tgtX) / 2
+      const width = textWidth(msgLabel, 11)
+      boxes.push({ x: midX - width / 2, y: y - 20, w: width, h: 16 })
       svg += `<text x="${midX}" y="${y - 8}" font-family="sans-serif" font-size="11" text-anchor="middle" fill="#333">${esc(msgLabel)}</text>`
     }
   })
@@ -340,8 +351,8 @@ export function classSvg(nodes: DNode[], edges: Edge[]): string {
 
   // 先算每个类的高度与行距（原来行距固定 250：成员多的类会互相压住）
   const meta = nodes.map((node) => {
-    const attrs = ((node.data as any).attributes as string[]) || []
-    const methods = ((node.data as any).methods as string[]) || []
+    const attrs = (node.data.attributes as string[]) || []
+    const methods = (node.data.methods as string[]) || []
     const type = String(node.type || 'class')
     const stereotype =
       ((node.data.stereotype as string) ||
@@ -375,7 +386,7 @@ export function classSvg(nodes: DNode[], edges: Edge[]): string {
     const y = at.y
     const width = 180
     const { attrs, methods, stereotype, attrH, headerH } = m
-    const isAbstract = !!(m.node.data as any).isAbstract
+    const isAbstract = !!m.node.data.isAbstract
     const italic = isAbstract ? ' font-style="italic"' : ''
 
     svg += `<rect x="${x}" y="${y}" width="${width}" height="${m.h}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
@@ -414,7 +425,7 @@ export function classSvg(nodes: DNode[], edges: Edge[]): string {
     // 裁剪到两个框的边界：否则空心三角（继承/实现）会落在目标框内部，被框盖住看不见
     const { sx, sy, tx, ty } = clipToBoxes(src, tgt)
 
-    const relData = (edge.data as any) || {}
+    const relData = edge.data || {}
     const relType = relData.relationType || 'association'
 
     const strokeAttr = 'stroke="#000" stroke-width="1.5"'
@@ -447,7 +458,7 @@ export function classSvg(nodes: DNode[], edges: Edge[]): string {
 
     svg += `<line x1="${sx}" y1="${sy}" x2="${tx}" y2="${ty}" ${strokeAttr}${dashAttr} ${markerStart} ${markerEnd}/>`
 
-    const label = relData.label || ''
+    const label = String(relData.label || edge.label || '')
     if (label) {
       svg += `<text x="${(sx + tx) / 2}" y="${(sy + ty) / 2 - 6}" font-family="sans-serif" font-size="10" text-anchor="middle" fill="#555">${esc(label)}</text>`
     }
@@ -460,152 +471,45 @@ export function classSvg(nodes: DNode[], edges: Edge[]): string {
 // ====== Activity SVG ======
 
 export function activitySvg(nodes: DNode[], edges: Edge[]): string {
-  let svg = ''
-  const boxes: { x: number; y: number; w: number; h: number }[] = []
-  const startX = 100
-  const startY = 60
-  const cellW = 200
-  const rowPitch = 130
-
-  const nodeBounds = new Map<string, BoxRect>()
-
-  // 活动图按流程方向分层、同层横向居中（原来是 sqrt 网格，流程顺序会被打乱）
-  const rank = rankOfFlow(nodes, edges)
-  const byRank = new Map<number, string[]>()
-  nodes.forEach((n) => {
-    const r = rank.get(n.id) ?? 0
-    const list = byRank.get(r)
-    if (list) list.push(n.id)
-    else byRank.set(r, [n.id])
+  // Keep UML symbols and guards, sharing the cycle-aware layout and routing.
+  const flows = edges.map((edge) => {
+    const data = edge.data as Record<string, unknown> | undefined
+    const guard = data?.guard ?? data?.label ?? edge.label ?? ''
+    return { ...edge, label: String(guard), data: { ...data, label: String(guard) } }
   })
-  const sizeOf = (t?: string) =>
-    t === 'start' || t === 'end' ? { w: 30, h: 30 } : t === 'decision' ? { w: 80, h: 80 } : { w: 150, h: 50 }
-  const maxCols = Math.max(1, ...[...byRank.values()].map((v) => v.length))
-  const totalW = maxCols * cellW
-
-  nodes.forEach((node) => {
-    const r = rank.get(node.id) ?? 0
-    const row = byRank.get(r) || [node.id]
-    const col = row.indexOf(node.id)
-    const size = sizeOf(node.type)
-    const x = startX + (totalW - row.length * cellW) / 2 + col * cellW + (cellW - size.w) / 2
-    const y = startY + r * rowPitch + (rowPitch - size.h) / 2
-    const label = esc(safeLabel(node.data))
-
-    switch (node.type) {
-      case 'start':
-        svg += `<circle cx="${x + size.w / 2}" cy="${y + size.h / 2}" r="14" fill="#000" stroke="#000" stroke-width="2"/>`
-        break
-      case 'end':
-        svg += `<circle cx="${x + size.w / 2}" cy="${y + size.h / 2}" r="14" fill="none" stroke="#000" stroke-width="2"/>`
-        svg += `<circle cx="${x + size.w / 2}" cy="${y + size.h / 2}" r="10" fill="#000"/>`
-        break
-      case 'decision':
-        svg += `<polygon points="${x + size.w / 2},${y} ${x + size.w},${y + size.h / 2} ${x + size.w / 2},${y + size.h} ${x},${y + size.h / 2}" fill="#fff" stroke="#000" stroke-width="2"/>`
-        svg += `<text x="${x + size.w / 2}" y="${y + size.h / 2 + 4}" font-family="sans-serif" font-size="11" text-anchor="middle" fill="#000">${label}</text>`
-        break
-      default:
-        svg += `<rect x="${x}" y="${y}" width="${size.w}" height="${size.h}" rx="10" ry="10" fill="#fff" stroke="#000" stroke-width="2"/>`
-        svg += `<text x="${x + size.w / 2}" y="${y + size.h / 2 + 4}" font-family="sans-serif" font-size="12" text-anchor="middle" fill="#000">${label}</text>`
-    }
-
-    boxes.push({ x, y, w: size.w, h: size.h })
-    nodeBounds.set(node.id, { cx: x + size.w / 2, cy: y + size.h / 2, x, y, w: size.w, h: size.h })
-  })
-
-  edges.forEach((edge) => {
-    const src = nodeBounds.get(edge.source)
-    const tgt = nodeBounds.get(edge.target)
-    if (!src || !tgt) return
-
-    // 同样裁剪到边界，箭头落在图形轮廓上而不是内部
-    const { sx, sy, tx, ty } = clipToBoxes(src, tgt)
-    const flowData = (edge.data as any) || {}
-    const guard = flowData.guard || flowData.label || ''
-
-    svg += `<line x1="${sx}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#000" stroke-width="1.5" marker-end="url(#arrow)"/>`
-    if (guard) {
-      svg += `<text x="${(sx + tx) / 2 + 6}" y="${(sy + ty) / 2 - 4}" font-family="sans-serif" font-size="10" fill="#555">[${esc(guard)}]</text>`
-    }
-  })
-
-  const bb = bounds(boxes)
-  const pad = 40
-  return wrapSvg(markerDef('arrow') + svg, bb.x - pad, bb.y - pad, bb.w + pad * 2, bb.h + pad * 2)
+  return renderFlowSvg(nodes, flows, true)
 }
 // ====== Deployment SVG ======
 
 export function deploymentSvg(nodes: DNode[], edges: Edge[]): string {
-  let svg = ''
-  const boxes: { x: number; y: number; w: number; h: number }[] = []
-  const cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length)))
-  const spacing = 220
-  const startX = 100
-  const startY = 60
-
-  const nodeBounds = new Map<string, BoxRect>()
-
-  // 各类型尺寸/构造型：服务器=立方体、数据库=圆柱，其余用 «component»/«artifact»/«device» 标注
-  const sizeOf = (t?: string) => (t === 'database' || t === 'server' ? { w: 140, h: 100 } : { w: 150, h: 80 })
-  const stereotypeOf = (t?: string) =>
-    t === 'component' ? 'component' : t === 'artifact' ? 'artifact' : t === 'node' ? 'device' : ''
-
-  nodes.forEach((node, i) => {
-    const x = startX + (i % cols) * spacing
-    const y = startY + Math.floor(i / cols) * 220
-    const size = sizeOf(node.type)
-    const label = esc(safeLabel(node.data))
-    const stereo = stereotypeOf(node.type)
-
-    if (node.type === 'server') {
-      svg += `<path d="M ${x + 10} ${y + 25} L ${x + 10} ${y + size.h - 10} L ${x + size.w - 10} ${y + size.h - 10} L ${x + size.w - 10} ${y + 25} L ${x + size.w / 2} ${y + 5} L ${x + 10} ${y + 25} Z" fill="#fff" stroke="#000" stroke-width="2"/>`
-      svg += `<line x1="${x + 10}" y1="${y + 25}" x2="${x + size.w - 10}" y2="${y + 25}" stroke="#000" stroke-width="1"/>`
-      svg += `<text x="${x + size.w / 2}" y="${y + size.h / 2 + 8}" font-family="sans-serif" font-size="12" text-anchor="middle" fill="#000">${label}</text>`
-    } else if (node.type === 'database') {
-      const ry = 12
-      const rx = size.w / 2 - 5
-      svg += `<ellipse cx="${x + size.w / 2}" cy="${y + ry}" rx="${rx}" ry="${ry}" fill="#fff" stroke="#000" stroke-width="2"/>`
-      svg += `<line x1="${x + 5}" y1="${y + ry}" x2="${x + 5}" y2="${y + size.h - ry}" stroke="#000" stroke-width="2"/>`
-      svg += `<line x1="${x + size.w - 5}" y1="${y + ry}" x2="${x + size.w - 5}" y2="${y + size.h - ry}" stroke="#000" stroke-width="2"/>`
-      svg += `<path d="M ${x + 5} ${y + size.h - ry} A ${rx} ${ry} 0 0 0 ${x + size.w - 5} ${y + size.h - ry}" fill="#fff" stroke="#000" stroke-width="2"/>`
-      svg += `<text x="${x + size.w / 2}" y="${y + size.h / 2 + 8}" font-family="sans-serif" font-size="11" text-anchor="middle" fill="#000">${label}</text>`
+  const layout = deploymentLayout(nodes, edges)
+  const parts: string[] = []
+  for (const { points, x, y, label } of layout.links) {
+    parts.push(`<polyline points="${points.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="8,4"/>`)
+    if (label) parts.push(`<text x="${x}" y="${y + 4}" font-family="sans-serif" font-size="11" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke" fill="#333">${esc(label)}</text>`)
+  }
+  for (const { node, x, y, w, h } of layout.nodes) {
+    const cx = x + w / 2
+    const type = node.type === 'node' ? 'device' : node.type
+    const tech = String(node.data.technology || '')
+    const nameY = y + h / 2 + (tech ? 4 : 10)
+    parts.push('<g fill="#fff" stroke="#000" stroke-width="1.5">')
+    if (type === 'database') {
+      parts.push(`<path d="M ${x} ${y+12} V ${y+h-12} a ${w/2} 12 0 0 0 ${w} 0 V ${y+12} Z"/><ellipse cx="${cx}" cy="${y+12}" rx="${w/2}" ry="12"/>`)
+    } else if (type === 'server') {
+      parts.push(`<path d="M ${x} ${y+10} l 10 -10 H ${x+w} V ${y+h-10} l -10 10 H ${x} Z M ${x} ${y+10} H ${x+w-10} l 10 -10 M ${x+w-10} ${y+10} V ${y+h}"/>`)
     } else {
-      svg += `<rect x="${x}" y="${y}" width="${size.w}" height="${size.h}" fill="#fff" stroke="#000" stroke-width="2"/>`
-      const nameY = stereo ? y + size.h / 2 + 2 : y + size.h / 2 + 4
-      if (stereo) {
-        svg += `<text x="${x + size.w / 2}" y="${y + size.h / 2 - 12}" font-family="sans-serif" font-size="10" text-anchor="middle" fill="#333">\u00ab${stereo}\u00bb</text>`
-      }
-      svg += `<text x="${x + size.w / 2}" y="${nameY}" font-family="sans-serif" font-size="12" text-anchor="middle" fill="#000">${label}</text>`
+      parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`)
     }
-
-    // 技术栈：贴在节点下方（drawio 侧也这么做，保持两边一致）
-    const tech = node.data.technology as string | undefined
-    if (tech) {
-      svg += `<text x="${x + size.w / 2}" y="${y + size.h + 14}" font-family="sans-serif" font-size="10" text-anchor="middle" fill="#666">${esc(tech)}</text>`
+    parts.push('</g><g font-family="sans-serif" text-anchor="middle">')
+    if (type && type !== 'database' && type !== 'server') {
+      parts.push(`<text x="${cx}" y="${nameY-18}" font-size="10" fill="#333">«${esc(type)}»</text>`)
     }
-
-    boxes.push({ x, y, w: size.w, h: size.h + (tech ? 20 : 0) })
-    nodeBounds.set(node.id, { cx: x + size.w / 2, cy: y + size.h / 2, x, y, w: size.w, h: size.h })
-  })
-
-  // 通信路径：虚线；裁剪到节点边界
-  edges.forEach((edge) => {
-    const src = nodeBounds.get(edge.source)
-    const tgt = nodeBounds.get(edge.target)
-    if (!src || !tgt) return
-
-    const { sx, sy, tx, ty } = clipToBoxes(src, tgt)
-    svg += `<line x1="${sx}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#000" stroke-width="1.5" stroke-dasharray="8,4"/>`
-
-    const label = (edge.label as string) || (edge.data as any)?.label || ''
-    if (label) {
-      svg += `<text x="${(sx + tx) / 2}" y="${(sy + ty) / 2 - 6}" font-family="sans-serif" font-size="10" text-anchor="middle" fill="#555">${esc(label)}</text>`
-    }
-  })
-
-  const bb = bounds(boxes)
-  const pad = 40
-  return wrapSvg(svg, bb.x - pad, bb.y - pad, bb.w + pad * 2, bb.h + pad * 2)
+    parts.push(`<text x="${cx}" y="${nameY}" font-size="12">${esc(node.data.label)}</text>`)
+    if (tech) parts.push(`<text x="${cx}" y="${nameY+18}" font-size="10" fill="#555">${esc(tech)}</text>`)
+    parts.push('</g>')
+  }
+  return wrapSvg(parts.join(''), 0, 0, layout.width, layout.height)
 }
 // ====== ER Diagram SVG (Chen-style) ======
 
@@ -726,7 +630,14 @@ function erSvgChen(nodes: DNode[], edges: Edge[]): string {
       const p = entityPos.get(ent.id)
       return { id: ent.id, x: p ? p.x : 0, y: p ? p.y : 0, w: p ? p.w : 120, h: entH }
     }),
-    relations,
+    relations.filter((relation) => {
+      const line = manual.get(relation.id)
+      const source = entityPos.get(relation.srcId), target = entityPos.get(relation.tgtId)
+      return !line || !source || !target || !hasCenteredAnchors(line,
+        { id: relation.srcId, x: source.x, y: source.y, w: source.w, h: entH },
+        { id: relation.tgtId, x: target.x, y: target.y, w: target.w, h: entH })
+    }),
+    { spreadAnchors: false, separateOverlaps: true, avoidDiamonds: true },
   )
   const routedById = new Map(routedList.map((r) => [r.id, r]))
   const diaById = new Map(diamonds.map((d) => [d.id.replace(/^(dia_)+/, ''), d]))
@@ -784,17 +695,22 @@ function erSvgChen(nodes: DNode[], edges: Edge[]): string {
     const absY = dia.data.y as number | undefined
     const hasAbs = typeof absX === 'number' && typeof absY === 'number'
     const manualLine = manual.get(rel.id)
+    const sourceBox = entityPos.get(rel.srcId)
+    const targetBox = entityPos.get(rel.tgtId)
+    const centeredManual = manualLine && sourceBox && targetBox && hasCenteredAnchors(
+      manualLine,
+      { id: rel.srcId, x: sourceBox.x, y: sourceBox.y, w: sourceBox.w, h: entH },
+      { id: rel.tgtId, x: targetBox.x, y: targetBox.y, w: targetBox.w, h: entH },
+    )
 
-    if (manualLine) {
-      const n = manualLine.length
-      const diamond = hasAbs
-        ? { x: absX!, y: absY! }
-        : { x: (manualLine[0][0] + manualLine[n - 1][0]) / 2, y: (manualLine[0][1] + manualLine[n - 1][1]) / 2 }
+    if (manualLine && centeredManual) {
+      const stored = edges.find((edge) => edge.id === `e_${rel.id}`)?.data as { sourceCardAt?: { x: number; y: number }; targetCardAt?: { x: number; y: number } } | undefined
+      const diamond = diamondOnPath(manualLine, hasAbs ? { x: absX!, y: absY! } : undefined)
       renderRels.push({
         dia, points: manualLine, diamond,
-        srcCard: rel.srcCard, tgtCard: rel.tgtCard,
-        srcCardAt: manualCardAt(manualLine, false, rel.srcId),
-        tgtCardAt: manualCardAt(manualLine, true, rel.tgtId),
+        srcCard: [rel.srcCard, rel.sourceRole].filter(Boolean).join(' '), tgtCard: [rel.tgtCard, rel.targetRole].filter(Boolean).join(' '),
+        srcCardAt: stored?.sourceCardAt || manualCardAt(manualLine, false, rel.srcId),
+        tgtCardAt: stored?.targetCardAt || manualCardAt(manualLine, true, rel.tgtId),
       })
       continue
     }
@@ -803,8 +719,8 @@ function erSvgChen(nodes: DNode[], edges: Edge[]): string {
     if (!rd) continue
     renderRels.push({
       dia, points: rd.points,
-      diamond: hasAbs ? { x: absX!, y: absY! } : rd.diamond,
-      srcCard: rel.srcCard, tgtCard: rel.tgtCard,
+      diamond: rd.diamond,
+      srcCard: [rel.srcCard, rel.sourceRole].filter(Boolean).join(' '), tgtCard: [rel.tgtCard, rel.targetRole].filter(Boolean).join(' '),
       srcCardAt: rd.srcCardAt, tgtCardAt: rd.tgtCardAt,
     })
   }
@@ -858,6 +774,9 @@ function erSvgChen(nodes: DNode[], edges: Edge[]): string {
 
   // ====== 4. 连线与基数（底层） ======
   renderRels.forEach((r) => {
+    // A narrow white underlay makes independent crossings visibly pass over,
+    // rather than looking like a junction between unrelated relationships.
+    svgLines += `<path d="${r.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ')}" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="butt" stroke-linejoin="round"/>`
     svgLines += `<path d="${r.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ')}" stroke="#000" stroke-width="1.5" fill="none" stroke-linecap="square"/>`
     r.points.forEach((p) => acc(p[0], p[1]))
     if (r.srcCard && r.srcCardAt) {
@@ -2049,7 +1968,7 @@ function flowSize(kind: FlowKind, label: string, fs: number): FlowSize {
  * 3) 主干子节点优先选是/有效分支，再比较向下路径长度，其余分支挂到左右两侧
  * 4) 逐层占位：同层区间按 FLOW_HGAP 排开 —— 结构上保证同层不重叠、分支左右分明
  */
-function flowLayout(nodes: DNode[], edges: Edge[]): FlowLayout {
+function flowLayout(nodes: DNode[], edges: Edge[], activity = false): FlowLayout {
   const byId = new Map<string, DNode>()
   nodes.forEach((n) => { if (n && n.id && !byId.has(n.id)) byId.set(n.id, n) })
   const ids = [...byId.keys()]
@@ -2197,7 +2116,9 @@ function flowLayout(nodes: DNode[], edges: Edge[]): FlowLayout {
     let s = sizes.get(id)
     if (!s) {
       const n = byId.get(id)!
-      s = flowSize(flowKind(n.type), safeLabel(n.data), fontSize(n.data) || 14)
+      s = activity && (n.type === 'start' || n.type === 'end')
+        ? { w: 28, h: 28, lines: [] }
+        : flowSize(flowKind(n.type), safeLabel(n.data), fontSize(n.data) || 14)
       sizes.set(id, s)
     }
     return s
@@ -2291,11 +2212,15 @@ function flowLayout(nodes: DNode[], edges: Edge[]): FlowLayout {
  * · 主干自上而下，判断分支左右展开，回边走图形外侧通道回到主干
  */
 export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
+  return renderFlowSvg(nodes, edges)
+}
+
+function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string {
   const valid = (nodes || []).filter((n) => n && n.id)
   if (!valid.length) return wrapSvg(markerDef('arrow'), 0, 0, 400, 300)
 
   const edgeList = edges || []
-  const { placed, tree, rank, back, rowBottom, rowTop } = flowLayout(valid, edgeList)
+  const { placed, tree, rank, back, rowBottom, rowTop } = flowLayout(valid, edgeList, activity)
   const boxes = [...placed.values()]
   const condOf = (e: Edge) =>
     ((e.data as Record<string, unknown> | undefined)?.label as string) || (e.label as string) || ''
@@ -2360,7 +2285,7 @@ export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
   }
   /** 条件文字放在线旁；若压到图形/其它标签，按候选位移挪开 */
   const placeCondLabel = (txt: string, px: number, py: number, anchor: string) => {
-    const w = textWidth(txt, FLOW_EDGE_FS)
+    const w = textWidth(activity ? `[${txt}]` : txt, FLOW_EDGE_FS)
     const cands: [number, number][] = [
       [0, 0], [0, -FLOW_EDGE_FS * 1.3], [0, FLOW_EDGE_FS * 1.7],
       [w / 2 + 10, 0], [-w / 2 - 10, 0],
@@ -2377,7 +2302,7 @@ export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
     return { x: px, y: py }
   }
   const condText = (txt: string, x: number, y: number, anchor: string) =>
-    `<text class="flow-edge-label" x="${x}" y="${y}" font-family="sans-serif" font-size="${FLOW_EDGE_FS}" fill="#555" text-anchor="${anchor}">${esc(txt)}</text>`
+    `<text class="flow-edge-label" x="${x}" y="${y}" font-family="sans-serif" font-size="${FLOW_EDGE_FS}" fill="#555" text-anchor="${anchor}">${esc(activity ? `[${txt}]` : txt)}</text>`
 
   // 回边进入点：同一目标的多条回边在其轮廓上均匀分布，避免箭头重叠
   const totalByTarget = new Map<string, number>()
@@ -2464,16 +2389,27 @@ export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
       const m = totalByTarget.get(e.target) || 1
       const entY = t.y + t.h * ((k + 1) / (m + 1))
       const opt = (side: 1 | -1) => {
-        const lane = side > 0 ? maxX + 30 * (laneR + 1) : minX - 30 * (laneL + 1)
         const ex = side > 0 ? s.x + s.w : s.x
         const enx = side > 0 ? t.x + t.w : t.x
+        // Search outward from the two endpoints. A distant branch in a
+        // different row should not determine the width of a local retry.
+        const step = side * 30
+        let lane = (side > 0 ? Math.max(ex, enx) : Math.min(ex, enx)) +
+          step * (1 + (side > 0 ? laneR : laneL))
+        const blockers = boxes.filter(b => b !== s && b !== t &&
+          Math.min(s.cy, entY) < b.y + b.h - 2 && b.y + 2 < Math.max(s.cy, entY))
+        blockers.sort((a, b) => side * (a.x - b.x))
+        for (const b of blockers) {
+          if (lane >= b.x - 2 && lane <= b.x + b.w + 2) lane = (side > 0 ? b.x + b.w : b.x) + step
+        }
         const exitHits = segHits(ex, s.cy, lane, [s, t])
         const entryHits = segHits(lane, entY, enx, [s, t])
-        return { side, lane, ex, enx, score: exitHits + entryHits, entryHits }
+        return { side, lane, ex, enx, score: exitHits + entryHits, entryHits,
+          length: Math.abs(lane - ex) + Math.abs(lane - enx) }
       }
       const pr = opt(1)
       const pl = opt(-1)
-      const pick = pr.score <= pl.score ? pr : pl
+      const pick = pr.score === pl.score ? (pr.length <= pl.length ? pr : pl) : (pr.score < pl.score ? pr : pl)
       if (pick.side > 0) laneR += 1
       else laneL += 1
       const ey = s.cy
@@ -2535,6 +2471,19 @@ export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
       return
     }
 
+    // A second branch entering the end capsule can use its side port
+    // instead of tracing the main branch's final segment and arrowhead.
+    if (t.kind === 'end' && tgtRank === srcRank + 1 && !cond &&
+        edgeList.some(other => other !== e && other.target === e.target && placed.get(other.source)?.cx === t.cx) &&
+        (s.cx < t.x - 12 || s.cx > t.x + t.w + 12) &&
+        corridorClear(s.cx, s.y + s.h, t.cy, [s, t]) && !segHits(s.cx, t.cy, t.cx, [s, t])) {
+      const entry = s.cx < t.cx ? t.x : t.x + t.w
+      edgeSvg += polyline('flow-edge flow-edge-merge', e.source, e.target, [
+        [s.cx, s.y + s.h], [s.cx, t.cy], [entry, t.cy],
+      ])
+      return
+    }
+
     const corridor = pickCorridor(t.cx, gapS, gapT, [s, t])
 
     // —— 判断分支：侧面出线 → 本层下方空白带 → 竖直通道 → 目标层上方空白带 → 箭头落在分支框顶边 ——
@@ -2542,6 +2491,19 @@ export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
       const dir: 1 | -1 = t.cx > s.cx ? 1 : -1
       const ex = dir > 0 ? s.x + s.w : s.x
       const ey = s.cy
+      // When the side lane is clear, one elbow is enough. Only use the
+      // inter-row detour when another node actually obstructs that route.
+      if (segHits(ex, ey, t.cx, [s, t]) === 0 &&
+          corridorClear(t.cx, ey, t.y, [s, t])) {
+        edgeSvg += polyline('flow-edge flow-edge-branch', e.source, e.target, [
+          [ex, ey], [t.cx, ey], [t.cx, t.y],
+        ])
+        if (cond) {
+          const pos = placeCondLabel(cond, ex + dir * 16, ey - 6, dir > 0 ? 'start' : 'end')
+          labelSvg.push(condText(cond, pos.x, pos.y, dir > 0 ? 'start' : 'end'))
+        }
+        return
+      }
       const stub = Math.min(24, Math.abs(t.cx - ex) / 2)
       const sx = ex + dir * stub
       edgeSvg += polyline('flow-edge flow-edge-branch', e.source, e.target, [
@@ -2575,11 +2537,14 @@ export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
     const id = esc(String(p.node.id))
     if (p.kind === 'decision') {
       shapeSvg += `<polygon class="flow-shape flow-decision" data-node-id="${id}" points="${p.cx},${p.y} ${p.x + p.w},${p.cy} ${p.cx},${p.y + p.h} ${p.x},${p.cy}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+    } else if (activity && (p.kind === 'start' || p.kind === 'end')) {
+      shapeSvg += `<circle class="flow-shape activity-${p.kind}" data-node-id="${id}" cx="${p.cx}" cy="${p.cy}" r="14" fill="${p.kind === 'start' ? '#000' : '#fff'}" stroke="#000" stroke-width="1.5"/>`
+      if (p.kind === 'end') shapeSvg += `<circle cx="${p.cx}" cy="${p.cy}" r="9" fill="#000"/>`
     } else if (p.kind === 'start' || p.kind === 'end') {
       const r = p.h / 2
       shapeSvg += `<rect class="flow-shape flow-${p.kind}" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${r}" ry="${r}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
     } else {
-      shapeSvg += `<rect class="flow-shape flow-process" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+      shapeSvg += `<rect class="flow-shape flow-process" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${activity ? 10 : 0}" ry="${activity ? 10 : 0}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
     }
     const lh = p.fs * 1.3
     const n = p.lines.length

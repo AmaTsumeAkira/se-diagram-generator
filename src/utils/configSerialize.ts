@@ -1,3 +1,4 @@
+import { normalizeErRelations } from './erRelationNormalize'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData, DiagramType } from '../types/diagram'
 
@@ -40,7 +41,7 @@ function serializeNode(n: Node<DiagramNodeData>): Record<string, unknown> {
 
 function serializeEdge(e: Edge): Record<string, unknown> {
   const out: Record<string, unknown> = { id: e.id, source: e.source, target: e.target }
-  if (e.data) out.data = e.data
+  if (e.data && Object.keys(e.data).length) out.data = e.data
   if (e.label) out.label = e.label
   return out
 }
@@ -66,13 +67,13 @@ export function configsToJson(configs: Record<string, ConfigLike>): string {
 
 /** 全部图表类型，顺序即工具栏标签顺序 */
 export const TAB_KEYS: DiagramType[] = [
-  'usecase', 'structure', 'entity', 'er', 'sequence', 'class', 'activity', 'deployment', 'flowchart',
+  'usecase', 'structure', 'flowchart', 'entity', 'er', 'sequence', 'class', 'activity', 'deployment',
 ]
 
 /** 单张图的平面 JSON → 运行时配置 */
 export function parseDiagram(text: string): ConfigLike {
   const data = JSON.parse(text)
-  const nodes: Node<DiagramNodeData>[] = (data.nodes || []).map((n: any) => {
+  const nodes: Node<DiagramNodeData>[] = (data.nodes || []).map((n: Record<string, unknown>) => {
     // 除 id / type 外的字段整体保留（排除式）：读入侧此前是白名单，
     // 任何新增字段（例如 ER 图的 fields）都会在"写盘 → 读回"之间被静默丢掉。
     const { id: rawId, type: rawType, ...rest } = n || {}
@@ -83,35 +84,90 @@ export function parseDiagram(text: string): ConfigLike {
       position: { x: 0, y: 0 },
     }
   })
-  const edges: Edge[] = (data.edges || []).map((e: any, i: number) => ({
-    id: e.id ?? `edge_${i}`,
+  const edges: Edge[] = (data.edges || []).map((e: Record<string, unknown> & { data?: Record<string, unknown> }, i: number) => ({
+    id: String(e.id ?? `edge_${i}`),
     source: String(e.source),
     target: String(e.target),
-    ...(e.data && { data: e.data }),
-    ...(e.label && { label: e.label }),
+    data: { ...Object.fromEntries(['sourceCard', 'targetCard', 'sourceRole', 'targetRole'].filter((key) => e[key] !== undefined).map((key) => [key, e[key]])), ...e.data },
+    ...(e.label ? { label: String(e.label) } : {}),
   }))
   return { nodes, edges }
 }
 
-/** 全量 JSON → ConfigMap（每张图独立空配置，避免共享同一对象） */
-export function jsonToConfigs(json: string): Record<DiagramType, ConfigLike> | null {
-  try {
-    const flat = JSON.parse(json)
-    // 形状校验：必须是对象，且至少含一个图表类型的键。
-    // 否则（例如单图 `{nodes,edges}`、空对象 `{}`、数组）返回 null，
-    // 由调用方提示「JSON 格式不正确」，不再静默把 8 张图全部清空。
-    if (!flat || typeof flat !== 'object' || Array.isArray(flat)) return null
-    if (!TAB_KEYS.some((key) => flat[key] !== undefined)) return null
+const nodeTypes: Record<DiagramType, string[]> = {
+  usecase: ['actor', 'usecase'], structure: ['rectangle'], entity: ['rectangle', 'ellipse'],
+  er: ['erEntity', 'erDiamond'], sequence: ['participant', 'activation'],
+  class: ['class', 'interface', 'enum'], activity: ['action', 'decision', 'start', 'end', 'fork', 'join'],
+  deployment: ['server', 'database', 'node', 'artifact', 'component', 'browser', 'mobile'],
+  flowchart: ['start', 'end', 'process', 'decision'],
+}
 
-    const configs = {} as Record<DiagramType, ConfigLike>
-    for (const key of TAB_KEYS) {
-      configs[key] = flat[key] ? parseDiagram(JSON.stringify(flat[key])) : { nodes: [], edges: [] }
-      // 读入时归一化，避免历史/导入数据里"同一个子节点被多个父级引用"而膨胀
-      if (key === 'usecase') configs[key] = normalizeUseCaseConfig(configs[key])
-      if (key === 'entity') configs[key] = normalizeEntityConfig(configs[key])
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function validId(value: unknown) {
+  return (typeof value === 'string' && !!value.trim()) || Number.isFinite(value)
+}
+
+function validDiagram(value: unknown, key: DiagramType) {
+  if (!record(value) || !Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false
+  const ids = new Set<string>()
+  for (const node of value.nodes) {
+    if (!record(node) || !validId(node.id) || ids.has(String(node.id))) return false
+    if (typeof node.type !== 'string' || !nodeTypes[key].includes(node.type)) return false
+    if (['label', 'fontFamily', 'group', 'stereotype', 'technology'].some(k =>
+      node[k] !== undefined && typeof node[k] !== 'string')) return false
+    if (['x', 'y', 'fontSize', 'spacing', 'row', 'col', 'rx', 'ry'].some(k => node[k] !== undefined && !Number.isFinite(node[k]))) return false
+    if (node.fields !== undefined && (!Array.isArray(node.fields) || node.fields.some(f =>
+      !record(f) || typeof f.name !== 'string' || (f.type !== undefined && typeof f.type !== 'string') ||
+      (f.comment !== undefined && typeof f.comment !== 'string')))) return false
+    for (const list of [node.attributes, node.methods]) {
+      if (list !== undefined && (!Array.isArray(list) || list.some(item => typeof item !== 'string'))) return false
     }
-    return configs
+    ids.add(String(node.id))
+  }
+  const edgeIds = new Set<string>()
+  return value.edges.every((edge, index) => {
+    if (!record(edge) || !validId(edge.source) || !validId(edge.target)) return false
+    if (!ids.has(String(edge.source)) || !ids.has(String(edge.target))) return false
+    if (edge.label !== undefined && typeof edge.label !== 'string') return false
+    if (edge.data !== undefined && !record(edge.data)) return false
+    for (const data of [edge, edge.data]) {
+      if (record(data) && ['label', 'guard', 'sourceRole', 'targetRole', 'sourceCard', 'targetCard']
+        .some(k => data[k] !== undefined && typeof data[k] !== 'string')) return false
+    }
+    if (record(edge.data) && edge.data.line !== undefined && (!Array.isArray(edge.data.line) ||
+        edge.data.line.some(p => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)))) return false
+    const id = edge.id ?? `edge_${index}`
+    if (!validId(id) || edgeIds.has(String(id))) return false
+    edgeIds.add(String(id))
+    return true
+  })
+}
+
+/** Validate the entire file before offering any replacements. Missing tabs are untouched. */
+export function parseConfigPatch(json: string): Partial<Record<DiagramType, ConfigLike>> | null {
+  try {
+    const flat: unknown = JSON.parse(json)
+    if (!record(flat)) return null
+    const patch: Partial<Record<DiagramType, ConfigLike>> = {}
+    for (const key of TAB_KEYS) {
+      if (!Object.hasOwn(flat, key)) continue
+      if (!validDiagram(flat[key], key)) return null
+      const cfg = parseDiagram(JSON.stringify(flat[key]))
+      patch[key] = key === 'usecase' ? normalizeUseCaseConfig(cfg)
+        : key === 'entity' ? normalizeEntityConfig(cfg)
+        : key === 'er' ? normalizeErRelations(cfg) : cfg
+    }
+    return Object.keys(patch).length ? patch : null
   } catch { return null }
+}
+
+export function jsonToConfigs(json: string): Record<DiagramType, ConfigLike> | null {
+  const patch = parseConfigPatch(json)
+  if (!patch) return null
+  return Object.fromEntries(TAB_KEYS.map(key => [key, patch[key] ?? { nodes: [], edges: [] }])) as Record<DiagramType, ConfigLike>
 }
 
 /**

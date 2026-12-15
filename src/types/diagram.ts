@@ -88,6 +88,8 @@ export interface DiagramEdgeData extends Record<string, unknown> {
 
 // ER图边数据
 export interface EREdgeData extends DiagramEdgeData {
+  sourceRole?: string
+  targetRole?: string
   sourceCard?: string
   targetCard?: string
 }

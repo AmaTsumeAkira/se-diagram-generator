@@ -1,0 +1,477 @@
+import { measureErLayout } from './erLayoutQuality'
+import type { ELK } from 'elkjs/lib/elk-api'
+import type { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api'
+import type { Node, Edge } from '@xyflow/react'
+import type { DiagramNodeData } from '../types/diagram'
+import { routeRelations, diamondOnPath, collectERRelations } from './erRouting'
+import { estimateEntityWidth } from './erLayout'
+
+
+/** Bounded search over complete layouts; no table-specific post-placement moves. */
+export async function layoutErWithElk(elk: ELK, nodes: Node<DiagramNodeData>[], edges: Edge[], preferredDirection?: 'RIGHT' | 'DOWN'): Promise<{ nodes: Node<DiagramNodeData>[]; edges: Edge[] }> {
+  if (!nodes.some((node) => node.type === 'erEntity')) return { nodes, edges }
+  const directions: ('RIGHT' | 'DOWN')[] = preferredDirection ? [preferredDirection] : ['RIGHT', 'DOWN']
+  let best: Awaited<ReturnType<typeof layoutCandidate>> | undefined
+  let bestQuality: ReturnType<typeof measureErLayout> | undefined
+  for (const direction of directions) {
+    for (const mode of ['layered', 'nearest', 'balanced', 'coherent'] as const) {
+      const candidate = await layoutCandidate(elk, nodes, edges, direction, mode)
+      const refined = rerouteWholeGraph(candidate)
+      const refinedQuality = measureErLayout(refined)
+      const initialQuality = measureErLayout(candidate)
+      let selected = refinedQuality.violations === 0 && (initialQuality.violations > 0 || refinedQuality.cost < initialQuality.cost) ? refined : candidate
+      // Snap nearby centers together as a whole-graph candidate, then route
+      // every edge again. This removes small stair steps without moving one
+      // business-specific leaf or retaining stale paths.
+      const aligned = rerouteWholeGraph(alignCenters(candidate))
+      const alignedQuality = measureErLayout(aligned)
+      const selectedQuality = measureErLayout(selected)
+      if (alignedQuality.violations === 0 && (selectedQuality.violations > 0 || alignedQuality.cost < selectedQuality.cost)) selected = aligned
+      selected = packComponents(selected)
+      const quality = measureErLayout(selected)
+      if (!bestQuality || quality.violations < bestQuality.violations ||
+          (quality.violations === bestQuality.violations && quality.cost < bestQuality.cost)) {
+        best = selected; bestQuality = quality
+      }
+    }
+  }
+  for (const seed of [42, 43, 44, 45]) {
+    const candidate = await layoutStressCandidate(elk, nodes, edges, 100, seed)
+    for (const variant of [candidate, alignCenters(candidate)]) {
+      const routed = packComponents(rerouteWholeGraph(variant))
+      const quality = measureErLayout(routed)
+      if (!bestQuality || quality.violations < bestQuality.violations ||
+          (quality.violations === bestQuality.violations && quality.cost < bestQuality.cost)) {
+        best = routed; bestQuality = quality
+      }
+    }
+  }
+  if (!best || bestQuality?.violations) throw new Error('No valid ER layout satisfying midpoint and collision constraints')
+  return packComponents(best)
+}
+
+export async function layoutCandidate(elk: ELK, nodes: Node<DiagramNodeData>[], edges: Edge[], direction: 'RIGHT' | 'DOWN', mode: 'layered' | 'nearest' | 'balanced' | 'coherent') {
+  const entities = nodes.filter((node) => node.type === 'erEntity')
+  if (!entities.length) return { nodes, edges }
+  const diamonds = nodes.filter((node) => node.type === 'erDiamond')
+  const { relations } = collectERRelations(diamonds.map((node) => ({ id: node.id, label: String(node.data.label || '') })), edges)
+  const diamondById = new Map(diamonds.map((node) => [node.id.replace(/^(dia_)+/, ''), node]))
+  const selfDiamondIds = new Set(relations.filter((relation) => relation.srcId === relation.tgtId).map((relation) => diamondById.get(relation.id)?.id))
+  const vertical = direction === 'DOWN'
+  const children: ElkNode[] = [...entities, ...diamonds.filter((node) => !selfDiamondIds.has(node.id))].map((node) => {
+    const width = node.type === 'erEntity' ? estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14) : 56
+    const height = node.type === 'erEntity' ? 44 : 32
+    return { id: node.id, width, height,
+      layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
+      ports: [
+        { id: `${node.id}:out`, x: vertical ? width / 2 : width, y: vertical ? height : height / 2, width: 0, height: 0, layoutOptions: { 'elk.port.side': vertical ? 'SOUTH' : 'EAST' } },
+        { id: `${node.id}:in`, x: vertical ? width / 2 : 0, y: vertical ? 0 : height / 2, width: 0, height: 0, layoutOptions: { 'elk.port.side': vertical ? 'NORTH' : 'WEST' } },
+      ] }
+  })
+  const elkEdges: ElkExtendedEdge[] = []
+  for (const relation of relations) {
+    const diamond = diamondById.get(relation.id)
+    if (!diamond) continue
+    if (relation.srcId === relation.tgtId) {
+      elkEdges.push({ id: `${relation.id}:loop`, sources: [`${relation.srcId}:out`], targets: [`${relation.tgtId}:in`],
+        labels: [{ id: diamond.id, text: relation.label, width: 56, height: 32,
+          layoutOptions: { 'elk.edgeLabels.placement': 'CENTER', 'elk.edgeLabels.inline': 'true' } }] })
+      continue
+    }
+    elkEdges.push({ id: `${relation.id}:a`, sources: [`${relation.srcId}:out`], targets: [`${diamond.id}:in`] })
+    elkEdges.push({ id: `${relation.id}:b`, sources: [`${diamond.id}:out`], targets: [`${relation.tgtId}:in`] })
+  }
+  // Distinct ports may share the exact midpoint coordinate. Giving every
+  // relationship its own port prevents ELK from treating them as a hyperedge.
+  for (const child of children) {
+    const [outPort, inPort] = child.ports!
+    const ports = []
+    for (const edge of elkEdges) {
+      if (edge.sources[0] === `${child.id}:out`) {
+        const id = `${child.id}:${edge.id}:out`
+        ports.push({ ...outPort, id }); edge.sources = [id]
+      }
+      if (edge.targets[0] === `${child.id}:in`) {
+        const id = `${child.id}:${edge.id}:in`
+        ports.push({ ...inPort, id }); edge.targets = [id]
+      }
+    }
+    child.ports = ports
+  }
+  const input: ElkNode = { id: 'er', children, edges: elkEdges, layoutOptions: {
+    'elk.algorithm': 'layered', 'elk.randomSeed': '42', 'elk.direction': direction, 'elk.edgeRouting': 'ORTHOGONAL',
+    'elk.spacing.nodeNode': '64', 'elk.layered.spacing.nodeNodeBetweenLayers': '64',
+    'elk.spacing.edgeLabel': '28', 'elk.spacing.labelNode': '32', 'elk.spacing.nodeSelfLoop': '80', 'elk.edgeLabels.inline': 'true',
+    'elk.spacing.edgeEdge': '28', 'elk.spacing.edgeNode': '32',
+    'elk.layered.spacing.edgeNodeBetweenLayers': '32',
+    'elk.layered.nodePlacement.favorStraightEdges': 'true',
+    'elk.layered.spacing.edgeEdgeBetweenLayers': '22', 'elk.layered.mergeEdges': 'false',
+    'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+    'elk.separateConnectedComponents': 'true', 'elk.spacing.componentComponent': '70',
+    'elk.padding': '[top=36,left=36,bottom=36,right=36]',
+  } }
+  const initial = await elk.layout(structuredClone(input))
+  const initialPositions = new Map((initial.children || []).map((node) => [node.id, node]))
+  // First find the relative node positions, then choose the nearest of all
+  // four side midpoints for each endpoint. Graph direction is not port direction.
+  const owner = new Map(children.flatMap((node) => (node.ports || []).map((port) => [port.id, node.id] as const)))
+  const portUse = new Map<string, number>()
+  for (const edge of elkEdges) {
+    const sourceId = owner.get(edge.sources[0])!, targetId = owner.get(edge.targets[0])!
+    for (const [nodeId, otherId, portId] of [[sourceId, targetId, edge.sources[0]], [targetId, sourceId, edge.targets[0]]]) {
+      const node = children.find((child) => child.id === nodeId)!
+      const position = initialPositions.get(nodeId)!, other = initialPositions.get(otherId)!
+      const dx = (other.x || 0) + (other.width || 0) / 2 - (position.x || 0) - (position.width || 0) / 2
+      const dy = (other.y || 0) + (other.height || 0) / 2 - (position.y || 0) - (position.height || 0) / 2
+      let side = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 'SOUTH' : 'NORTH') : (dx > 0 ? 'EAST' : 'WEST')
+      if (mode === 'balanced' && entities.some((entity) => entity.id === nodeId)) {
+        const options = [
+          { side: 'NORTH', vx: 0, vy: -1 }, { side: 'EAST', vx: 1, vy: 0 },
+          { side: 'SOUTH', vx: 0, vy: 1 }, { side: 'WEST', vx: -1, vy: 0 },
+        ].map((option) => ({ ...option, score: Math.abs(dx - option.vx * node.width! / 2) + Math.abs(dy - option.vy * node.height! / 2) +
+          (portUse.get(`${nodeId}:${option.side}`) || 0) * 160 + (dx * option.vx + dy * option.vy < 0 ? 160 : 0) }))
+        options.sort((a, b) => a.score - b.score)
+        side = options[0].side
+      }
+      if (mode === 'coherent') {
+        const relation = relations.find((item) => edge.id === `${item.id}:a` || edge.id === `${item.id}:b` || edge.id === `${item.id}:loop`)!
+        const source = initialPositions.get(relation.srcId)!, target = initialPositions.get(relation.tgtId)!
+        const relationDx = (target.x || 0) + (target.width || 0) / 2 - (source.x || 0) - (source.width || 0) / 2
+        const relationDy = (target.y || 0) + (target.height || 0) / 2 - (source.y || 0) - (source.height || 0) / 2
+        const axisVertical = Math.abs(relationDy) > 64 && Math.abs(relationDy) > Math.abs(relationDx) * 0.5
+        const outgoing = nodeId === sourceId
+        side = axisVertical ? ((relationDy >= 0) === outgoing ? 'SOUTH' : 'NORTH') : ((relationDx >= 0) === outgoing ? 'EAST' : 'WEST')
+      }
+      const relation = relations.find((item) => edge.id === `${item.id}:a` || edge.id === `${item.id}:b` || edge.id === `${item.id}:loop`)!
+      if (relation.srcId === relation.tgtId) {
+        // A self-reference occupies distinct sides of its entity and a clear
+        // corner, rather than folding both halves back into one short stub.
+        const firstHalf = edge.id === `${relation.id}:a` || portId.endsWith(':out')
+        const atEntity = nodeId === relation.srcId
+        const clockwise = mode === 'balanced' || direction === 'DOWN'
+        side = atEntity
+          ? firstHalf ? 'NORTH' : clockwise ? 'EAST' : 'WEST'
+          : firstHalf ? 'SOUTH' : clockwise ? 'WEST' : 'EAST'
+      }
+      portUse.set(`${nodeId}:${side}`, (portUse.get(`${nodeId}:${side}`) || 0) + 1)
+      const port = node.ports!.find((item) => item.id === portId)!
+      port.x = side === 'EAST' ? node.width! : side === 'WEST' ? 0 : node.width! / 2
+      port.y = side === 'SOUTH' ? node.height! : side === 'NORTH' ? 0 : node.height! / 2
+      port.layoutOptions = { 'elk.port.side': side }
+    }
+  }
+  const graph = mode === 'layered' ? initial : await elk.layout(structuredClone(input))
+  const positions = new Map((graph.children || []).map((node) => [node.id, node]))
+  const routed = new Map((graph.edges || []).map((edge) => [edge.id, edge]))
+  const pointsOf = (id: string) => {
+    const section = routed.get(id)?.sections?.[0]
+    if (!section) throw new Error(`Missing ELK route: ${id}`)
+    return [section.startPoint, ...(section.bendPoints || []), section.endPoint].map((point) => [point.x, point.y])
+  }
+  const loopCenters = new Map<string, { x: number; y: number }>()
+  for (const relation of relations.filter((item) => item.srcId === item.tgtId)) {
+    const diamond = diamondById.get(relation.id)!
+    const label = routed.get(`${relation.id}:loop`)?.labels?.[0]
+    const center = diamondOnPath(pointsOf(`${relation.id}:loop`), label ? { x: (label.x || 0) + 28, y: (label.y || 0) + 16 } : undefined)
+    loopCenters.set(diamond.id, center)
+  }
+  const nextNodes = nodes.map((node) => {
+    const position = positions.get(node.id)
+    if (!position) {
+      const center = loopCenters.get(node.id)
+      return center ? { ...node, data: { ...node.data, x: center.x, y: center.y, row: undefined, col: undefined } } : node
+    }
+    const isDiamond = node.type === 'erDiamond'
+    return { ...node, data: { ...node.data, row: undefined, col: undefined,
+      x: (position.x || 0) + (isDiamond ? (position.width || 56) / 2 : 0),
+      y: (position.y || 0) + (isDiamond ? (position.height || 32) / 2 : 0) } }
+  })
+  const nextEdges: Edge[] = []
+  for (const relation of relations) {
+    const diamond = diamondById.get(relation.id)
+    if (!diamond) continue
+    if (relation.srcId === relation.tgtId) {
+      const line = pointsOf(`${relation.id}:loop`)
+      const center = loopCenters.get(diamond.id)!
+      const horizontal = line.slice(1).some((point, i) => point[1] === line[i][1] && Math.abs(point[1] - center.y) < 0.5 && center.x >= Math.min(point[0], line[i][0]) && center.x <= Math.max(point[0], line[i][0]))
+      nextEdges.push({ id: `e_${relation.id}`, source: relation.srcId, target: relation.tgtId, data: {
+        line, sourceCard: relation.srcCard, targetCard: relation.tgtCard, sourceRole: relation.sourceRole, targetRole: relation.targetRole,
+        sourceCardAt: { x: center.x + (horizontal ? -42 : 12), y: center.y + (horizontal ? -12 : -30) },
+        targetCardAt: { x: center.x + (horizontal ? 42 : 12), y: center.y + (horizontal ? -12 : 30) },
+      } })
+      continue
+    }
+    const position = positions.get(diamond.id)!
+    const a = pointsOf(`${relation.id}:a`), b = pointsOf(`${relation.id}:b`)
+    const line = [...a, [(position.x || 0) + 28, (position.y || 0) + 16], ...b]
+    nextEdges.push({ id: `e_${relation.id}`, source: relation.srcId, target: relation.tgtId,
+      data: { line, sourceCard: relation.srcCard, targetCard: relation.tgtCard, sourceRole: relation.sourceRole, targetRole: relation.targetRole, sourceCardAt: cardNearDiamond(a, true, relation.sourceRole), targetCardAt: cardNearDiamond(b, false, relation.targetRole) } })
+  }
+  return { nodes: nextNodes, edges: nextEdges }
+}
+
+function cardNearDiamond(points: number[][], atEnd: boolean, role?: string) {
+  const ordered = atEnd ? [...points].reverse() : points
+  const first = ordered[0]
+  const next = ordered.find((point) => point[0] !== first[0] || point[1] !== first[1]) || first
+  const dx = next[0] - first[0], dy = next[1] - first[1]
+  const length = Math.abs(dx) + Math.abs(dy) || 1
+  const distance = Math.min(20, length / 2)
+  return { x: first[0] + dx / length * distance + (dy ? (role ? 38 : 12) : 0), y: first[1] + dy / length * distance - (dx ? 12 : 0) }
+}
+
+
+/** Refine all relationship halves together against every entity and diamond. */
+export function rerouteWholeGraph(config: { nodes: Node<DiagramNodeData>[]; edges: Edge[] }) {
+  const boxes = config.nodes.map((node) => {
+    const diamond = node.type === 'erDiamond'
+    const w = diamond ? 56 : estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14), h = diamond ? 32 : 44
+    return { id: node.id, x: Number(node.data.x) - (diamond ? w / 2 : 0), y: Number(node.data.y) - (diamond ? h / 2 : 0), w, h }
+  })
+  const halves = config.edges.flatMap((edge) => {
+    const diamond = `dia_${edge.id.replace(/^e_/, '')}`
+    const entity = boxes.find((box) => box.id === edge.source)!
+    const relation = boxes.find((box) => box.id === diamond)!
+    const self = edge.source === edge.target
+    const targetEntity = boxes.find((box) => box.id === edge.target)!
+    const directions = [
+      { side: 'NORTH' as const, x: 0, y: -1 }, { side: 'EAST' as const, x: 1, y: 0 },
+      { side: 'SOUTH' as const, x: 0, y: 1 }, { side: 'WEST' as const, x: -1, y: 0 },
+    ]
+    const towards = (box: typeof entity, side: typeof directions[number]) => {
+      const dx = box.x + box.w / 2 - relation.x - relation.w / 2, dy = box.y + box.h / 2 - relation.y - relation.h / 2
+      return (dx * side.x + dy * side.y) / (Math.hypot(dx, dy) || 1)
+    }
+    const ports = directions.flatMap((a) => directions.filter((b) => a.side !== b.side).map((b) => ({
+      a: a.side, b: b.side, score: towards(entity, a) + towards(targetEntity, b),
+    }))).sort((a, b) => b.score - a.score)[0]
+    const pair = config.edges.filter((other) => other.source === edge.source && other.target === edge.target || other.source === edge.target && other.target === edge.source)
+    const aligned = entity.x + entity.w / 2 === targetEntity.x + targetEntity.w / 2 || entity.y + entity.h / 2 === targetEntity.y + targetEntity.h / 2
+    const straight = !self && pair.length === 1 && aligned
+    const opposite = (side: typeof ports.a): typeof ports.a => ({ NORTH: 'SOUTH', SOUTH: 'NORTH', EAST: 'WEST', WEST: 'EAST' } as const)[side]
+    const sourceSide = self ? relation.y + relation.h / 2 < entity.y + entity.h / 2 ? 'NORTH' as const : 'SOUTH' as const : opposite(ports.a)
+    const targetSide = self ? relation.x + relation.w / 2 < entity.x + entity.w / 2 ? 'WEST' as const : 'EAST' as const : opposite(ports.b)
+    return [{ id: `${edge.id}:a`, srcId: edge.source, tgtId: diamond, label: '', srcCard: '', tgtCard: '', straight, sourceSide, targetSide: self ? targetSide === 'WEST' ? 'EAST' as const : 'WEST' as const : ports.a },
+      { id: `${edge.id}:b`, srcId: diamond, tgtId: edge.target, label: '', srcCard: '', tgtCard: '', straight, targetSide, sourceSide: self ? sourceSide === 'NORTH' ? 'SOUTH' as const : 'NORTH' as const : ports.b }]
+  })
+  const byId = new Map(boxes.map((box) => [box.id, box]))
+  const distance = (half: typeof halves[number]) => {
+    const a = byId.get(half.srcId)!, b = byId.get(half.tgtId)!
+    return Math.abs(a.x + a.w / 2 - b.x - b.w / 2) + Math.abs(a.y + a.h / 2 - b.y - b.h / 2)
+  }
+  halves.sort((a, b) => Number(b.straight) - Number(a.straight) || distance(a) - distance(b))
+  const routed = new Map(routeRelations(boxes, halves, { routeOnly: true, separateOverlaps: true, skipCards: true }).map((route) => [route.id, route.points]))
+  return { nodes: config.nodes, edges: config.edges.map((edge) => {
+    const a = routed.get(`${edge.id}:a`), b = routed.get(`${edge.id}:b`)
+    const diamond = config.nodes.find((node) => node.id === `dia_${edge.id.replace(/^e_/, '')}`)
+    if (!a || !b || !diamond) return edge
+    return { ...edge, data: { ...edge.data, line: [...a, [Number(diamond.data.x), Number(diamond.data.y)], ...b],
+      sourceCardAt: cardNearDiamond(a, true, edge.data?.sourceRole as string), targetCardAt: cardNearDiamond(b, false, edge.data?.targetRole as string) } }
+  }) }
+}
+
+/** Pack whole disconnected components; never move a table independently of its relations. */
+function packComponents(config: { nodes: Node<DiagramNodeData>[]; edges: Edge[] }) {
+  const parent = new Map(config.nodes.map((node) => [node.id, node.id]))
+  const root = (id: string): string => {
+    const next = parent.get(id)
+    if (!next || next === id) return id
+    const result = root(next); parent.set(id, result); return result
+  }
+  const join = (a: string, b: string) => parent.set(root(a), root(b))
+  for (const edge of config.edges) {
+    join(edge.source, edge.target)
+    const diamond = `dia_${edge.id.replace(/^e_/, '')}`
+    if (parent.has(diamond)) join(edge.source, diamond)
+  }
+  const groups = new Map<string, string>()
+  for (const node of config.nodes) if (node.data.group) {
+    const group = String(node.data.group), first = groups.get(group)
+    if (first) join(first, node.id)
+    else groups.set(group, node.id)
+  }
+  const components = new Map<string, typeof config.nodes>()
+  for (const node of config.nodes) {
+    const key = root(node.id), members = components.get(key) || []
+    members.push(node); components.set(key, members)
+  }
+  if (components.size < 2) return config
+  const boxes = [...components.values()].map((members) => {
+    const bounds = members.map((node) => {
+      const diamond = node.type === 'erDiamond'
+      const w = diamond ? 56 : estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14), h = diamond ? 32 : 44
+      return { x: Number(node.data.x) - (diamond ? w / 2 : 0), y: Number(node.data.y) - (diamond ? h / 2 : 0), w, h }
+    })
+    const ids = new Set(members.map((node) => node.id))
+    for (const edge of config.edges) if (ids.has(edge.source)) {
+      for (const [x, y] of (edge.data?.line as number[][] | undefined) || []) bounds.push({ x, y, w: 0, h: 0 })
+    }
+    const minX = Math.min(...bounds.map((box) => box.x)), minY = Math.min(...bounds.map((box) => box.y))
+    return { members, minX, minY, w: Math.max(...bounds.map((box) => box.x + box.w)) - minX, h: Math.max(...bounds.map((box) => box.y + box.h)) - minY }
+  }).sort((a, b) => b.members.length - a.members.length || b.w * b.h - a.w * a.h)
+  const targetWidth = Math.max(boxes[0].w, Math.sqrt(boxes.reduce((sum, box) => sum + (box.w + 64) * (box.h + 64), 0)) * 1.4)
+  const shifts = new Map<string, { x: number; y: number }>()
+  let x = 0, y = 0, rowHeight = 0
+  for (const box of boxes) {
+    if (x && x + box.w > targetWidth) { x = 0; y += rowHeight + 64; rowHeight = 0 }
+    for (const node of box.members) shifts.set(node.id, { x: x - box.minX, y: y - box.minY })
+    x += box.w + 64; rowHeight = Math.max(rowHeight, box.h)
+  }
+  return {
+    nodes: config.nodes.map((node) => { const shift = shifts.get(node.id)!; return { ...node, data: { ...node.data, x: Number(node.data.x) + shift.x, y: Number(node.data.y) + shift.y } } }),
+    edges: config.edges.map((edge) => {
+      const shift = shifts.get(edge.source)!
+      const move = (point: { x: number; y: number } | undefined) => point && ({ x: point.x + shift.x, y: point.y + shift.y })
+      return { ...edge, data: { ...edge.data, line: (edge.data!.line as number[][]).map(([px, py]) => [px + shift.x, py + shift.y]),
+        sourceCardAt: move(edge.data?.sourceCardAt as { x: number; y: number }), targetCardAt: move(edge.data?.targetCardAt as { x: number; y: number }) } }
+    }),
+  }
+}
+
+export function alignCenters(config: { nodes: Node<DiagramNodeData>[]; edges: Edge[] }) {
+  const centers = config.nodes.map((node) => ({ node,
+    x: Number(node.data.x) + (node.type === 'erEntity' ? estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14) / 2 : 0),
+    y: Number(node.data.y) + (node.type === 'erEntity' ? 22 : 0) }))
+  for (const axis of ['x', 'y'] as const) {
+    const sorted = [...centers].sort((a, b) => a[axis] - b[axis])
+    for (let i = 0; i < sorted.length;) {
+      let j = i + 1
+      while (j < sorted.length && sorted[j][axis] - sorted[i][axis] <= 24) j++
+      const cluster = sorted.slice(i, j)
+      const mean = cluster.reduce((sum, item) => sum + item[axis], 0) / cluster.length
+      cluster.forEach((item) => { item[axis] = mean })
+      i = j
+    }
+  }
+  return { edges: config.edges, nodes: centers.map(({ node, x, y }) => ({ ...node, data: { ...node.data,
+    x: x - (node.type === 'erEntity' ? estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14) / 2 : 0),
+    y: y - (node.type === 'erEntity' ? 22 : 0) } })) }
+}
+
+/** Undirected placement gives hub neighbours room on all four sides. */
+export async function layoutStressCandidate(elk: ELK, nodes: Node<DiagramNodeData>[], edges: Edge[], edgeLength: number, seed = 42) {
+  const entities = nodes.filter((node) => node.type === 'erEntity')
+  const diamonds = nodes.filter((node) => node.type === 'erDiamond')
+  const { relations } = collectERRelations(diamonds.map((node) => ({ id: node.id, label: String(node.data.label || '') })), edges)
+  const children = entities.map((node) => ({ id: node.id,
+    width: estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14), height: 44 }))
+  const seen = new Set<string>()
+  const graphEdges = relations.filter((relation) => {
+    if (relation.srcId === relation.tgtId) return false
+    const key = [relation.srcId, relation.tgtId].sort().join('|')
+    if (seen.has(key)) return false
+    seen.add(key); return true
+  }).map((relation) => ({ id: relation.id, sources: [relation.srcId], targets: [relation.tgtId] }))
+  const graph = await elk.layout({ id: 'er-stress', children, edges: graphEdges, layoutOptions: {
+    'elk.algorithm': 'stress', 'elk.randomSeed': String(seed),
+    'elk.stress.desiredEdgeLength': String(edgeLength * 2), 'elk.stress.iterationLimit': '200',
+    'elk.spacing.componentComponent': '64',
+  } })
+  const positions = new Map(graph.children?.map((node) => [node.id, node]))
+  // Equal clear space between an entity boundary and a diamond boundary:
+  // horizontal: entity width + diamond width + 2 gaps; vertical likewise.
+  const relationGap = 52
+  const gridX = Math.max(...children.map((node) => node.width)) + 56 + relationGap * 2
+  const gridY = 44 + 32 + relationGap * 2
+  const used = new Set<string>()
+  const centers = new Map<string, { x: number; y: number }>()
+  // Snap the entire entity layout to an orthogonal grid, with collision-free
+  // cell assignment. Degree only controls which nodes claim their cells first.
+  const degree = (id: string) => relations.reduce((sum, relation) => sum + Number(relation.srcId === id) + Number(relation.tgtId === id), 0)
+  for (const node of [...entities].sort((a, b) => degree(b.id) - degree(a.id))) {
+    const position = positions.get(node.id)!
+    const x = (position.x || 0) + position.width! / 2, y = (position.y || 0) + 22
+    const gx = Math.round(x / gridX), gy = Math.round(y / gridY)
+    const cells = []
+    for (let radius = 0; radius <= entities.length; radius++) {
+      for (let dx = -radius; dx <= radius; dx++) for (let dy = -radius; dy <= radius; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius || used.has(`${gx + dx}:${gy + dy}`)) continue
+        cells.push({ gx: gx + dx, gy: gy + dy, cost: Math.hypot((gx + dx) * gridX - x, (gy + dy) * gridY - y) })
+      }
+      if (cells.length) break
+    }
+    cells.sort((a, b) => a.cost - b.cost)
+    const cell = cells[0]; used.add(`${cell.gx}:${cell.gy}`)
+    centers.set(node.id, { x: cell.gx * gridX, y: cell.gy * gridY })
+  }
+  // Optimize all entities together. Ordinary single relationships between table pairs get the
+  // four straight axes first; self/parallel relations use the remaining space.
+  // Swapping occupied cells avoids trapping a plain relationship diagonally
+  // merely because a parallel pair claimed a cardinal position first.
+  const pairCount = new Map<string, number>()
+  const pairKey = (a: string, b: string) => [a, b].sort().join('|')
+  for (const relation of relations) {
+    const key = pairKey(relation.srcId, relation.tgtId)
+    pairCount.set(key, (pairCount.get(key) || 0) + 1)
+  }
+  const energy = () => graphEdges.reduce((sum, edge) => {
+    const a = centers.get(edge.sources[0])!, b = centers.get(edge.targets[0])!
+    const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y)
+    const ordinary = pairCount.get(pairKey(edge.sources[0], edge.targets[0])) === 1
+    const blocked = [...centers.values()].some((point) => point !== a && point !== b && (
+      !dx && point.x === a.x && point.y > Math.min(a.y, b.y) && point.y < Math.max(a.y, b.y) ||
+      !dy && point.y === a.y && point.x > Math.min(a.x, b.x) && point.x < Math.max(a.x, b.x)))
+    return sum + dx + dy + (ordinary && dx && dy ? 2000 : 0) + (blocked ? 10000 : 0)
+  }, 0)
+  for (let pass = 0; pass < (entities.length <= 40 ? 4 : 0); pass++) {
+    let changed = false
+    for (const node of [...entities].sort((a, b) => degree(b.id) - degree(a.id))) {
+      if (!degree(node.id)) continue
+      const current = centers.get(node.id)!
+      let best = current, bestSwap: string | undefined, bestCost = energy()
+      const candidates = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]]
+        .map(([dx, dy]) => ({ x: current.x + dx * gridX, y: current.y + dy * gridY }))
+      candidates.push(...[...centers.values()].filter((point) => point !== current))
+      for (const next of candidates) {
+        const occupant = [...centers.entries()].find(([id, point]) => id !== node.id && point.x === next.x && point.y === next.y)
+        centers.set(node.id, next)
+        if (occupant) centers.set(occupant[0], current)
+        const value = energy()
+        centers.set(node.id, current)
+        if (occupant) centers.set(occupant[0], occupant[1])
+        if (value < bestCost) { best = next; bestSwap = occupant?.[0]; bestCost = value }
+      }
+      if (best !== current) {
+        centers.set(node.id, best)
+        if (bestSwap) centers.set(bestSwap, current)
+        changed = true
+      }
+    }
+    if (!changed) break
+  }
+  const diamondCenters = new Map<string, { x: number; y: number }>()
+  for (const relation of [...relations].sort((a, b) => Number(a.srcId === a.tgtId) - Number(b.srcId === b.tgtId))) {
+    const a = centers.get(relation.srcId)!, b = centers.get(relation.tgtId)!
+    let x = (a.x + b.x) / 2, y = (a.y + b.y) / 2
+    if (relation.srcId === relation.tgtId) {
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([dx, dy]) => {
+        const entity = children.find((node) => node.id === relation.srcId)!
+        const x = a.x + dx * (entity.width / 2 + 40), y = a.y + dy * 66
+        const neighbours = relations.filter((item) => item.srcId !== item.tgtId && (item.srcId === relation.srcId || item.tgtId === relation.srcId))
+          .flatMap((item) => [centers.get(item.srcId === relation.srcId ? item.tgtId : item.srcId)!, ...(diamondCenters.has(item.id) ? [diamondCenters.get(item.id)!] : [])])
+        const clearance = -Math.max(-1, ...neighbours.map((point) => {
+          const nx = point.x - a.x, ny = point.y - a.y
+          return (nx * dx + ny * dy) / (Math.hypot(nx, ny) * Math.SQRT2 || 1)
+        }))
+        return { x, y, clearance }
+      }).sort((a, b) => b.clearance - a.clearance)
+      x = corners[0].x; y = corners[0].y
+    } else {
+      const parallel = relations.filter((item) => item.srcId !== item.tgtId &&
+        [item.srcId, item.tgtId].sort().join('|') === [relation.srcId, relation.tgtId].sort().join('|'))
+      const offset = (parallel.indexOf(relation) - (parallel.length - 1) / 2) * 120
+      const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy) || 1
+      x -= dy / length * offset; y += dx / length * offset
+    }
+    diamondCenters.set(relation.id, { x, y })
+  }
+  return { nodes: nodes.map((node) => {
+    const diamond = node.type === 'erDiamond'
+    const center = diamond ? diamondCenters.get(node.id.replace(/^(dia_)+/, '')) : centers.get(node.id)
+    if (!center) return node
+    return { ...node, data: { ...node.data, row: undefined, col: undefined,
+      x: center.x - (diamond ? 0 : estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14) / 2),
+      y: center.y - (diamond ? 0 : 22) } }
+  }), edges: relations.map((relation): Edge => ({ id: `e_${relation.id}`, source: relation.srcId, target: relation.tgtId,
+    data: { sourceCard: relation.srcCard, targetCard: relation.tgtCard, sourceRole: relation.sourceRole, targetRole: relation.targetRole } })) }
+}

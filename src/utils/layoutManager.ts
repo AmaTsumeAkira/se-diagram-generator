@@ -202,7 +202,7 @@ export function layoutDeployment(
   // 按层分组
   const layers = new Map<string, Node<DiagramNodeData>[]>()
   nodes.forEach(node => {
-    const layer = (node.data as any).layer || 'default'
+    const layer = String(node.data.layer || 'default')
     const list = layers.get(layer) || []
     list.push(node)
     layers.set(layer, list)

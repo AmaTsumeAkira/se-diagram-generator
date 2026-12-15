@@ -1,6 +1,8 @@
+import assert from 'node:assert/strict'
+import JSZip from 'jszip'
 /**
  * 引擎自检：在 Node 里把 9 类图各渲染一遍 SVG + VSDX。
- * 运行：npx tsx mcp/selftest.ts
+ * 运行：npx tsx api/selftest.ts
  */
 import { DIAGRAM_TYPES, ER_NOTATIONS, renderSvg, renderVsdx, type DiagramSpec, type DiagramType } from './engine.ts'
 
@@ -142,6 +144,12 @@ for (const type of DIAGRAM_TYPES) {
 for (const notation of ER_NOTATIONS) {
   try {
     const svg = await renderSvg(samples.er, notation)
+    const { buffer } = await renderVsdx(samples.er, notation)
+    const zip = await JSZip.loadAsync(buffer)
+    const xml = await zip.file('visio/pages/page1.xml')!.async('string')
+    assert.ok(xml.includes('用户') && xml.includes('订单') && xml.includes('拥有'))
+    assert.equal(xml.includes('user_id'), notation === 'table' || notation === 'attribute')
+    assert.ok(!xml.includes('NaN'))
     console.log(`PASS er/${notation.padEnd(10)} svg=${String(svg.length).padStart(6)}B`)
   } catch (e) {
     failures++

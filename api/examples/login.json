@@ -1,0 +1,5 @@
+{
+  "mermaid": "flowchart TD\nS([开始]) --> A[输入账号和密码]\nA --> B{验证通过？}\nB -->|是| C[进入首页]\nC --> E([结束])\nB -->|否| D[提示重新输入]\nD --> A",
+  "format": "png",
+  "scale": 2
+}

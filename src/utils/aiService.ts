@@ -1,3 +1,4 @@
+import { getAiModel, getAiThinking, getApiUrl } from './aiSettings'
 import type { ERState } from '../components/panels/NodeEditor'
 import { parseFieldsText } from './erFields'
 
@@ -17,27 +18,7 @@ function getEffectiveApiUrl(): string {
   if (import.meta.env.DEV) {
     return '/api/ai/zen/go/v1/chat/completions'
   }
-  try {
-    return localStorage.getItem('diagram-ai-api-url') || 'https://opencode.ai/zen/go/v1/chat/completions'
-  } catch {
-    return 'https://opencode.ai/zen/go/v1/chat/completions'
-  }
-}
-function getEffectiveModel(): string {
-  try {
-    return localStorage.getItem('diagram-ai-model') || 'deepseek-v4-pro'
-  } catch {
-    return 'deepseek-v4-pro'
-  }
-}
-
-function getAiThinking(): boolean {
-  try {
-    const val = localStorage.getItem('diagram-ai-thinking')
-    return val === null ? true : val === 'true'
-  } catch {
-    return true
-  }
+  return getApiUrl()
 }
 
 /**
@@ -81,8 +62,8 @@ ${input}
 `
 
   try {
-    const modelName = getEffectiveModel()
-    const payload: any = {
+    const modelName = getAiModel()
+    const payload: Record<string, unknown> = {
       model: modelName,
       messages: [
         { role: 'system', content: '你是一个只输出合法 JSON 的 AI 助手。' },
@@ -136,9 +117,9 @@ ${input}
       }),
       relationships
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error('AI parse error:', error)
-    throw new Error(`AI 解析失败: ${error.message}`)
+    throw new Error(`AI 解析失败: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
 }
 
@@ -187,8 +168,8 @@ ${input}
 `
 
   try {
-    const modelName = getEffectiveModel()
-    const payload: any = {
+    const modelName = getAiModel()
+    const payload: Record<string, unknown> = {
       model: modelName,
       messages: [
         { role: 'system', content: '你是一个只输出合法 JSON 的 AI 助手。' },
@@ -231,9 +212,9 @@ ${input}
       classes: result.classes || [],
       relations
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error('AI Class parse error:', error)
-    throw new Error(`AI 解析类图失败: ${error.message}`)
+    throw new Error(`AI 解析类图失败: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
 }
 

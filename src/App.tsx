@@ -1,32 +1,36 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
+import { useErElkLayout } from './hooks/useErElkLayout'
+import { Undo2, Redo2, Download, Settings2, Keyboard, Grid2X2, Languages, RotateCcw, Check, ChevronDown } from 'lucide-react'
+import { lazy, Suspense, useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ReactFlowProvider } from '@xyflow/react'
 import type { Edge, Node } from '@xyflow/react'
 import UseCaseDiagram from './components/diagrams/UseCaseDiagram'
-import StructureDiagram from './components/diagrams/StructureDiagram'
 import EntityAttributeDiagram from './components/diagrams/EntityAttributeDiagram'
-import ERDiagram from './components/diagrams/ERDiagram'
-import SequenceDiagram from './components/diagrams/SequenceDiagram'
-import ClassDiagram from './components/diagrams/ClassDiagram'
-import ActivityDiagram from './components/diagrams/ActivityDiagram'
-import DeploymentDiagram from './components/diagrams/DeploymentDiagram'
-import FlowchartDiagram from './components/diagrams/FlowchartDiagram'
 import NodeEditor from './components/panels/NodeEditor'
-import ExportModal from './components/panels/ExportModal'
 import ExportDataModal from './components/panels/ExportDataModal'
 import SettingsModal from './components/panels/SettingsModal'
 import PromoPopup from './components/PromoPopup'
 import { useUndoRedo } from './hooks/useUndoRedo'
-import { isMcpBridgeEnabled, useMcpBridge } from './hooks/useMcpBridge'
 import type { DiagramNodeData, DiagramType, ConfigMap, ERNotation } from './types/diagram'
 import type { UseCaseState, TreeNode, EntityState, SequenceState, ERState, ClassState, ActivityState, DeploymentState, FlowState } from './components/panels/NodeEditor'
 import { useCasePresets, structureNodes, structureEdges, userEntityPreset, erSystemJson, sequenceSystemJson, classSystemJson, activitySystemJson, deploymentSystemJson, flowchartSampleJson } from './data/mockData'
-import { configsToJson, parseDiagram, jsonToConfigs, normalizeUseCaseConfig, normalizeEntityConfig, TAB_KEYS } from './utils/configSerialize'
+import { configsToJson, parseDiagram, parseConfigPatch, jsonToConfigs, normalizeUseCaseConfig, normalizeEntityConfig, TAB_KEYS } from './utils/configSerialize'
 import i18n from './i18n'
 
+const StructureDiagram = lazy(() => import('./components/diagrams/StructureDiagram'))
+const ERDiagram = lazy(() => import('./components/diagrams/ERDiagram'))
+const SequenceDiagram = lazy(() => import('./components/diagrams/SequenceDiagram'))
+const ClassDiagram = lazy(() => import('./components/diagrams/ClassDiagram'))
+const ActivityDiagram = lazy(() => import('./components/diagrams/ActivityDiagram'))
+const DeploymentDiagram = lazy(() => import('./components/diagrams/DeploymentDiagram'))
+const FlowchartDiagram = lazy(() => import('./components/diagrams/FlowchartDiagram'))
+const ExportModal = lazy(() => import('./components/panels/ExportModal'))
+
 const LS_KEY = 'diagram-editor-configs'
+const BACKUP_KEY = LS_KEY + '-before-import'
 
 const tabKeys = TAB_KEYS
+const menuItem = 'flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-blue-500 [&>svg]:shrink-0 [&>svg]:text-gray-500'
 
 // localStorage 安全操作
 function safeGetItem(key: string): string | null {
@@ -44,16 +48,6 @@ function safeSetItem(key: string, value: string): boolean {
     return true
   } catch (e) {
     console.warn('Failed to write to localStorage:', e)
-    return false
-  }
-}
-
-function safeRemoveItem(key: string): boolean {
-  try {
-    localStorage.removeItem(key)
-    return true
-  } catch (e) {
-    console.warn('Failed to remove from localStorage:', e)
     return false
   }
 }
@@ -234,7 +228,7 @@ function configToSequenceState(cfg: { nodes: Node<DiagramNodeData>[]; edges: Edg
   const participants = cfg.nodes.filter((n) => n.type === 'participant').map((p) => ({
     id: p.id,
     label: (p.data.label as string) || '',
-    participantType: ((p.data as any).participantType || 'system') as 'actor' | 'system' | 'database',
+    participantType: (p.data.participantType || 'system') as 'actor' | 'system' | 'database',
   }))
   // 编辑器不建模的节点（例如 activation）与它们相关的边：原样带着走，避免「应用修改」时被吞
   const extraNodes = cfg.nodes
@@ -248,8 +242,8 @@ function configToSequenceState(cfg: { nodes: Node<DiagramNodeData>[]; edges: Edg
       id: e.id,
       source: e.source,
       target: e.target,
-      label: (e.label as string) || (e as any).data?.label || '',
-      messageType: (((e as any).data?.messageType || 'sync') as 'sync' | 'async' | 'return'),
+      label: (e.label as string) || (e.data?.label as string) || '',
+      messageType: ((e.data?.messageType || 'sync') as 'sync' | 'async' | 'return'),
     }))
   const extraEdges = cfg.edges.filter(
     (e) => extraNodeIds.has(String(e.source)) || extraNodeIds.has(String(e.target)),
@@ -292,6 +286,8 @@ function configToERState(cfg: { nodes: Node<DiagramNodeData>[]; edges: Edge[] })
         label: (dia.data.label as string) || '',
         source: lineEdge.source,
         target: lineEdge.target,
+        sourceRole: d.sourceRole as string | undefined,
+        targetRole: d.targetRole as string | undefined,
         sourceCard: (d.sourceCard as string) || '1',
         targetCard: (d.targetCard as string) || 'N',
         diamondX,
@@ -310,6 +306,8 @@ function configToERState(cfg: { nodes: Node<DiagramNodeData>[]; edges: Edge[] })
         label: (dia.data.label as string) || '',
         source: inEdge.source,
         target: outEdge.target,
+        sourceRole: inEdge.data?.sourceRole as string | undefined,
+        targetRole: outEdge.data?.targetRole as string | undefined,
         sourceCard: (inEdge.data?.sourceCard as string) || '1',
         targetCard: (outEdge.data?.targetCard as string) || 'N',
         diamondX,
@@ -346,7 +344,7 @@ function configToClassState(cfg: { nodes: Node<DiagramNodeData>[]; edges: Edge[]
       source: e.source,
       target: e.target,
       relationType: (e.data?.relationType as string) || 'association',
-      label: (e.data?.label as string) || undefined,
+      label: (e.data?.label as string) || (e.label as string) || undefined,
     }))
   return { classes, relations } as ClassState & { classes: (ClassState['classes'][number] & { type: 'class' | 'interface' | 'enum' })[] }
 }
@@ -434,15 +432,21 @@ const initialConfigs: ConfigMap = {
   flowchart: parseDiagram(flowchartSampleJson),
 }
 
-function loadConfigs(): ConfigMap {
+function loadSession() {
   const raw = safeGetItem(LS_KEY)
-  if (raw) {
-    try {
-      const restored = jsonToConfigs(raw)
-      if (restored) return restored
-    } catch { /* ignore */ }
-  }
-  return initialConfigs
+  if (!raw) return { configs: initialConfigs, unreadable: null }
+  const restored = jsonToConfigs(raw)
+  if (restored) return { configs: restored, unreadable: null }
+  // A damaged tab in an older save should not hide all of the user's other work.
+  const configs = { ...initialConfigs }
+  try {
+    const flat = JSON.parse(raw)
+    for (const key of tabKeys) {
+      const patch = parseConfigPatch(JSON.stringify({ [key]: flat?.[key] }))
+      if (patch?.[key]) configs[key] = patch[key]
+    }
+  } catch { /* Keep the original text available for recovery. */ }
+  return { configs, unreadable: raw }
 }
 
 // ====== Shortcut Help ======
@@ -452,30 +456,32 @@ function loadConfigs(): ConfigMap {
 function App() {
   const { t } = useTranslation()
   const [active, setActive] = useState<DiagramType>('usecase')
-  const [configVersion, setConfigVersion] = useState(0)
+  const [selectedFlowStep, setSelectedFlowStep] = useState<string | null>(null)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const flowRef = useRef<HTMLDivElement>(null)
   const toggleLang = () => { const next = i18n.language === 'zh' ? 'en' : 'zh'; i18n.changeLanguage(next); safeSetItem('lang', next) }
 
-  const { present: configs, push: pushConfigs, undo, redo, canUndo, canRedo } = useUndoRedo<ConfigMap>(loadConfigs())
+  const [session] = useState(loadSession)
+  const { present: configs, version: configVersion, push: pushConfigs, undo, redo, canUndo, canRedo } = useUndoRedo<ConfigMap>(session.configs)
 
-  // Persist to localStorage
+  const [saveFailed, setSaveFailed] = useState(false)
   useEffect(() => {
-    safeSetItem(LS_KEY, configsToJson(configs))
-  }, [configs])
-
-  // Increment version when configs change (apply / undo / redo / import)
-  useEffect(() => {
-    setConfigVersion((v) => v + 1)
-  }, [configs])
-
-  // ====== MCP 桥接：外部推来的图应用到编辑器，当前配置上报给 MCP ======
-  const handleMcpApply = useCallback((next: ConfigMap, type?: DiagramType) => {
-    pushConfigs(next)
-    if (type) setActive(type)
-  }, [pushConfigs])
-  const mcpEnabled = isMcpBridgeEnabled()
-  const mcpBridge = useMcpBridge({ configs, onApply: handleMcpApply, enabled: mcpEnabled })
+    // Never overwrite unreadable local data just by opening the app.
+    if (!configVersion) return
+    const save = () => {
+      if (session.unreadable && !safeSetItem(LS_KEY + '-unreadable', session.unreadable)) {
+        setSaveFailed(true)
+        return
+      }
+      setSaveFailed(!safeSetItem(LS_KEY, configsToJson(configs)))
+    }
+    const timer = window.setTimeout(save, 300)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [configs, configVersion, session])
 
   // ? key → toggle shortcut panel
   useEffect(() => {
@@ -503,9 +509,9 @@ function App() {
             : active === 'entity' ? normalizeEntityConfig(result)
               : result
         pushConfigs({ ...configs, [active]: normalized })
-      } catch { /* ignore */ }
+      } catch { alert(t('import.jsonError')) }
     },
-    [active, configs, pushConfigs]
+    [active, configs, pushConfigs, t]
   )
 
   // ====== Derive editor states from configs ======
@@ -518,6 +524,7 @@ function App() {
   const activityState = useMemo(() => configToActivityState(configs.activity), [configs.activity])
   const deploymentState = useMemo(() => configToDeploymentState(configs.deployment), [configs.deployment])
   const flowState = useMemo(() => configToFlowState(configs.flowchart), [configs.flowchart])
+  const flowSelection = flowState.nodes.some((node) => node.id === selectedFlowStep) ? selectedFlowStep : flowState.nodes.find((node) => node.nodeType === 'process')?.id || flowState.nodes[0]?.id || null
 
   // ====== Derive diagram data ======
   const useCaseGroups = useMemo(() => {
@@ -552,7 +559,8 @@ function App() {
   const [showExport, setShowExport] = useState(false)
   const [showDataExport, setShowDataExport] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
-  const [pendingImport, setPendingImport] = useState<ConfigMap | null>(null)
+  const [hasBackup, setHasBackup] = useState(() => !!safeGetItem(BACKUP_KEY))
+  const [pendingImport, setPendingImport] = useState<Partial<ConfigMap> | null>(null)
   // ER 图表示法（chen=陈氏 / entity=实体直连 / attribute=字段环绕 / table=表格型）
   const [erNotation, setErNotation] = useState<ERNotation>(() => {
     try {
@@ -561,6 +569,7 @@ function App() {
     } catch { /* 忽略隐私模式等异常 */ }
     return 'chen'
   })
+  const elkEr = useErElkLayout(configs.er, active === 'er' && erNotation === 'chen')
   const changeErNotation = (n: ERNotation) => {
     setErNotation(n)
     try {
@@ -572,13 +581,12 @@ function App() {
   // ====== Reset ======
   const handleReset = () => {
     if (!window.confirm(t('reset.confirm'))) return
-    safeRemoveItem(LS_KEY)
     pushConfigs(initialConfigs)
   }
 
   // ====== Import ======
   const parseQuickFormat = (text: string, type: DiagramType) => {
-    const lines = text.trim().split('\n').filter(Boolean).map((l) => l.trim().split(/\s+/))
+    const lines = text.trim().split('\n').filter(l => l.trim()).map((l) => l.trim().split(/\s+/))
     if (lines.length === 0) return null
 
     if (type === 'structure') {
@@ -615,7 +623,6 @@ function App() {
     return { nodes, edges }
   }
 
-  const emptyConfig = { nodes: [], edges: [] }
   const mdSectionMap: Record<string, DiagramType> = {
     '用例图': 'usecase', 'Use Case': 'usecase',
     '功能结构图': 'structure', 'Structure': 'structure',
@@ -628,38 +635,49 @@ function App() {
   }
   // 纯文本快速导入只支持这三种图（其余图的节点语义无法用「空格分隔的层级文本」表达）
   const quickFormatTypes: DiagramType[] = ['usecase', 'structure', 'entity']
-  const emptyConfigMap = (): ConfigMap => ({
-    usecase: { ...emptyConfig }, structure: { ...emptyConfig }, entity: { ...emptyConfig },
-    er: { ...emptyConfig }, sequence: { ...emptyConfig }, class: { ...emptyConfig },
-    activity: { ...emptyConfig }, deployment: { ...emptyConfig }, flowchart: { ...emptyConfig },
-  })
+  const confirmImport = () => {
+    if (!pendingImport) return
+    // Save only the affected diagrams. Restoring does not undo unrelated edits.
+    const previous = Object.fromEntries(tabKeys.filter(key => pendingImport[key]).map(key => [key, configs[key]]))
+    const saved = safeSetItem(BACKUP_KEY, configsToJson(previous))
+    if (!saved && !window.confirm(t('import.backupFailed'))) return
+    setHasBackup(saved)
+    pushConfigs({ ...configs, ...pendingImport })
+    setPendingImport(null)
+  }
+
+  const restoreBackup = () => {
+    const patch = parseConfigPatch(safeGetItem(BACKUP_KEY) || '')
+    if (patch) setPendingImport(patch)
+    else alert(t('import.jsonError'))
+  }
 
   const handleImport = () => {
     const input = document.createElement('input')
     input.type = 'file'; input.accept = '.json,.txt,.md'
-    input.onchange = (e: any) => {
-      const file = e.target?.files?.[0]
+    input.onchange = () => {
+      const file = input.files?.[0]
       if (!file) return
       const reader = new FileReader()
       reader.onload = () => {
         const text = reader.result as string
         const trimmed = text.trim()
-        let importConfigs: ConfigMap | null = null
-        // JSON（对象或数组都走 JSON 分支：数组交给 jsonToConfigs 判定为非法并提示）
-        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-          importConfigs = jsonToConfigs(text)
+        let importConfigs: Partial<ConfigMap> | null
+        // A JSON file with a typo must never fall back to plain text import.
+        if (/\.json$/i.test(file.name) || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          importConfigs = parseConfigPatch(text)
           if (!importConfigs) { alert(t('import.jsonError')); return }
         }
         // MD format —— 合并式：只覆盖文件里出现的节，其余图保持现状（旧实现会把其余 5 张图清空）
         else if (text.includes('\n# ') || text.startsWith('# ')) {
           const sections = text.split(/(?=^# )/m)
-          const nextConfigs: ConfigMap = { ...configs }
+          const nextConfigs: Partial<ConfigMap> = {}
           let hasData = false
           sections.forEach((sec) => {
             const lines = sec.trim().split('\n')
             const header = lines[0].replace(/^# /, '').trim()
             const type = mdSectionMap[header]
-            if (!type) return
+            if (!type || !quickFormatTypes.includes(type)) return
             const body = lines.slice(1).join('\n').trim()
             if (!body) return
             const result = parseQuickFormat(body, type)
@@ -672,11 +690,12 @@ function App() {
         else {
           if (!quickFormatTypes.includes(active)) { alert(t('import.quickUnsupported')); return }
           const result = parseQuickFormat(text, active)
-          if (result) importConfigs = { ...emptyConfigMap(), [active]: result }
+          if (result) importConfigs = { [active]: result }
           else { alert(t('import.quickError')); return }
         }
         setPendingImport(importConfigs)
       }
+      reader.onerror = () => alert(t('import.readError'))
       reader.readAsText(file)
     }
     input.click()
@@ -684,42 +703,34 @@ function App() {
 
   return (
     <div className="h-screen flex flex-col">
+      {session.unreadable && <div role="alert" className="bg-amber-50 p-2 text-sm text-amber-900">
+        {t('import.recovery')}
+        <button className="ml-2 underline" onClick={() => {
+          const link = document.createElement('a')
+          link.href = URL.createObjectURL(new Blob([session.unreadable], { type: 'application/json' }))
+          link.download = 'diagram-recovery.json'
+          link.click()
+          window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+        }}>{t('import.downloadOriginal')}</button>
+      </div>}
+      {saveFailed && <div role="alert" className="bg-red-50 p-2 text-sm text-red-800">{t('import.saveFailed')}</div>}
       {/* Top Navigation */}
-      <header className="flex items-center gap-1 px-4 py-2 border-b border-gray-200 bg-white shrink-0">
-        <h1 className="text-base font-bold mr-4">{t('app.title')}</h1>
+      <header className="shrink-0 border-b border-gray-200 bg-white">
+        <div className="flex items-center gap-3 px-4 py-2">
+          <h1 className="shrink-0 whitespace-nowrap text-sm font-bold">{t('app.title')}</h1>
+        <nav aria-label={t('toolbar.diagramTypes')} role="tablist" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabKeys.map((key) => (
           <button key={key} onClick={() => setActive(key)}
-            className={`px-3 py-1 rounded text-sm font-medium transition-colors ${active === key ? 'bg-black text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
+            role="tab" aria-selected={active === key}
+            className={`shrink-0 whitespace-nowrap px-2 py-2 rounded-md text-xs font-medium transition-colors ${active === key ? 'bg-black text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
             {t(`app.${key}`)}
           </button>
         ))}
 
-        <div className="ml-auto flex items-center gap-1">
-          <button onClick={undo} disabled={!canUndo} className="px-2 py-1 text-xs border rounded disabled:opacity-30 hover:bg-gray-50" title="Ctrl+Z">{t('toolbar.undo')}</button>
-          <button onClick={redo} disabled={!canRedo} className="px-2 py-1 text-xs border rounded disabled:opacity-30 hover:bg-gray-50" title="Ctrl+Y">{t('toolbar.redo')}</button>
-          <span className="w-px h-5 bg-gray-300 mx-1" />
-          <button onClick={handleImport} className="px-2 py-1 text-xs border rounded hover:bg-gray-50">{t('toolbar.import')}</button>
-          <button onClick={() => setShowDataExport(true)} className="px-2 py-1 text-xs border rounded hover:bg-gray-50">{t('toolbar.exportData')}</button>
-          <button onClick={() => setShowExport(true)} className="px-3 py-1 text-xs bg-black text-white rounded hover:bg-gray-800">{t('toolbar.exportImage')}</button>
-          <span className="w-px h-5 bg-gray-300 mx-1" />
-          {mcpEnabled && (
-            <button
-              onClick={mcpBridge.toggle}
-              title={mcpBridge.lastError ?? t(mcpBridge.status === 'connected' ? 'mcp.connected' : 'mcp.disconnected')}
-              aria-label={t('mcp.label')}
-              className={`px-2 py-1 text-xs border rounded ml-1 flex items-center gap-1 ${mcpBridge.status === 'connected' ? 'text-green-600 border-green-300 bg-green-50' : 'text-gray-500 hover:bg-gray-50'}`}
-            >
-              <span className={`inline-block w-2 h-2 rounded-full ${mcpBridge.status === 'connected' ? 'bg-green-500' : mcpBridge.status === 'off' ? 'bg-gray-300' : 'bg-amber-400 animate-pulse'}`} />
-              {t('mcp.label')}
-            </button>
-          )}
-          <button onClick={() => setShowSettings(true)} className="px-2 py-1 text-xs border rounded hover:bg-gray-50" title={t('toolbar.settings')}>{t('toolbar.settings')}</button>
-          <button onClick={handleReset} className="px-2 py-1 text-xs text-red-400 border border-red-200 rounded hover:bg-red-50 ml-1">{t('toolbar.reset')}</button>
-          <button onClick={() => setShowShortcuts(true)} className="px-2 py-1 text-xs text-gray-400 border rounded hover:bg-gray-50 ml-1" title={t('toolbar.shortcuts')}>?</button>
-          <button onClick={() => setShowGrid(!showGrid)} className={`px-2 py-1 text-xs border rounded hover:bg-gray-50 ml-1 ${!showGrid ? 'text-red-400 border-red-200' : ''}`}>{showGrid ? t('toolbar.gridOn') : t('toolbar.gridOff')}</button>
-          <button onClick={toggleLang} className="px-2 py-1 text-xs border rounded hover:bg-gray-50 ml-1">{t('toolbar.lang')}</button>
+
+        </nav>
           {active === 'er' && (
-            <div className="flex items-center gap-0.5 ml-2 pl-2 border-l" title={t('editor.erNotationHint')}>
+            <div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap border-l border-gray-200 pl-3" title={t('editor.erNotationHint')}>
               <span className="text-[10px] text-gray-400 mr-1">{t('editor.erNotation')}</span>
               {([
                 ['chen', t('editor.erNotationChen')],
@@ -730,14 +741,39 @@ function App() {
                 <button
                   key={key}
                   onClick={() => changeErNotation(key)}
-                  className={`px-2 py-1 text-xs border rounded ${erNotation === key ? 'bg-black text-white border-black' : 'hover:bg-gray-50'}`}
+                  className={`px-2 py-1.5 text-xs rounded-md ${erNotation === key ? 'bg-black text-white' : 'text-gray-600 hover:bg-gray-100'}`}
                 >
                   {label}
                 </button>
               ))}
             </div>
           )}
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap border-l border-gray-200 pl-3">
+            <button onClick={undo} disabled={!canUndo} className="rounded-md p-2 text-gray-600 disabled:opacity-30 hover:bg-gray-50" title={`${t('toolbar.undo')} (Ctrl+Z)`} aria-label={t('toolbar.undo')}><Undo2 size={15} /></button>
+            <button onClick={redo} disabled={!canRedo} className="rounded-md p-2 text-gray-600 disabled:opacity-30 hover:bg-gray-50" title={`${t('toolbar.redo')} (Ctrl+Y)`} aria-label={t('toolbar.redo')}><Redo2 size={15} /></button>
+            <button onClick={handleImport} className="rounded-md border border-gray-200 px-3 py-2 text-xs hover:bg-gray-50">{t('toolbar.import')}</button>
+            <button onClick={() => setShowExport(true)} disabled={active === 'er' && erNotation === 'chen' && elkEr.pending} className="rounded-md bg-black px-4 py-2 text-xs font-medium text-white hover:bg-gray-800">{t('toolbar.exportImage')}</button>
+            <details className="relative" onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.removeAttribute('open') }}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as globalThis.Node | null)) event.currentTarget.removeAttribute('open') }}>
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md border border-gray-200 px-3 py-2 text-xs hover:bg-gray-50">{t('toolbar.more')}<ChevronDown size={13} /></summary>
+              <div className="absolute right-0 top-full z-50 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg"
+                onClick={(event) => { if ((event.target as Element).closest('button')) event.currentTarget.closest('details')?.removeAttribute('open') }}>
+                {hasBackup && <button onClick={restoreBackup} className={menuItem}><RotateCcw size={16} /><span>{t('import.restore')}</span></button>}
+                <button onClick={() => setShowDataExport(true)} className={menuItem}><Download size={16} /><span>{t('toolbar.exportData')}</span></button>
+                <div className="my-1 border-t border-gray-100" />
+                <button onClick={() => setShowSettings(true)} className={menuItem}><Settings2 size={16} /><span>{t('toolbar.settings')}</span></button>
+                <div className="my-1 border-t border-gray-100" />
+                <button onClick={() => setShowGrid(!showGrid)} aria-pressed={showGrid} className={menuItem}><Grid2X2 size={16} /><span className="flex-1">{t('toolbar.canvasGrid')}</span>{showGrid && <Check size={15} />}</button>
+                <button onClick={toggleLang} className={menuItem}><Languages size={16} /><span className="flex-1">{t('toolbar.language')}</span><span className="text-xs text-gray-400">{t('toolbar.lang')}</span></button>
+                <button onClick={() => setShowShortcuts(true)} className={menuItem}><Keyboard size={16} /><span>{t('toolbar.shortcuts')}</span></button>
+                <div className="my-1 border-t border-gray-100" />
+                <button onClick={handleReset} className={`${menuItem} text-red-600 hover:bg-red-50 [&>svg]:text-red-500`}><RotateCcw size={16} /><span>{t('toolbar.resetAll')}</span></button>
+              </div>
+            </details>
+          </div>
         </div>
+
+
       </header>
 
       {/* Body */}
@@ -752,7 +788,7 @@ function App() {
         {active === 'class' && <NodeEditor key={`class-${configVersion}`} type="class" classState={classState} onApply={handleApply} />}
         {active === 'activity' && <NodeEditor key={`activity-${configVersion}`} type="activity" activity={activityState} onApply={handleApply} />}
         {active === 'deployment' && <NodeEditor key={`deployment-${configVersion}`} type="deployment" deployment={deploymentState} onApply={handleApply} />}
-        {active === 'flowchart' && <NodeEditor key={`flowchart-${configVersion}`} type="flowchart" flow={flowState} onApply={handleApply} />}
+        {active === 'flowchart' && <NodeEditor type="flowchart" flow={flowState} onApply={handleApply} selectedFlowStep={flowSelection} onSelectFlowStep={setSelectedFlowStep} />}
 
         <div className="flex-1" ref={flowRef}>
           <ReactFlowProvider>
@@ -769,51 +805,55 @@ function App() {
               <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addEntityNode')}</div>
             )}
           </ReactFlowProvider>
-          {/* drawio iframe diagrams */}
-          {active === 'structure' && (
-            <StructureDiagram nodes={configs.structure.nodes} edges={configs.structure.edges} />
-          )}
-          {active === 'er' && configs.er.nodes.length > 0 && (
-            <ERDiagram key={`er-${configVersion}`} nodes={configs.er.nodes} edges={configs.er.edges} notation={erNotation} />
-          )}
-          {active === 'er' && configs.er.nodes.length === 0 && (
-            <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addErEntityHint')}</div>
-          )}
-          {active === 'sequence' && configs.sequence.nodes.length > 0 && (
-            <SequenceDiagram nodes={configs.sequence.nodes} edges={configs.sequence.edges} />
-          )}
-          {active === 'sequence' && configs.sequence.nodes.length === 0 && (
-            <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addParticipantHint')}</div>
-          )}
-          {active === 'class' && configs.class.nodes.length > 0 && (
-            <ClassDiagram nodes={configs.class.nodes} edges={configs.class.edges} />
-          )}
-          {active === 'class' && configs.class.nodes.length === 0 && (
-            <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addClassHint')}</div>
-          )}
-          {active === 'activity' && configs.activity.nodes.length > 0 && (
-            <ActivityDiagram nodes={configs.activity.nodes} edges={configs.activity.edges} />
-          )}
-          {active === 'activity' && configs.activity.nodes.length === 0 && (
-            <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addActivityHint')}</div>
-          )}
-          {active === 'deployment' && configs.deployment.nodes.length > 0 && (
-            <DeploymentDiagram nodes={configs.deployment.nodes} edges={configs.deployment.edges} />
-          )}
-          {active === 'deployment' && configs.deployment.nodes.length === 0 && (
-            <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addDeploymentHint')}</div>
-          )}
-          {active === 'flowchart' && configs.flowchart.nodes.length > 0 && (
-            <FlowchartDiagram nodes={configs.flowchart.nodes} edges={configs.flowchart.edges} />
-          )}
-          {active === 'flowchart' && configs.flowchart.nodes.length === 0 && (
-            <div className="flex items-center justify-center h-full text-gray-400">{t('editor.flowNoNodes')}</div>
-          )}
+          <Suspense fallback={null}>
+            {active === 'structure' && (
+              <StructureDiagram nodes={configs.structure.nodes} edges={configs.structure.edges} />
+            )}
+            {active === 'er' && configs.er.nodes.length > 0 && (
+              elkEr.pending && erNotation === 'chen' ? <div className="flex h-full items-center justify-center text-sm text-gray-500">{t('editor.erLayoutPending')}</div> : <>
+                {elkEr.error && <div role="alert" className="p-2 text-xs text-amber-700">{t('editor.erLayoutFallback')}</div>}
+                <ERDiagram nodes={(erNotation === 'chen' ? elkEr.config : configs.er).nodes} edges={(erNotation === 'chen' ? elkEr.config : configs.er).edges} notation={erNotation} />
+              </>
+            )}
+            {active === 'er' && configs.er.nodes.length === 0 && (
+              <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addErEntityHint')}</div>
+            )}
+            {active === 'sequence' && configs.sequence.nodes.length > 0 && (
+              <SequenceDiagram nodes={configs.sequence.nodes} edges={configs.sequence.edges} />
+            )}
+            {active === 'sequence' && configs.sequence.nodes.length === 0 && (
+              <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addParticipantHint')}</div>
+            )}
+            {active === 'class' && configs.class.nodes.length > 0 && (
+              <ClassDiagram nodes={configs.class.nodes} edges={configs.class.edges} />
+            )}
+            {active === 'class' && configs.class.nodes.length === 0 && (
+              <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addClassHint')}</div>
+            )}
+            {active === 'activity' && configs.activity.nodes.length > 0 && (
+              <ActivityDiagram nodes={configs.activity.nodes} edges={configs.activity.edges} />
+            )}
+            {active === 'activity' && configs.activity.nodes.length === 0 && (
+              <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addActivityHint')}</div>
+            )}
+            {active === 'deployment' && configs.deployment.nodes.length > 0 && (
+              <DeploymentDiagram nodes={configs.deployment.nodes} edges={configs.deployment.edges} />
+            )}
+            {active === 'deployment' && configs.deployment.nodes.length === 0 && (
+              <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addDeploymentHint')}</div>
+            )}
+            {active === 'flowchart' && configs.flowchart.nodes.length > 0 && (
+              <FlowchartDiagram nodes={configs.flowchart.nodes} edges={configs.flowchart.edges} selectedNodeId={flowSelection} onNodeSelect={setSelectedFlowStep} />
+            )}
+            {active === 'flowchart' && configs.flowchart.nodes.length === 0 && (
+              <div className="flex items-center justify-center h-full text-gray-400">{t('editor.flowNoNodes')}</div>
+            )}
+          </Suspense>
         </div>
       </div>
 
       {/* Modals */}
-      {showExport && <ExportModal active={active} config={configs[active as DiagramType]} erNotation={erNotation} flowRef={flowRef} onClose={() => setShowExport(false)} />}
+      {showExport && <Suspense fallback={null}><ExportModal active={active} config={active === 'er' && erNotation === 'chen' ? elkEr.config : configs[active as DiagramType]} erNotation={erNotation} flowRef={flowRef} onClose={() => setShowExport(false)} /></Suspense>}
       {showDataExport && <ExportDataModal configs={configs} onClose={() => setShowDataExport(false)} />}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
 
@@ -824,10 +864,12 @@ function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
           <div className="bg-white rounded-lg shadow-xl p-6 w-80">
             <p className="text-sm mb-4">{t('import.confirmTitle')}</p>
+            <ul className="mb-4 text-sm">{tabKeys.map(key => pendingImport[key] &&
+              <li key={key}>{t(`app.${key}`)} · {configs[key].nodes.length} → {pendingImport[key].nodes.length}</li>)}</ul>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setPendingImport(null)}
                 className="px-4 py-1.5 text-sm border border-gray-300 rounded hover:bg-gray-50">{t('import.cancel')}</button>
-              <button onClick={() => { pushConfigs(pendingImport); setPendingImport(null) }}
+              <button onClick={confirmImport}
                 className="px-4 py-1.5 text-sm bg-black text-white rounded hover:bg-gray-800">{t('import.confirm')}</button>
             </div>
           </div>

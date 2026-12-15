@@ -1,0 +1,5 @@
+{
+  "sql": "CREATE TABLE users (id INT PRIMARY KEY, name VARCHAR(80)) COMMENT='用户'; CREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users(id), amount DECIMAL(10,2)) COMMENT='订单';",
+  "notation": "table",
+  "format": "png"
+}

@@ -1,3 +1,11 @@
+import { getApiKey } from '../../utils/aiSettings'
+import { parseMermaidSequence, parseMermaidClass, parseMermaidDeployment, type SequenceState, type DeploymentState } from '../../utils/mermaidUml'
+export type { SequenceState, DeploymentState } from '../../utils/mermaidUml'
+import { uid } from '../../utils/uid'
+import { parseMermaidActivity, type ActivityState } from '../../utils/mermaidActivity'
+export type { ActivityState } from '../../utils/mermaidActivity'
+import type { FlowState } from '../../utils/flowSteps'
+import FlowStepsEditor from './FlowStepsEditor'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useVercount } from '@vercount/react'
@@ -46,28 +54,6 @@ export interface EntityState {
 
 // ====== 新增图表状态接口 ======
 
-export interface SequenceState {
-  participants: {
-    id: string
-    label: string
-    participantType: 'actor' | 'system' | 'database'
-  }[]
-  messages: {
-    id: string
-    source: string
-    target: string
-    label: string
-    messageType: 'sync' | 'async' | 'return'
-  }[]
-  /**
-   * participant 之外的节点（典型是 Mermaid 的 activation 激活条），由 App 注入。
-   * 编辑器不认识这些节点，但应用时必须原样补回，否则会被吞掉。
-   */
-  extraNodes?: { id: string; type: string; data: Record<string, unknown> }[]
-  /** 与 extraNodes 相关、或两端不全是 participant 的边，同样原样补回 */
-  extraEdges?: Edge[]
-}
-
 export interface ClassState {
   classes: {
     id: string
@@ -88,43 +74,11 @@ export interface ClassState {
   }[]
 }
 
-export interface ActivityState {
-  nodes: {
-    id: string
-    label: string
-    nodeType: 'start' | 'end' | 'action' | 'decision'
-  }[]
-  edges: {
-    id: string
-    source: string
-    target: string
-    guard?: string
-  }[]
-}
-
-export interface DeploymentState {
-  nodes: {
-    id: string
-    label: string
-    nodeType: 'server' | 'database' | 'component' | 'artifact' | 'node'
-    technology?: string
-  }[]
-  edges: {
-    id: string
-    source: string
-    target: string
-    label?: string
-  }[]
-}
-
 /**
  * 程序流程图（flowchart）：与活动图 nodeType 不同——这里没有 action，处理节点统一叫 process。
  * 渲染器契约：节点 `{id, type, label}`；条件文字放边**顶层 label**（`e.data?.label || e.label`）。
  */
-export interface FlowState {
-  nodes: { id: string; label: string; nodeType: 'start' | 'end' | 'process' | 'decision' }[]
-  edges: { id: string; source: string; target: string; label?: string }[]
-}
+export type { FlowState } from '../../utils/flowSteps'
 
 export interface ERState {
   entities: {
@@ -143,6 +97,8 @@ export interface ERState {
     label: string
     source: string
     target: string
+    sourceRole?: string
+    targetRole?: string
     sourceCard: string
     targetCard: string
     /** 显式几何：菱形中心坐标（px），缺省则自动取中点 */
@@ -167,16 +123,13 @@ interface Props {
   activity?: ActivityState
   deployment?: DeploymentState
   flow?: FlowState
+  selectedFlowStep?: string | null
+  onSelectFlowStep?: (id: string) => void
   onApply: (json: string) => void
 }
 
-// ====== ID generator ======
-function uid(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return 'n' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
-  }
-  return 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-}
+
+
 
 /** 卡片级 Delete/Backspace 快捷键必须避开正在输入的控件（否则在输入框里退格会删掉整张卡片） */
 function isEditableTarget(e: React.KeyboardEvent): boolean {
@@ -248,9 +201,9 @@ function FontSettings({
 
 // ====== JSON generators ======
 
-function useCaseToJson(state: UseCaseState): string {
-  const nodes: any[] = []
-  const edges: any[] = []
+function serializeUseCase(state: UseCaseState): string {
+  const nodes: Record<string, unknown>[] = []
+  const edges: Record<string, unknown>[] = []
   const fontFamily = state.fontFamily || DEFAULT_FONT_FAMILY
   const fontSize = state.fontSize || DEFAULT_FONT_SIZE
   state.actors.forEach((actor) => {
@@ -268,14 +221,14 @@ function useCaseToJson(state: UseCaseState): string {
  * 与原单根实现保持一致：只有根节点带 fontSize / fontFamily / spacing。
  */
 function treeToJson(roots: TreeNode[], fontSize = DEFAULT_FONT_SIZE, spacing = 26, fontFamily = DEFAULT_FONT_FAMILY): string {
-  const nodes: any[] = []
-  const edges: any[] = []
+  const nodes: Record<string, unknown>[] = []
+  const edges: Record<string, unknown>[] = []
   const seenNodes = new Set<string>()
   const seenEdges = new Set<string>()
   function walk(node: TreeNode, isRoot = false) {
     if (!seenNodes.has(node.id)) {
       seenNodes.add(node.id)
-      const n: any = { id: node.id, type: 'rectangle', label: node.label, vertical: node.vertical }
+      const n: Record<string, unknown> = { id: node.id, type: 'rectangle', label: node.label, vertical: node.vertical }
       if (isRoot) { n.fontSize = node.fontSize || fontSize; n.fontFamily = node.fontFamily || fontFamily; n.spacing = node.spacing || spacing }
       nodes.push(n)
     }
@@ -293,8 +246,8 @@ function treeToJson(roots: TreeNode[], fontSize = DEFAULT_FONT_SIZE, spacing = 2
 }
 
 function entityToJson(state: EntityState): string {
-  const nodes: any[] = []
-  const edges: any[] = []
+  const nodes: Record<string, unknown>[] = []
+  const edges: Record<string, unknown>[] = []
   const fontFamily = state.fontFamily || DEFAULT_FONT_FAMILY
   const fontSize = state.fontSize || DEFAULT_FONT_SIZE
   const emitted = new Set<string>()
@@ -330,13 +283,13 @@ function entityToJson(state: EntityState): string {
 // ====== 新增图表 JSON generators ======
 
 function sequenceToJson(state: SequenceState): string {
-  const nodes: any[] = []
+  const nodes: Record<string, unknown>[] = []
   state.participants.forEach((p) => {
     nodes.push({ id: p.id, type: 'participant', label: p.label, participantType: p.participantType })
   })
   // participant 之外的节点（activation 等）原样补回，否则「应用一次就少一批」
   ;(state.extraNodes || []).forEach((n) => nodes.push({ id: n.id, type: n.type, ...(n.data || {}) }))
-  const edges: any[] = (state.messages || []).map((m) => ({
+  const edges: Record<string, unknown>[] = (state.messages || []).map((m) => ({
     id: m.id,
     source: m.source,
     target: m.target,
@@ -356,7 +309,7 @@ function sequenceToJson(state: SequenceState): string {
 }
 
 function classToJson(state: ClassState, relations?: { id: string; source: string; target: string; relationType: string; label?: string }[]): string {
-  const nodes: any[] = []
+  const nodes: Record<string, unknown>[] = []
   state.classes.forEach((cls) => {
     nodes.push({
       id: cls.id,
@@ -369,7 +322,7 @@ function classToJson(state: ClassState, relations?: { id: string; source: string
       stereotype: cls.stereotype,
     })
   })
-  const edges: any[] = (relations || []).map((r) => ({
+  const edges: Record<string, unknown>[] = (relations || []).map((r) => ({
     id: r.id,
     source: r.source,
     target: r.target,
@@ -379,11 +332,11 @@ function classToJson(state: ClassState, relations?: { id: string; source: string
 }
 
 function activityToJson(state: ActivityState): string {
-  const nodes: any[] = []
+  const nodes: Record<string, unknown>[] = []
   state.nodes.forEach((n) => {
     nodes.push({ id: n.id, type: n.nodeType, label: n.label })
   })
-  const edges: any[] = (state.edges || []).map((e) => ({
+  const edges: Record<string, unknown>[] = (state.edges || []).map((e) => ({
     id: e.id,
     source: e.source,
     target: e.target,
@@ -393,8 +346,8 @@ function activityToJson(state: ActivityState): string {
 }
 
 function erToJson(state: ERState): string {
-  const nodes: any[] = []
-  const edges: any[] = []
+  const nodes: Record<string, unknown>[] = []
+  const edges: Record<string, unknown>[] = []
   state.entities.forEach((ent) => {
     nodes.push({ id: ent.id, type: 'erEntity', label: ent.label, row: ent.row, col: ent.col, group: ent.group, x: ent.x, y: ent.y, fields: ent.fields })
   })
@@ -407,7 +360,7 @@ function erToJson(state: ERState): string {
         id: `e_${rel.id}`,
         source: rel.source,
         target: rel.target,
-        data: { sourceCard: rel.sourceCard, targetCard: rel.targetCard, line: rel.line },
+        data: { sourceCard: rel.sourceCard, sourceRole: rel.sourceRole, targetCard: rel.targetCard, targetRole: rel.targetRole, line: rel.line },
       })
     } else {
       // 自动布局：实体->菱形 / 菱形->实体 两段
@@ -415,13 +368,13 @@ function erToJson(state: ERState): string {
         id: `e_${rel.source}_${diamondId}`,
         source: rel.source,
         target: diamondId,
-        data: { sourceCard: rel.sourceCard, targetCard: '' },
+        data: { sourceCard: rel.sourceCard, sourceRole: rel.sourceRole, targetCard: '' },
       })
       edges.push({
         id: `e_${diamondId}_${rel.target}`,
         source: diamondId,
         target: rel.target,
-        data: { sourceCard: '', targetCard: rel.targetCard },
+        data: { sourceCard: '', targetCard: rel.targetCard, targetRole: rel.targetRole },
       })
     }
   })
@@ -429,11 +382,11 @@ function erToJson(state: ERState): string {
 }
 
 function deploymentToJson(state: DeploymentState): string {
-  const nodes: any[] = []
+  const nodes: Record<string, unknown>[] = []
   state.nodes.forEach((n) => {
     nodes.push({ id: n.id, type: n.nodeType, label: n.label, technology: n.technology })
   })
-  const edges: any[] = (state.edges || []).map((e) => ({
+  const edges: Record<string, unknown>[] = (state.edges || []).map((e) => ({
     id: e.id,
     source: e.source,
     target: e.target,
@@ -459,454 +412,9 @@ function flowchartToJson(state: FlowState): string {
   return JSON.stringify({ nodes, edges }, null, 2)
 }
 
-// ====== Mermaid Parser ======
-
-// Name pattern: supports Chinese, Japanese, Korean + ASCII word chars
-const NAME_RE = '[\\u4e00-\\u9fff\\u3040-\\u309f\\u30a0-\\u30ff\\uac00-\\ud7af\\w]+'
-
-function parseMermaid(code: string): SequenceState | null {
-  const lines = code.split('\n').map((l) => l.trim()).filter(Boolean)
-  if (lines.length === 0) return null
-
-  // Find sequenceDiagram block
-  let startIdx = lines.findIndex((l) => l.startsWith('sequenceDiagram'))
-  if (startIdx === -1) {
-    startIdx = 0
-  } else {
-    startIdx += 1
-  }
-
-  const participants: { id: string; label: string; participantType: 'actor' | 'system' | 'database' }[] = []
-  const messages: { id: string; source: string; target: string; label: string; messageType: 'sync' | 'async' | 'return' }[] = []
-  const nameToId = new Map<string, string>()
-
-  const getOrCreateParticipant = (name: string): string => {
-    if (nameToId.has(name)) return nameToId.get(name)!
-    const id = uid()
-    nameToId.set(name, id)
-    participants.push({ id, label: name, participantType: 'system' })
-    return id
-  }
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-
-    // Skip block keywords (with optional labels like "alt 验证成功")
-    if (/^(loop|alt|opt|par|else|end|break|critical|rect|box)\b/.test(line)) continue
-
-    // participant / actor declaration: "participant 客户端" or "participant Alice as A"
-    const partRe = new RegExp(`^(participant|actor)\\s+(${NAME_RE})(?:\\s+as\\s+(.+))?$`)
-    const partMatch = line.match(partRe)
-    if (partMatch) {
-      const name = partMatch[2]
-      const alias = partMatch[3]?.trim() || name
-      if (!nameToId.has(name)) {
-        const id = uid()
-        nameToId.set(name, id)
-        if (alias !== name) nameToId.set(alias, id)
-        participants.push({ id, label: alias, participantType: partMatch[1] === 'actor' ? 'actor' : 'system' })
-      }
-      continue
-    }
-
-    // Note line: skip
-    if (/^Note\b/i.test(line)) continue
-
-    // autonumber: skip
-    if (/^autonumber\b/i.test(line)) continue
-
-    // activate/deactivate: skip
-    if (/^(activate|deactivate)\b/i.test(line)) continue
-
-    // Message line: "客户端->>服务器: 发送登录请求" / "数据库-->>服务器: 返回数据" / "A-)B: 异步"
-    // 箭头取最长优先，避免 --> 被 -> 抢先匹配
-    const msgRe = new RegExp(`^(${NAME_RE})\\s*(--?>>|-->|->>|->|--\\)|-\\)|--x|-x)\\s*(${NAME_RE})\\s*:\\s*(.+)$`)
-    const msgMatch = line.match(msgRe)
-    if (msgMatch) {
-      const src = msgMatch[1]
-      const arrow = msgMatch[2]
-      const tgt = msgMatch[3]
-      const label = msgMatch[4].trim()
-
-      let messageType: 'sync' | 'async' | 'return' = 'sync'
-      if (arrow.includes(')')) messageType = 'async'
-      else if (arrow.startsWith('--')) messageType = 'return'
-
-      const srcId = getOrCreateParticipant(src)
-      const tgtId = getOrCreateParticipant(tgt)
-      messages.push({ id: uid(), source: srcId, target: tgtId, label, messageType })
-    }
-  }
-
-  if (participants.length === 0) return null
-  return { participants, messages }
-}
-
-function parseMermaidClass(code: string): {
-  classes: { id: string; label: string; attributes: string[]; methods: string[]; isAbstract?: boolean; stereotype?: string; type?: 'class' | 'interface' | 'enum' }[]
-  relations: { id: string; source: string; target: string; relationType: string; label?: string }[]
-} | null {
-  const lines = code.split('\n').map((l) => l.trim()).filter(Boolean)
-  if (lines.length === 0) return null
-
-  let startIdx = lines.findIndex((l) => l.startsWith('classDiagram'))
-  if (startIdx === -1) return null
-  startIdx += 1
-
-  const classes: { id: string; label: string; attributes: string[]; methods: string[]; isAbstract?: boolean; stereotype?: string; type?: 'class' | 'interface' | 'enum' }[] = []
-  const relations: { id: string; source: string; target: string; relationType: string; label?: string }[] = []
-  const nameToId = new Map<string, string>()
-
-  const getOrCreateClass = (name: string): string => {
-    if (nameToId.has(name)) return nameToId.get(name)!
-    const id = uid()
-    nameToId.set(name, id)
-    classes.push({ id, label: name, attributes: [], methods: [] })
-    return id
-  }
-
-  const applyStereotype = (clsId: string, kind: string) => {
-    const cls = classes.find((c) => c.id === clsId)
-    if (!cls) return
-    const k = kind.toLowerCase()
-    if (k === 'interface') { cls.type = 'interface'; cls.stereotype = 'interface' }
-    else if (k === 'abstract') { cls.isAbstract = true; cls.stereotype = 'abstract' }
-    else if (k === 'enum' || k === 'enumeration') { cls.type = 'enum'; cls.stereotype = 'enum' }
-  }
-
-  let currentClassId: string | null = null
-
-  // 关系模式：第三个元素表示是否需要交换 source/target（保持「source=父/接口」的既有约定）
-  const relationPatterns: [RegExp, string, boolean][] = [
-    [/\s*<\|--\s*/, 'inheritance', false],
-    [/\s*--\|>\s*/, 'inheritance', true],
-    [/\s*\*--\s*/, 'composition', false],
-    [/\s*--\*\s*/, 'composition', true],
-    [/\s*o--\s*/, 'aggregation', false],
-    [/\s*--o\s*/, 'aggregation', true],
-    [/\s*<\|\.\.\s*/, 'implementation', false],
-    [/\s*\.\.\|>\s*/, 'implementation', true],
-    [/\s*\.\.>\s*/, 'dependency', false],
-    [/\s*<\.\.\s*/, 'dependency', true],
-    [/\s*-->\s*/, 'association', false],
-    [/\s*<--\s*/, 'association', true],
-    [/\s*--\s*/, 'association', false],
-  ]
-
-  const nameOnlyRe = new RegExp(`^(${NAME_RE})$`)
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-
-    // "class Animal" / "class Animal {"
-    const classStartMatch = line.match(new RegExp(`^class\\s+(${NAME_RE})\\s*(\\{)?\\s*$`))
-    if (classStartMatch) {
-      const cid = getOrCreateClass(classStartMatch[1])
-      // 只有带 { 才进入成员块；`class X` 只是声明
-      currentClassId = classStartMatch[2] ? cid : null
-      continue
-    }
-
-    // 类块结束
-    if (line === '}' || line.startsWith('}')) {
-      currentClassId = null
-      continue
-    }
-
-    // <<interface>> X / <<abstract>> X / 块内 <<interface>>
-    const stereoLine = line.match(/^<<\s*(interface|abstract|enum|enumeration)\s*>>\s*(.*)$/i)
-    if (stereoLine) {
-      const target = stereoLine[2].trim()
-      let cid: string | null = null
-      if (target) {
-        const t = target.match(nameOnlyRe)
-        cid = t ? getOrCreateClass(t[1]) : getOrCreateClass(target)
-      } else {
-        cid = currentClassId
-      }
-      if (cid) applyStereotype(cid, stereoLine[1])
-      continue
-    }
-
-    // 块内成员
-    if (currentClassId) {
-      const cls = classes.find((c) => c.id === currentClassId)
-      if (cls) {
-        // 方法：带括号（方法名允许中文）
-        if (/^[+#-]?\s*[^()]+\([^)]*\)\s*.*$/.test(line)) {
-          cls.methods.push(line.replace(/^[+#-]\s*/, '').trim())
-          continue
-        }
-        cls.attributes.push(line.replace(/^[+#-]\s*/, '').trim())
-        continue
-      }
-    }
-
-    // 独立声明行（不连线）：直接登记，避免关系行里同名节点重复
-    // 这些是 Mermaid 的非类声明关键字，不能当类名登记
-    if (/^(direction|note|style|classDef|cssClass|click|linkStyle)\b/i.test(line)) continue
-    const bare = line.match(nameOnlyRe)
-    if (bare) { getOrCreateClass(bare[1]); continue }
-
-    // "ClassName : member"（成员单独成行，Mermaid 另一种常见写法）
-    const memberLine = line.match(new RegExp(`^(${NAME_RE})\\s*:\\s*(.+)$`))
-    if (memberLine) {
-      const cid = getOrCreateClass(memberLine[1])
-      const cls = classes.find((c) => c.id === cid)
-      const member = memberLine[2].trim()
-      if (cls) {
-        if (/\([^)]*\)/.test(member)) cls.methods.push(member.replace(/^[+#-]\s*/, ''))
-        else cls.attributes.push(member.replace(/^[+#-]\s*/, ''))
-      }
-      continue
-    }
-
-    // 关系行：两侧都必须是类名（支持中文）
-    let foundRelation = false
-    for (const [pattern, relType, swap] of relationPatterns) {
-      const relRe = new RegExp(`^(${NAME_RE})${pattern.source}(${NAME_RE})(?:\\s*:\\s*(.+))?$`)
-      const relMatch = line.match(relRe)
-      if (relMatch) {
-        const srcName = swap ? relMatch[2] : relMatch[1]
-        const tgtName = swap ? relMatch[1] : relMatch[2]
-        const relLabel = relMatch[3]?.trim() || undefined
-        const srcId = getOrCreateClass(srcName)
-        const tgtId = getOrCreateClass(tgtName)
-        relations.push({ id: uid(), source: srcId, target: tgtId, relationType: relType, label: relLabel })
-        foundRelation = true
-        break
-      }
-    }
-    if (foundRelation) continue
-  }
-
-  if (classes.length === 0) return null
-  return { classes, relations }
-}
-
-/**
- * 拆一行 Mermaid 连线：返回各节点片段与每段箭头上的 |guard|
- * 支持一行链式 `A -->|是| B --> C`，且不会把 `|HTTPS| server[服务器]` 当成节点。
- */
-function splitMermaidEdgeLine(line: string): { parts: string[]; guards: (string | undefined)[] } | null {
-  const re = /\s*(?:--+>|==+>|-\.->|--x|-x)\s*(?:\|([^|]*)\|\s*)?/g
-  const parts: string[] = []
-  const guards: (string | undefined)[] = []
-  let idx = 0
-  let found = false
-  for (const m of line.matchAll(re)) {
-    found = true
-    parts.push(line.slice(idx, m.index).trim())
-    guards.push(m[1] !== undefined ? m[1].trim() : undefined)
-    idx = m.index + m[0].length
-  }
-  if (!found) return null
-  parts.push(line.slice(idx).trim())
-  return { parts, guards }
-}
-
-function parseMermaidActivity(code: string): ActivityState | null {
-  const lines = code.split('\n').map((l) => l.trim()).filter(Boolean)
-  if (lines.length === 0) return null
-
-  let startIdx = lines.findIndex((l) => /^(flowchart|graph)\s+(TD|TB|BT|LR|RL)/i.test(l))
-  if (startIdx === -1) return null
-  startIdx += 1
-
-  const nodes: ActivityState['nodes'] = []
-  const edges: ActivityState['edges'] = []
-  const nameToId = new Map<string, string>()
-
-  // Parse a node reference like "Start([开始])", "Action1[用户输入]", "Decision{验证?}"
-  const parseNodeRef = (ref: string): string | null => {
-    ref = ref.trim()
-    if (!ref) return null
-
-    // ([text]) → start/end 药丸节点（后面统一只把首尾标成 start/end）
-    let m = ref.match(/^(\w+)\(\[(.+?)\]\)$/)
-    if (m) {
-      const nodeId = m[1]
-      if (!nameToId.has(nodeId)) {
-        const id = uid()
-        nameToId.set(nodeId, id)
-        nodes.push({ id, label: m[2], nodeType: 'start' })
-      }
-      return nameToId.get(nodeId)!
-    }
-
-    // [text] → action node
-    m = ref.match(/^(\w+)\[(.+?)\]$/)
-    if (m) {
-      const nodeId = m[1]
-      if (!nameToId.has(nodeId)) {
-        const id = uid()
-        nameToId.set(nodeId, id)
-        nodes.push({ id, label: m[2], nodeType: 'action' })
-      }
-      return nameToId.get(nodeId)!
-    }
-
-    // {text} → decision node
-    m = ref.match(/^(\w+)\{(.+?)\}$/)
-    if (m) {
-      const nodeId = m[1]
-      if (!nameToId.has(nodeId)) {
-        const id = uid()
-        nameToId.set(nodeId, id)
-        nodes.push({ id, label: m[2], nodeType: 'decision' })
-      }
-      return nameToId.get(nodeId)!
-    }
-
-    // ((text)) → action（圆形节点在活动图里按动作处理）
-    m = ref.match(/^(\w+)\(\((.+?)\)\)$/)
-    if (m) {
-      const nodeId = m[1]
-      if (!nameToId.has(nodeId)) {
-        const id = uid()
-        nameToId.set(nodeId, id)
-        nodes.push({ id, label: m[2], nodeType: 'action' })
-      }
-      return nameToId.get(nodeId)!
-    }
-
-    // Bare ID (no shape) → action node
-    m = ref.match(/^(\w+)$/)
-    if (m) {
-      const nodeId = m[1]
-      if (!nameToId.has(nodeId)) {
-        const id = uid()
-        nameToId.set(nodeId, id)
-        nodes.push({ id, label: nodeId, nodeType: 'action' })
-      }
-      return nameToId.get(nodeId)!
-    }
-
-    return null
-  }
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-
-    // 非节点关键字行
-    if (/^(subgraph|end|direction|style|classDef|class|cssClass|click|linkStyle|%%)\b/i.test(line)) continue
-
-    const split = splitMermaidEdgeLine(line)
-    if (!split) {
-      // 只声明、不连线的节点也要保留
-      parseNodeRef(line)
-      continue
-    }
-
-    const { parts, guards } = split
-    for (let p = 0; p < parts.length - 1; p++) {
-      const srcId = parseNodeRef(parts[p])
-      const tgtId = parseNodeRef(parts[p + 1])
-      if (srcId && tgtId) {
-        edges.push({ id: uid(), source: srcId, target: tgtId, guard: guards[p] })
-      }
-    }
-  }
-
-  // Refine start/end：≥1 个 ([...]) 时首个为 start、末个为 end，
-  // 中间的药丸节点一律降级为 action（原实现让中间节点都停留在 start，活动图会出现多个开始节点）
-  const startEndNodes = nodes.filter((n) => n.nodeType === 'start')
-  if (startEndNodes.length >= 1) {
-    startEndNodes[0].nodeType = 'start'
-    for (let k = 1; k < startEndNodes.length - 1; k++) startEndNodes[k].nodeType = 'action'
-    if (startEndNodes.length >= 2) startEndNodes[startEndNodes.length - 1].nodeType = 'end'
-  }
-
-  if (nodes.length === 0) return null
-  return { nodes, edges }
-}
-
-function parseMermaidDeployment(code: string): DeploymentState | null {
-  const lines = code.split('\n').map((l) => l.trim()).filter(Boolean)
-  if (lines.length === 0) return null
-
-  let startIdx = lines.findIndex((l) => /^(flowchart|graph)\s+(TD|TB|BT|LR|RL)/i.test(l))
-  if (startIdx === -1) return null
-  startIdx += 1
-
-  const nodes: DeploymentState['nodes'] = []
-  const edges: DeploymentState['edges'] = []
-  const nameToId = new Map<string, string>()
-
-  // Parse a node reference like "server[Web服务器]", "db[(MySQL)]"
-  const parseNodeRef = (ref: string): string | null => {
-    ref = ref.trim()
-    if (!ref) return null
-
-    const push = (nodeId: string, nodeType: DeploymentState['nodes'][number]['nodeType'], rawLabel: string) => {
-      if (!nameToId.has(nodeId)) {
-        const id = uid()
-        nameToId.set(nodeId, id)
-        let label = rawLabel
-        let technology: string | undefined
-        const techMatch = label.match(/^(.+?):::(.+)$/)
-        if (techMatch) { label = techMatch[1]; technology = techMatch[2] }
-        nodes.push({ id, label, nodeType, technology })
-      }
-      return nameToId.get(nodeId)!
-    }
-
-    // [(text)] → database node
-    let m = ref.match(/^(\w+)\[\((.+?)\)\]$/)
-    if (m) return push(m[1], 'database', m[2])
-
-    // [text] → server node
-    m = ref.match(/^(\w+)\[(.+?)\]$/)
-    if (m) return push(m[1], 'server', m[2])
-
-    // ((text)) → component（圆形节点）
-    m = ref.match(/^(\w+)\(\((.+?)\)\)$/)
-    if (m) return push(m[1], 'component', m[2])
-
-    // (text) → node（圆角节点）
-    m = ref.match(/^(\w+)\((.+?)\)$/)
-    if (m) return push(m[1], 'node', m[2])
-
-    // {text} → artifact（菱形/六边形按制品处理）
-    m = ref.match(/^(\w+)\{(.+?)\}$/)
-    if (m) return push(m[1], 'artifact', m[2])
-
-    // Bare ID → server node
-    m = ref.match(/^(\w+)$/)
-    if (m) return push(m[1], 'server', m[1])
-
-    return null
-  }
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-    if (/^(subgraph|end|direction|style|classDef|class|cssClass|click|linkStyle|%%)\b/i.test(line)) continue
-
-    const split = splitMermaidEdgeLine(line)
-    if (!split) {
-      // 只声明不连线的节点
-      parseNodeRef(line)
-      continue
-    }
-    const { parts, guards } = split
-    for (let p = 0; p < parts.length - 1; p++) {
-      const srcId = parseNodeRef(parts[p])
-      const tgtId = parseNodeRef(parts[p + 1])
-      if (srcId && tgtId) {
-        // `-->|HTTPS|`：标签剥离后写到 edge.label，节点片段里不会残留 `|HTTPS|`（原先会当成假节点/直接丢边）
-        const label = guards[p]
-        edges.push({ id: uid(), source: srcId, target: tgtId, ...(label ? { label } : {}) })
-      }
-    }
-  }
-
-  if (nodes.length === 0) return null
-  return { nodes, edges }
-}
-
 // ====== Main ======
 
-export default function NodeEditor({ type, useCase, tree, entity, er, sequence, classState, activity, deployment, flow, onApply }: Props) {
+export default function NodeEditor({ type, useCase, tree, entity, er, sequence, classState, activity, deployment, flow, selectedFlowStep, onSelectFlowStep, onApply }: Props) {
   const { t } = useTranslation()
   const { sitePv, pagePv, siteUv } = useVercount()
   const titleKeys: Record<DiagramType, string> = {
@@ -924,8 +432,8 @@ export default function NodeEditor({ type, useCase, tree, entity, er, sequence, 
   return (
     <div className="w-[420px] shrink-0 border-r border-gray-200 bg-gray-50 flex flex-col h-full">
       <div className="px-4 py-3 border-b border-gray-200 bg-white">
-        <h2 className="text-sm font-semibold">{t(titleKey)}</h2>
-        <p className="text-xs text-gray-500 mt-0.5">{type === 'er' ? t('editor.sqlImportHint') : t('editor.hint')}</p>
+        <h2 className="text-sm font-semibold">{type === 'flowchart' ? t('flowSteps.title') : t(titleKey)}</h2>
+        <p className="text-xs text-gray-500 mt-0.5">{type === 'flowchart' ? t('flowSteps.live') : type === 'er' ? t('editor.sqlImportHint') : t('editor.hint')}</p>
       </div>
       <div className="flex-1 overflow-y-auto px-4 py-3">
         {type === 'usecase' && useCase && <UseCaseEditor state={useCase} onApply={onApply} />}
@@ -936,7 +444,7 @@ export default function NodeEditor({ type, useCase, tree, entity, er, sequence, 
         {type === 'class' && <ClassEditor state={classState} onApply={onApply} />}
         {type === 'activity' && <ActivityEditor state={activity} onApply={onApply} />}
         {type === 'deployment' && <DeploymentEditor state={deployment} onApply={onApply} />}
-        {type === 'flowchart' && <FlowchartEditor state={flow} onApply={onApply} />}
+        {type === 'flowchart' && <FlowchartEditor state={flow} onApply={onApply} selected={selectedFlowStep} onSelect={onSelectFlowStep} />}
       </div>
       <div className="px-3 py-2 border-t border-gray-200 bg-white text-[10px] text-gray-400 text-center">
         <div className="mb-1">{t('stats.sitePv')}: {sitePv} &nbsp; {t('stats.pagePv')}: {pagePv} &nbsp; {t('stats.siteUv')}: {siteUv}</div>
@@ -1060,7 +568,7 @@ function UseCaseEditor({ state: initial, onApply }: { state: UseCaseState; onApp
           onMoveUc={(from, to) => moveUseCase(actor.id, from, to)} />
       ))}
 
-      <button onClick={() => onApply(useCaseToJson(state))}
+      <button onClick={() => onApply(serializeUseCase(state))}
         className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
         {t('editor.apply')}
       </button>
@@ -1236,16 +744,6 @@ function TreeEditor({ roots: rootsProp, onApply }: { roots: TreeNode[]; onApply:
   const [fontFamily, setFontFamily] = useState(initialRoots[0]?.fontFamily || DEFAULT_FONT_FAMILY)
   const [fontSize, setFontSize] = useState(initialRoots[0]?.fontSize || DEFAULT_FONT_SIZE)
   const [spacing, setSpacing] = useState(initialRoots[0]?.spacing || 26)
-
-  // 外部配置变化（应用修改 / 撤销 / 导入）时同步本地状态；
-  // 本地编辑不会改 props，因此不会被这条 effect 冲掉。
-  useEffect(() => {
-    setRoots(initialRoots)
-    const styleRoot = initialRoots[0]
-    setFontFamily(styleRoot?.fontFamily || DEFAULT_FONT_FAMILY)
-    setFontSize(styleRoot?.fontSize || DEFAULT_FONT_SIZE)
-    setSpacing(styleRoot?.spacing || 26)
-  }, [initialRoots])
 
   // 字体设置按原「全树生效」语义：写入每一个根，序列化时每个根都带上
   const changeFontFamily = (value: string) => {
@@ -1795,7 +1293,7 @@ function SequenceEditor({ state: initial, onApply }: { state?: SequenceState; on
   }
 
   const handleMermaidImport = () => {
-    const result = parseMermaid(mermaidText)
+    const result = parseMermaidSequence(mermaidText)
     if (result) {
       setParticipants(result.participants)
       setMessages(result.messages)
@@ -2015,7 +1513,6 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
     setIsParsingClass(true)
 
     try {
-      const { getApiKey } = await import('./SettingsModal')
       const apiKey = getApiKey()
 
       if (apiKey) {
@@ -2029,8 +1526,8 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
         // 点了按钮配置节点数不变 —— 文案与行为不符，改为明确提示去配置 Key。
         setClassParseError(t('editor.classAiNoKey'))
       }
-    } catch (err: any) {
-      setClassParseError(err.message || 'Parsing failed')
+    } catch (err) {
+      setClassParseError(err instanceof Error ? err.message : 'Parsing failed')
     } finally {
       setIsParsingClass(false)
     }
@@ -2480,268 +1977,16 @@ function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; on
 
 // ====== Flowchart Editor ======
 
-type FlowNodeType = FlowState['nodes'][number]['nodeType']
-
-const FLOW_NODE_TYPES: FlowNodeType[] = ['start', 'end', 'process', 'decision']
-
-function FlowchartEditor({ state: initial, onApply }: { state?: FlowState; onApply: (json: string) => void }) {
-  const { t } = useTranslation()
-  const [nodes, setNodes] = useState<FlowState['nodes']>(initial?.nodes || [])
-  const [edges, setEdges] = useState<FlowState['edges']>(initial?.edges || [])
-  // 编辑态键带序号 + id：重复 id 也不会两行互抢焦点
-  const [editingKey, setEditingKey] = useState<string | null>(null)
-  const [newNodeType, setNewNodeType] = useState<FlowNodeType>('process')
-  const [dragNodeIdx, setDragNodeIdx] = useState<number | null>(null)
-  const [showMermaid, setShowMermaid] = useState(false)
-  const [mermaidText, setMermaidText] = useState('')
-
-  const initialRef = useRef(initial)
-  useEffect(() => {
-    if (initialRef.current === initial) return
-    initialRef.current = initial
-    setNodes(initial?.nodes || [])
-    setEdges(initial?.edges || [])
-    setEditingKey(null)
-  }, [initial])
-
-  const flowTypeLabel = (tp: FlowNodeType) =>
-    tp === 'start' ? t('editor.flowStart')
-      : tp === 'end' ? t('editor.flowEnd')
-        : tp === 'decision' ? t('editor.flowDecision')
-          : t('editor.flowProcess')
-
-  /** 开始/结束是流程唯一入口/出口：已存在时复用（提示并定位过去），不再制造重复锚点 */
-  const reuseAnchorIfExists = (nodeType: FlowNodeType): boolean => {
-    if (nodeType !== 'start' && nodeType !== 'end') return false
-    const idx = nodes.findIndex((n) => n.nodeType === nodeType)
-    if (idx < 0) return false
-    alert(t('editor.flowAnchorExists', { name: flowTypeLabel(nodeType) }))
-    setEditingKey(`f:${idx}:${nodes[idx].id}`)
-    return true
-  }
-
-  const addNode = (nodeType: FlowNodeType = 'process') => {
-    if (reuseAnchorIfExists(nodeType)) return
-    setNodes((n) => [...n, { id: uid(), label: flowTypeLabel(nodeType), nodeType }])
-  }
-
-  const switchNodeType = (id: string, nodeType: FlowNodeType) => {
-    const current = nodes.find((n) => n.id === id)
-    if (!current || current.nodeType === nodeType) return
-    if (nodeType === 'start' || nodeType === 'end') {
-      const idx = nodes.findIndex((n) => n.id !== id && n.nodeType === nodeType)
-      if (idx >= 0) {
-        alert(t('editor.flowAnchorExists', { name: flowTypeLabel(nodeType) }))
-        setEditingKey(`f:${idx}:${nodes[idx].id}`)
-        return
-      }
-    }
-    setNodes((n) => n.map((node) => node.id === id ? { ...node, nodeType } : node))
-  }
-
-  const moveNode = (from: number, to: number) => {
-    setNodes((n) => { const arr = [...n]; const [item] = arr.splice(from, 1); arr.splice(to, 0, item); return arr })
-  }
-
-  const removeNode = (id: string) => {
-    setNodes((n) => n.filter((item) => item.id !== id))
-    // 删除节点时同步删除相关连线，不留悬空边
-    setEdges((e) => e.filter((edge) => edge.source !== id && edge.target !== id))
-    setEditingKey(null)
-  }
-
-  const renameNode = (id: string, label: string) => {
-    setNodes((n) => n.map((item) => item.id === id ? { ...item, label } : item))
-  }
-
-  // ===== 连线编辑 =====
-  const addEdge = () => {
-    const src = nodes[0]?.id
-    const tgt = nodes[1]?.id || nodes[0]?.id
-    if (!src || !tgt) return
-    setEdges((e) => [...e, { id: uid(), source: src, target: tgt, label: '' }])
-  }
-  const removeEdge = (id: string) => setEdges((e) => e.filter((edge) => edge.id !== id))
-  const updateEdge = (id: string, updates: Partial<{ source: string; target: string; label: string }>) => {
-    setEdges((e) => e.map((edge) => edge.id === id ? { ...edge, ...updates } : edge))
-  }
-
-  const handleApply = () => {
-    onApply(flowchartToJson({ nodes, edges }))
-  }
-
-  const handleMermaidImport = () => {
-    const parsed = parseMermaidActivity(mermaidText)
-    if (!parsed) {
-      alert(t('editor.mermaidError'))
-      return
-    }
-    // 活动图 nodeType(action) → 流程图 process；start/end/decision 同名直接映射；边 guard → label
-    setNodes(parsed.nodes.map((n) => ({
-      id: n.id,
-      label: n.label,
-      nodeType: (n.nodeType === 'action' ? 'process' : n.nodeType) as FlowNodeType,
-    })))
-    setEdges(parsed.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, label: e.guard })))
-    setShowMermaid(false)
-    setMermaidText('')
-  }
-
-  const nodeLabel = (id: string) => nodes.find((n) => n.id === id)?.label || id
-
-  return (
-    <div className="space-y-4">
-      <div className="flex gap-2">
-        <button onClick={() => addNode(newNodeType)} data-testid="flow-add-node"
-          className="flex-1 py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500">
-          {t('editor.addFlowNode')}
-        </button>
-        <select value={newNodeType} onChange={(e) => setNewNodeType(e.target.value as FlowNodeType)}
-          aria-label={t('editor.addFlowNode')} data-testid="flow-new-type"
-          className="px-2 py-2 text-sm border border-gray-300 rounded bg-white text-gray-600">
-          {FLOW_NODE_TYPES.map((tp) => <option key={tp} value={tp}>{flowTypeLabel(tp)}</option>)}
-        </select>
-        <button onClick={() => setShowMermaid(true)} data-testid="flow-mermaid-open"
-          className="px-3 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100 text-gray-500">
-          {t('editor.importMermaid')}
-        </button>
-      </div>
-
-      {/* 节点列表：类型切换 / 双击改名 / 删除 / 拖拽排序 */}
-      <div className="space-y-2" data-testid="flow-nodes">
-        {nodes.length === 0 ? (
-          <div className="text-xs text-gray-400 text-center py-4 border border-dashed border-gray-300 rounded" data-testid="flow-empty">
-            <div className="mb-2">{t('editor.flowNoNodes')}</div>
-            <button onClick={() => addNode('process')}
-              className="px-3 py-1 text-xs border border-gray-300 rounded hover:bg-gray-100 text-gray-500 bg-white">
-              {t('editor.addFlowNode')}
-            </button>
-          </div>
-        ) : nodes.map((node, i) => {
-          const selfKey = `f:${i}:${node.id}`
-          return (
-            <div key={`${node.id}:${i}`} draggable={editingKey !== selfKey} tabIndex={0} data-testid="flow-node-row"
-              data-node-type={node.nodeType}
-              className={`bg-white border border-gray-200 rounded p-2 transition-opacity ${dragNodeIdx === i ? 'opacity-40' : ''}`}
-              onDragStart={() => { if (editingKey === selfKey) return; setDragNodeIdx(i) }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => { if (dragNodeIdx !== null && dragNodeIdx !== i) moveNode(dragNodeIdx, i); setDragNodeIdx(null) }}
-              onDragEnd={() => setDragNodeIdx(null)}
-              onKeyDown={(e) => {
-                if (isEditableTarget(e)) return
-                if ((e.key === 'Delete' || e.key === 'Backspace') && editingKey !== selfKey) {
-                  e.preventDefault()
-                  removeNode(node.id)
-                }
-                // 编辑框里的 Enter 由 InlineEdit 自己提交并关闭，这里不能再重新打开编辑态
-                if (e.key === 'Enter' && editingKey !== selfKey) {
-                  e.preventDefault()
-                  setEditingKey(selfKey)
-                }
-              }}>
-              <div className="flex items-center gap-1 mb-1">
-                <span className="text-xs text-gray-400 cursor-grab select-none">⋮⋮</span>
-                <select value={node.nodeType} onChange={(e) => switchNodeType(node.id, e.target.value as FlowNodeType)}
-                  className="text-xs px-1 py-0.5 border border-gray-300 rounded bg-white text-gray-600">
-                  {FLOW_NODE_TYPES.map((tp) => (
-                    <option key={tp} value={tp}>{flowTypeLabel(tp)}</option>
-                  ))}
-                </select>
-                <span className="flex-1" />
-                <button onClick={() => removeNode(node.id)} className="text-gray-400 hover:text-red-500 text-sm" title={t('editor.deleteAction')}>×</button>
-              </div>
-              {editingKey === selfKey ? (
-                <InlineEdit value={node.label}
-                  onSave={(v) => { renameNode(node.id, v); setEditingKey(null) }}
-                  onDelete={() => { removeNode(node.id) }}
-                  onTab={() => {
-                    if (i + 1 < nodes.length) setEditingKey(`f:${i + 1}:${nodes[i + 1].id}`)
-                    else {
-                      const id = uid()
-                      setNodes((n) => [...n, { id, label: t('editor.flowProcess'), nodeType: 'process' }])
-                      setEditingKey(`f:${nodes.length}:${id}`)
-                    }
-                  }} />
-              ) : (
-                <div className="text-sm cursor-pointer" onDoubleClick={() => setEditingKey(selfKey)}>{node.label}</div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-
-      {/* 连线列表：源 / 目标 / 条件文字 / 删除 */}
-      <div className="border-t border-gray-200 pt-3">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-medium text-gray-500">{t('editor.flowEdges')}</span>
-          <button onClick={addEdge} disabled={nodes.length < 1} data-testid="flow-add-edge"
-            className="px-2 py-0.5 text-xs bg-black text-white rounded hover:bg-gray-800 disabled:opacity-30">
-            {t('editor.addFlowEdge')}
-          </button>
-        </div>
-        <div className="space-y-1" data-testid="flow-edges">
-          {edges.map((edge) => (
-            <div key={edge.id} data-testid="flow-edge-row"
-              className="flex items-center gap-1 text-xs bg-gray-50 border border-gray-200 rounded px-1 py-1">
-              <select className="flex-1 min-w-0 px-1 py-0.5 border border-gray-300 rounded bg-white"
-                aria-label={t('editor.flowSource')} value={edge.source}
-                onChange={(e) => updateEdge(edge.id, { source: e.target.value })}>
-                {nodes.map((n) => <option key={n.id} value={n.id}>{nodeLabel(n.id)}</option>)}
-              </select>
-              <span className="text-gray-400">→</span>
-              <select className="flex-1 min-w-0 px-1 py-0.5 border border-gray-300 rounded bg-white"
-                aria-label={t('editor.flowTarget')} value={edge.target}
-                onChange={(e) => updateEdge(edge.id, { target: e.target.value })}>
-                {nodes.map((n) => <option key={n.id} value={n.id}>{nodeLabel(n.id)}</option>)}
-              </select>
-              <input className="w-16 px-1 py-0.5 border border-gray-300 rounded"
-                aria-label={t('editor.flowCondition')} placeholder={t('editor.flowConditionPlaceholder')}
-                value={edge.label || ''} onChange={(e) => updateEdge(edge.id, { label: e.target.value })} />
-              <button onClick={() => removeEdge(edge.id)} className="text-gray-400 hover:text-red-500 px-0.5" title={t('editor.removeEdge')}>×</button>
-            </div>
-          ))}
-          {nodes.length > 0 && edges.length === 0 && (
-            <div className="text-xs text-gray-400 text-center py-1">{t('editor.addFlowEdge')}</div>
-          )}
-        </div>
-      </div>
-
-      <button onClick={handleApply} data-testid="flow-apply"
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-        {t('editor.apply')}
-      </button>
-
-      {/* Mermaid Import Modal */}
-      {showMermaid && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setShowMermaid(false)}>
-          <div className="bg-white rounded-lg shadow-xl p-5 w-[460px]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold">{t('editor.mermaidFlowTitle')}</h3>
-              <button onClick={() => setShowMermaid(false)} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-            </div>
-            <pre className="text-[10px] text-gray-400 mb-2 whitespace-pre-wrap">{t('editor.mermaidFlowHint')}</pre>
-            <textarea
-              data-testid="flow-mermaid-text"
-              className="w-full h-40 text-xs font-mono border border-gray-300 rounded p-2 mb-3 focus:outline-none focus:ring-1 focus:ring-black"
-              placeholder={t('editor.mermaidFlowPlaceholder')}
-              value={mermaidText}
-              onChange={(e) => setMermaidText(e.target.value)}
-            />
-            <div className="flex gap-2">
-              <button onClick={handleMermaidImport} data-testid="flow-mermaid-import"
-                className="flex-1 py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-                {t('quickImport.import')}
-              </button>
-              <button onClick={() => { setShowMermaid(false); setMermaidText('') }}
-                className="px-4 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100">
-                {t('quickImport.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  )
+function FlowchartEditor({ state, onApply, selected, onSelect }: { state?: FlowState; onApply: (json: string) => void; selected?: string | null; onSelect?: (id: string) => void }) {
+  return <FlowStepsEditor state={state || { nodes: [], edges: [] }} selected={selected} onSelect={onSelect}
+    onChange={(next) => onApply(flowchartToJson(next))}
+    parseMermaid={(text) => {
+      const parsed = parseMermaidActivity(text)
+      return parsed ? {
+        nodes: parsed.nodes.map((node) => ({ id: node.id, label: node.label, nodeType: node.nodeType === 'action' ? 'process' : node.nodeType })),
+        edges: parsed.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.guard })),
+      } : null
+    }} />
 }
 
 // ====== Deployment Editor ======
@@ -2968,7 +2213,6 @@ function EREditor({ state: initial, onApply }: { state?: ERState; onApply: (json
     setIsParsing(true)
 
     try {
-      const { getApiKey } = await import('./SettingsModal')
       const apiKey = getApiKey()
 
       if (apiKey) {
@@ -3033,6 +2277,8 @@ function EREditor({ state: initial, onApply }: { state?: ERState; onApply: (json
           label: rel.label,
           source: `ent_${rel.sourceTable}`,
           target: `ent_${rel.targetTable}`,
+          sourceRole: rel.sourceRole,
+          targetRole: rel.targetRole,
           sourceCard: rel.sourceCardinality,
           targetCard: rel.targetCardinality,
         }))
@@ -3040,8 +2286,8 @@ function EREditor({ state: initial, onApply }: { state?: ERState; onApply: (json
         setState({ entities, relationships: rels })
         setParsePreview({ tables: entities.length, relations: rels.length, source: 'Local' })
       }
-    } catch (err: any) {
-      setParseError(err.message || 'Parsing failed')
+    } catch (err) {
+      setParseError(err instanceof Error ? err.message : 'Parsing failed')
     } finally {
       setIsParsing(false)
     }
@@ -3068,6 +2314,8 @@ function EREditor({ state: initial, onApply }: { state?: ERState; onApply: (json
       const pos = new Map(placed.map((p) => [p.id, p]))
       return {
         ...s,
+        // Explicit route geometry belongs to the previous positions.
+        relationships: s.relationships.map(rel => ({ ...rel, line: undefined, diamondX: undefined, diamondY: undefined })),
         entities: s.entities.map((e) => {
           const p = pos.get(e.id)
           return p ? { ...e, x: p.x, y: p.y } : e
@@ -3291,6 +2539,16 @@ function EREditor({ state: initial, onApply }: { state?: ERState; onApply: (json
                     title={t('editor.deleteErRelation')}
                   >×</button>
                 </div>
+                {(rel.source === rel.target || rel.sourceRole || rel.targetRole) && (
+                  <div className="grid grid-cols-2 gap-2 text-xs mb-2">
+                    <label className="text-gray-500">{t('editor.erSourceRole')}
+                      <input className="w-full px-2 py-1 border border-gray-300 rounded mt-1" value={rel.sourceRole || ''} onChange={(e) => updateRelation(rel.id, { sourceRole: e.target.value })} />
+                    </label>
+                    <label className="text-gray-500">{t('editor.erTargetRole')}
+                      <input className="w-full px-2 py-1 border border-gray-300 rounded mt-1" value={rel.targetRole || ''} onChange={(e) => updateRelation(rel.id, { targetRole: e.target.value })} />
+                    </label>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
                     <label className="text-gray-400 block mb-1">{t('editor.erSource')}</label>

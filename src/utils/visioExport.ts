@@ -1,9 +1,11 @@
+import { erScene } from './erScene'
+import type { ERNotation } from '../types/diagram'
 import JSZip from 'jszip'
-import { saveAs } from 'file-saver'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
 import { rankOfFlow } from './layout'
 
+type VisioFile = { blob: Blob; name: string }
 type DNode = Node<DiagramNodeData>
 
 /**
@@ -61,7 +63,7 @@ const LINE_WEIGHT = 0.0104166666666667
 
 /** 去掉 XML 1.0 不允许的控制字符（用户标签可能是任意文本/粘贴内容）。 */
 function clean(s: unknown): string {
-  return String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+  return Array.from(String(s ?? '')).filter(ch => ch >= ' ' || '\t\r\n'.includes(ch)).join('')
 }
 
 function esc(s: unknown): string {
@@ -308,11 +310,11 @@ const LINE_STYLE_CELLS_DASHED =
   cell('LineColor', '#808080') + cell('LineWeight', LINE_WEIGHT) + cell('LinePattern', 2)
 
 /** 文本块 + 字符段（Size 单位英寸：0.1667in = 12pt）。 */
-function textXml(label: string): string {
+function textXml(label: string, fontSize = 16): string {
   const t = clean(label)
   if (!t.trim()) return ''
   return `<Text>${esc(t)}</Text>` +
-    section('Character', `<Row IX="0">${cell('Size', 0.1666666666666667)}${cell('Color', '#000000')}${cell('Font', 0)}${cell('HorzAlign', 1)}${cell('VerticalAlign', 1)}</Row>`)
+    section('Character', `<Row IX="0">${cell('Size', fontSize / PX_PER_INCH)}${cell('Color', '#000000')}${cell('Font', 0)}${cell('HorzAlign', 1)}${cell('VerticalAlign', 1)}</Row>`)
 }
 
 function shapeXml(
@@ -325,10 +327,11 @@ function shapeXml(
   geometry: string,
   text: string,
   styleCells: string,
+  fontSize?: number,
 ): string {
   return `<Shape ID="${id}" NameU="${esc(name)}" Name="${esc(name)}" Type="Shape">` +
     cell('PinX', pinX) + cell('PinY', pinY) + cell('Width', width) + cell('Height', height) +
-    styleCells + geometry + textXml(text) +
+    styleCells + geometry + textXml(text, fontSize) +
     `</Shape>`
 }
 
@@ -346,7 +349,9 @@ interface NodeBox {
    * 流程图专用几何（可选）：capsule=开始/结束胶囊、diamond=判断菱形。
    * 缺省时沿用椭圆/矩形，既有 8 类图的导出行为完全不变。
    */
-  kind?: 'capsule' | 'diamond'
+  kind?: 'capsule' | 'diamond' | 'text'
+  fontSize?: number
+  dashed?: boolean
 }
 
 interface EdgeLine {
@@ -568,7 +573,7 @@ async function emitVisio(
   lines: EdgeLine[],
   diagramName: string,
   filename: string,
-): Promise<void> {
+): Promise<VisioFile> {
   // 内容包围盒 → 页面尺寸（英寸，向上取到 0.5in 网格）
   let minX = Infinity
   let minY = Infinity
@@ -649,7 +654,10 @@ async function emitVisio(
               ? ellipseGeometry()
               : rectGeometry(),
         b.label,
-        NODE_STYLE_CELLS,
+        b.kind === 'text' ? cell('LinePattern', 0) + cell('FillPattern', 0) +
+          cell('LeftMargin', 0) + cell('RightMargin', 0) + cell('TopMargin', 0) + cell('BottomMargin', 0)
+          : b.dashed ? LINE_STYLE_CELLS_DASHED + cell('FillPattern', 0) : NODE_STYLE_CELLS,
+        b.fontSize,
       ),
     )
   })
@@ -672,7 +680,7 @@ async function emitVisio(
     compression: 'DEFLATE',
     compressionOptions: { level: 6 },
   })
-  saveAs(blob, `${filename}.vsdx`)
+  return { blob, name: `${filename}.vsdx` }
 }
 
 export async function exportToVisio(
@@ -680,7 +688,7 @@ export async function exportToVisio(
   edges: Edge[],
   diagramName: string,
   filename: string,
-): Promise<void> {
+): Promise<VisioFile> {
   // 时序图不是层级图：参与者并排一行，消息按先后画成水平线，生命线用虚线垂下
   const isSequence = nodes.length > 0 && nodes.every((n) => String(n.type ?? '') === 'participant')
 
@@ -715,7 +723,14 @@ export async function exportToVisio(
       const tgt = byId.get(e.target)
       if (!src || !tgt) return
       const y = msgTop + i * msgGap
-      lines.push({ id: `m${i}`, label: edgeLabel(e), x1: src.x + src.w / 2, y1: y, x2: tgt.x + tgt.w / 2, y2: y })
+      const x = src.x + src.w / 2
+      if (src === tgt) {
+        lines.push({ id: `m${i}a`, label: edgeLabel(e), x1: x, y1: y, x2: x + 54, y2: y })
+        lines.push({ id: `m${i}b`, label: '', x1: x + 54, y1: y, x2: x + 54, y2: y + 26 })
+        lines.push({ id: `m${i}c`, label: '', x1: x + 54, y1: y + 26, x2: x, y2: y + 26, arrow: true })
+      } else {
+        lines.push({ id: `m${i}`, label: edgeLabel(e), x1: x, y1: y, x2: tgt.x + tgt.w / 2, y2: y, arrow: true })
+      }
     })
   } else {
     boxes = layoutNodes(nodes, edges)
@@ -735,7 +750,7 @@ export async function exportToVisio(
     })
   }
 
-  await emitVisio(boxes, lines, diagramName || 'Page-1', filename)
+  return emitVisio(boxes, lines, diagramName || 'Page-1', filename)
 }
 
 // ====== 程序流程图 ======
@@ -751,7 +766,7 @@ const LINE_STYLE_CELLS_ARROW = LINE_STYLE_CELLS + cell('EndArrow', 4)
  * 再交给同一份 emitVisio 打包（页面尺寸 / Y 轴翻转 / OPC 部件清单完全共用）。
  * 布局用与 drawio 相同的 rankOfFlow：从 start 出发分层、自顶向下、层内居中。
  */
-export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
+export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
   const H_GAP = 60
   const V_GAP = 70
   const rank = rankOfFlow(nodes, edges)
@@ -848,39 +863,50 @@ export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<voi
     }
   })
 
-  await emitVisio(boxes, lines, '程序流程图', '程序流程图')
+  return emitVisio(boxes, lines, '程序流程图', '程序流程图')
 }
 
 // ====== 快捷导出函数 ======
 
-export async function useCaseVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '用例图', '用例图')
+export async function useCaseVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
+  return exportToVisio(nodes, edges, '用例图', '用例图')
 }
 
-export async function structureVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '功能结构图', '功能结构图')
+export async function structureVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
+  return exportToVisio(nodes, edges, '功能结构图', '功能结构图')
 }
 
-export async function entityVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '实体属性图', '实体属性图')
+export async function entityVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
+  return exportToVisio(nodes, edges, '实体属性图', '实体属性图')
 }
 
-export async function erVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '总体ER图', '总体ER图')
+export async function erVisio(nodes: DNode[], edges: Edge[], notation: ERNotation = 'chen'): Promise<VisioFile> {
+  const scene = erScene({ nodes, edges }, notation)
+  const boxes: NodeBox[] = scene.boxes.map((box, i) => ({
+    ...box, id: String(i), ellipse: box.kind === 'ellipse',
+    kind: box.kind === 'diamond' || box.kind === 'text' ? box.kind : undefined,
+  }))
+  const lines: EdgeLine[] = []
+  for (const path of scene.paths) {
+    path.slice(1).forEach((point, i) => {
+      lines.push({ id: String(lines.length), label: '', x1: path[i].x, y1: path[i].y, x2: point.x, y2: point.y })
+    })
+  }
+  return emitVisio(boxes, lines, '总体ER图', '总体ER图')
 }
 
-export async function sequenceVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '时序图', '时序图')
+export async function sequenceVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
+  return exportToVisio(nodes, edges, '时序图', '时序图')
 }
 
-export async function classVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '类图', '类图')
+export async function classVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
+  return exportToVisio(nodes, edges, '类图', '类图')
 }
 
-export async function activityVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '活动图', '活动图')
+export async function activityVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
+  return exportToVisio(nodes, edges, '活动图', '活动图')
 }
 
-export async function deploymentVisio(nodes: DNode[], edges: Edge[]): Promise<void> {
-  await exportToVisio(nodes, edges, '部署图', '部署图')
+export async function deploymentVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
+  return exportToVisio(nodes, edges, '部署图', '部署图')
 }

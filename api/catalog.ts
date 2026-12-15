@@ -1,5 +1,5 @@
 /**
- * 图类型目录：给 MCP 客户端（LLM）看的「怎么画」说明书。
+ * 图类型目录：给 API 客户端（LLM）看的「怎么画」说明书。
  * 字段与 src/types/diagram.ts + 各渲染器保持一致；示例就是编辑器导入用的平面 JSON。
  */
 import type { DiagramSpec, DiagramType, ERNotation } from './engine.ts'
@@ -71,7 +71,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
       { type: 'ellipse', data: { label: '属性名' } },
     ],
     edgeData: { label: '可选' },
-    notes: ['边方向：entity → attribute', '同一个属性 id 被多个实体引用时编辑器会自动派生独立 id'],
+    notes: ['边方向：rectangle → ellipse', '同一个属性 id 被多个实体引用时编辑器会自动派生独立 id'],
     example: {
       type: 'entity',
       nodes: [
@@ -104,7 +104,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
     edgeData: { sourceCard: "源端基数，如 '1' | 'N' | 'M' | '0..1'", targetCard: '目标端基数', label: '联系名' },
     notes: [
       'notation 决定排版：table（表格型，推荐）、attribute（字段环绕）、entity（实体直连）、chen（陈氏菱形）',
-      '关系最简写法：直接在实体之间连边，用边上的 label + data.sourceCard/targetCard 描述联系与基数；MCP 会按编辑器内部约定自动补成 erDiamond + 两条边（所有表示法共用这一份关系数据）',
+      '关系最简写法：直接在实体之间连边，用边上的 label + data.sourceCard/targetCard 描述联系与基数；API 会按编辑器内部约定自动补成 erDiamond + 两条边（所有表示法共用这一份关系数据）',
       '也可以手写编辑器内部格式：erEntity + erDiamond + 两条边（entity → diamond → entity）',
       '省略 x/y 时由本地布局引擎自动排布',
     ],
@@ -272,29 +272,5 @@ export const NOTATION_DOC: Record<ERNotation, string> = {
   table: '表格型：实体画成表格，字段分行，最紧凑',
   attribute: '字段环绕：实体圆角框 + 字段环绕在四周',
   entity: '实体直连：实体框之间直接连线，连线标基数',
-  chen: '陈氏：实体矩形 + 联系菱形 + 属性椭圆，需要 erDiamond 节点',
-}
-
-/** 给 LLM 的完整说明书（JSON 字符串） */
-export function catalogJson(types?: DiagramType[]): string {
-  const picked = types && types.length ? types : (Object.keys(CATALOG) as DiagramType[])
-  return JSON.stringify(
-    {
-      contract: {
-        format: '与编辑器「导入/导出」完全相同的平面 JSON',
-        node: { id: 'string（必填，图内唯一）', type: '节点类型（必填）', label: '显示文字', '...': '按图类型附加的字段' },
-        edge: { id: '可选', source: '起点节点 id', target: '终点节点 id', label: '可选文字', data: '按图类型附加的数据' },
-        import: '这些 JSON 可以直接粘贴/导入到编辑器，也可以作为 MCP 工具的输入',
-      },
-      types: picked.map((t) => CATALOG[t]),
-      erNotations: NOTATION_DOC,
-      tips: [
-        '先用 diagram_catalog 确认节点/边字段，再调用 diagram_render 或 diagram_send',
-        'diagram_send 会通过本地桥接实时推送到打开的编辑器页面（不覆盖其他图，除非 apply=replace）',
-        'diagram_get 可以读回编辑器当前的全部配置，用于继续修改',
-      ],
-    },
-    null,
-    2,
-  )
+  chen: '陈氏：实体矩形 + 联系菱形 + 基数标记',
 }

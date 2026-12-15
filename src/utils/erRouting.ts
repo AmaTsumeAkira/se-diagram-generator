@@ -23,10 +23,14 @@ export interface ERBoxInput {
 }
 
 export interface ERRelationInput {
+  sourceSide?: 'NORTH' | 'EAST' | 'SOUTH' | 'WEST'
+  targetSide?: 'NORTH' | 'EAST' | 'SOUTH' | 'WEST'
   id: string
   label: string
   srcId: string
   tgtId: string
+  sourceRole?: string
+  targetRole?: string
   srcCard: string
   tgtCard: string
 }
@@ -280,16 +284,22 @@ class PlacedSegIndex {
 
 /** 合并相邻重复点 */
 function dedupe(pts: number[][]): number[][] {
-  const out: number[][] = []
-  for (const p of pts) {
-    const last = out[out.length - 1]
-    if (last && Math.abs(last[0] - p[0]) < 0.5 && Math.abs(last[1] - p[1]) < 0.5) continue
-    out.push([Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])
+  const result: number[][] = []
+  for (const point of pts) {
+    const last = result[result.length - 1]
+    if (last && Math.abs(last[0] - point[0]) < 0.01 && Math.abs(last[1] - point[1]) < 0.01) continue
+    result.push(point)
+    while (result.length >= 3) {
+      const [a, b, c] = result.slice(-3)
+      const straight = (a[0] === b[0] && b[0] === c[0] && (b[1] - a[1]) * (c[1] - b[1]) >= 0) ||
+        (a[1] === b[1] && b[1] === c[1] && (b[0] - a[0]) * (c[0] - b[0]) >= 0)
+      if (!straight) break
+      result.splice(result.length - 2, 1)
+    }
   }
-  return out
+  return result
 }
 
-/** 是否全程正交 */
 function isOrtho(pts: number[][]): boolean {
   for (let i = 0; i < pts.length - 1; i++) {
     if (Math.abs(pts[i][0] - pts[i + 1][0]) > 0.5 && Math.abs(pts[i][1] - pts[i + 1][1]) > 0.5) return false
@@ -382,6 +392,20 @@ function countShared(pts: number[][], used: OrthoSeg[], min = MIN_OVERLAP): numb
  * 与"任意已放置折线"共线重叠的**总长度**（同一片段取与其重叠最长的那一条，避免重复计数）。
  * 与 countShared 的区别：后者数"有几段重叠"，这里量"叠了多长"。
  */
+function trimPortStubs(points: number[][]): number[][] {
+  const trimmed = points.map((point) => [...point])
+  if (trimmed.length < 2) return trimmed
+  const shift = (index: number, next: number) => {
+    const a = trimmed[index], b = points[next]
+    const length = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1])
+    const distance = Math.min(24, points.length === 2 ? length / 3 : length)
+    if (length) trimmed[index] = [a[0] + (b[0] - a[0]) * distance / length, a[1] + (b[1] - a[1]) * distance / length]
+  }
+  shift(0, 1)
+  shift(trimmed.length - 1, trimmed.length - 2)
+  return trimmed
+}
+
 function sharedLen(pts: number[][], used: OrthoSeg[], min = MIN_OVERLAP): number {
   if (used.length === 0) return 0
   let total = 0
@@ -478,12 +502,52 @@ function selfLoopPath(S: Box, obs: RectHitCounter, exclude: Set<string>, placed:
  * @param boxesIn 实体盒（绝对坐标）
  * @param rels 联系列表
  */
+function byIdToInput(box: Box): ERBoxInput {
+  return { id: box.id, x: box.x, y: box.y, w: box.r - box.x, h: box.b - box.y }
+}
+
+/** A valid ER endpoint is the midpoint of a side, with an outward normal stub. */
+export function hasCenteredAnchors(points: number[][], source: ERBoxInput, target: ERBoxInput): boolean {
+  const valid = (point: number[], next: number[], box: ERBoxInput) => {
+    const [x, y] = point, [nx, ny] = next
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.5
+    return (near(x, box.x) && near(y, cy) && near(ny, cy) && nx < x) ||
+      (near(x, box.x + box.w) && near(y, cy) && near(ny, cy) && nx > x) ||
+      (near(y, box.y) && near(x, cx) && near(nx, cx) && ny < y) ||
+      (near(y, box.y + box.h) && near(x, cx) && near(nx, cx) && ny > y)
+  }
+  return points.length >= 2 && valid(points[0], points[1], source) && valid(points[points.length - 1], points[points.length - 2], target)
+}
+
+/** Keep a relationship center on its polyline, including imported coordinates. */
+export function diamondOnPath(points: number[][], preferred?: { x: number; y: number }): { x: number; y: number } {
+  const first = points[0] || [0, 0]
+  let best = { x: first[0], y: first[1] }
+  let bestScore = Infinity
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1], [bx, by] = points[i]
+    const dx = bx - ax, dy = by - ay
+    const length2 = dx * dx + dy * dy
+    if (!length2) continue
+    const t = preferred ? Math.max(0, Math.min(1, ((preferred.x - ax) * dx + (preferred.y - ay) * dy) / length2)) : 0.5
+    const point = { x: ax + dx * t, y: ay + dy * t }
+    const score = preferred ? Math.hypot(point.x - preferred.x, point.y - preferred.y) : -length2
+    if (score < bestScore) { bestScore = score; best = point }
+  }
+  return best
+}
+
 export interface RouteOptions {
   /**
    * 跳过基数标注的放置。布局评估只需要"路径 + 菱形落点"，
    * 而标注放置是这里最贵的一段（候选多、每条联系都要比较），跳过可大幅提速。
    */
   skipCards?: boolean
+  /** Route between existing shape boxes without inventing relationship labels. */
+  routeOnly?: boolean
+  /** Chen relationship diamonds are obstacles to other relations. */
+  avoidDiamonds?: boolean
   /**
    * 出口锚点沿边错开。默认 false（保持既有表示法的手感）。
    *
@@ -511,6 +575,38 @@ export interface RouteOptions {
 }
 
 export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts: RouteOptions = {}): ERRoutedRelation[] {
+  if (!opts.avoidDiamonds || rels.length < 3 || rels.length > 30) return routeRelationsOnce(boxesIn, rels, opts)
+  const boxes = new Map(boxesIn.map((box) => [box.id, box]))
+  const distance = (relation: ERRelationInput) => {
+    const a = boxes.get(relation.srcId), b = boxes.get(relation.tgtId)
+    return a && b ? Math.abs(a.x + a.w / 2 - b.x - b.w / 2) + Math.abs(a.y + a.h / 2 - b.y - b.h / 2) : 0
+  }
+  const shortFirst = [...rels].sort((a, b) => distance(a) - distance(b))
+  const orders = [shortFirst, [...shortFirst].reverse(), rels, [...rels].reverse()]
+  let bestOrder = orders[0], bestScore = Infinity
+  for (const order of orders) {
+    const routes = routeRelationsOnce(boxesIn, order, { ...opts, skipCards: true })
+    let score = (rels.length - routes.length) * 1e8
+    const segments: OrthoSeg[] = []
+    for (const route of routes) {
+      const trimmed = trimPortStubs(route.points)
+      score += sharedLen(trimmed, segments, 8) * 20
+      score += route.points.slice(1).reduce((sum, point, i) => sum + Math.abs(point[0] - route.points[i][0]) + Math.abs(point[1] - route.points[i][1]), 0) * 0.15
+      score += Math.max(0, route.points.length - 2) * 14
+      const current = pathSegs(trimmed)
+      for (const a of current) for (const b of segments) {
+        if (a.h === b.h) continue
+        const h = a.h ? a : b, v = a.h ? b : a
+        if (v.k > h.a && v.k < h.b && h.k > v.a && h.k < v.b) score += 200
+      }
+      segments.push(...current)
+    }
+    if (score < bestScore) { bestScore = score; bestOrder = order }
+  }
+  return routeRelationsOnce(boxesIn, bestOrder, opts)
+}
+
+function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts: RouteOptions): ERRoutedRelation[] {
   const boxes = boxesIn.map(toBox)
   if (boxes.length === 0) return []
   const byId = new Map(boxes.map((b) => [b.id, b]))
@@ -530,6 +626,8 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
   ]
   // 障碍命中用空间索引（结果与逐一遍历一致，见 buildRectIndex 注释）
   const obstacleIndex = buildRectIndex(obstacles)
+  const solidIndex = buildRectIndex(boxes.map((box) => ({ id: box.id,
+    x: box.x + 0.5, y: box.y + 0.5, r: box.r - 0.5, b: box.b - 0.5 })))
   // 已路由的连线片段：让后续连线主动避让（否则各走各的必然交叉）。用空间索引加速查询。
   const placedSegs = new PlacedSegIndex()
 
@@ -598,8 +696,8 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
      * (k - (n-1)/2) × step，即围绕边中点对称展开；单条联系（n ≤ 1）不偏移，保持原样。
      * step 不超过 30px，且保证最外侧不超出实体边长的一半。
      */
-    const anchorOff = (side: 'L' | 'R' | 'D' | 'U', span: number) => {
-      const slot = anchorSlot.get(`${rel.id}|${S.id}|${side}`)
+    const anchorOff = (side: 'L' | 'R' | 'D' | 'U', span: number, box = S) => {
+      const slot = anchorSlot.get(`${rel.id}|${box.id}|${side}`)
       if (!slot || slot.n <= 1) return 0
       const step = Math.min(30, span / (slot.n + 1))
       return (slot.k - (slot.n - 1) / 2) * step
@@ -626,20 +724,26 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
       penalty?: number
     }
     const candidates: Cand[] = []
+    const foreignSegments = placedSegs.all()
 
     if (selfRef) {
-      const loop = selfLoopPath(S, obstacleIndex, obs, placedSegs)
-      if (loop) candidates.push({ pts: loop })
+      if (!opts.spreadAnchors) {
+        candidates.push({ pts: [[S.r, S.cy], [S.r + 60, S.cy], [S.r + 60, S.y - 60], [S.cx, S.y - 60], [S.cx, S.y]] })
+      } else {
+        const loop = selfLoopPath(S, obstacleIndex, obs, placedSegs)
+        if (loop) candidates.push({ pts: loop })
+      }
     }
 
     // —— 横向主导：出口在左右侧，干线为竖直 ——
     if (!selfRef) {
       const dir = T.cx - S.cx >= 0 ? 1 : -1
+      const ty = T.cy + anchorOff(dir > 0 ? 'L' : 'R', T.b - T.y, T)
       const sy = S.cy + anchorOff(dir > 0 ? 'R' : 'L', S.b - S.y)
       const start: number[] = [dir > 0 ? S.r : S.x, sy]
-      const end: number[] = [dir > 0 ? T.x : T.r, T.cy]
+      const end: number[] = [dir > 0 ? T.x : T.r, ty]
       // 源/目标已共线时，Z 型干线与"折向目标中心"都会退化成同一条直线，不再生成
-      const collinear = Math.abs(T.cy - sy) < EPS
+      const collinear = Math.abs(ty - sy) < EPS
       if (collinear) candidates.push({ pts: [start, end] })
 
       // 平行车道（置于绕行方案之前，同分时优先分道，而不是贴边绕过）
@@ -650,7 +754,7 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
         if (okSpan) {
           for (const off of LANE_OFFSETS) {
             candidates.push({
-              pts: [start, [j1, sy], [j1, sy + off], [j2, sy + off], [j2, T.cy], end],
+              pts: [start, [j1, sy], [j1, sy + off], [j2, sy + off], [j2, ty], end],
               trunk: { axis: 'x', coord: j1 },
             })
           }
@@ -664,7 +768,7 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
         if (dir > 0 ? span > 10 : span < -10) {
           for (let k = 1; k <= 6; k++) {
             const tx = ta + span * (k / 6)
-            candidates.push({ pts: [start, [tx, sy], [tx, T.cy], end], trunk: { axis: 'x', coord: tx } })
+            candidates.push({ pts: [start, [tx, sy], [tx, ty], end], trunk: { axis: 'x', coord: tx } })
           }
         }
       }
@@ -679,16 +783,17 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
           const entY = corr < T.y ? T.y : T.b
           candidates.push({ pts: [start, [oxList[oi], sy], [oxList[oi], corr], [T.cx, corr], [T.cx, entY]], penalty: CORRIDOR_PENALTY + oi * 4 })
         }
-      if (!collinear) candidates.push({ pts: [start, [T.cx, sy], [T.cx, T.cy]] })
+      if (!collinear) candidates.push({ pts: [start, [end[0], sy], end] })
     }
 
     // —— 纵向主导：出口在上下侧，干线为水平 ——
     if (!selfRef) {
       const dir = T.cy - S.cy >= 0 ? 1 : -1
+      const tx = T.cx + anchorOff(dir > 0 ? 'U' : 'D', T.r - T.x, T)
       const sx = S.cx + anchorOff(dir > 0 ? 'D' : 'U', S.r - S.x)
       const start: number[] = [sx, dir > 0 ? S.b : S.y]
-      const end: number[] = [T.cx, dir > 0 ? T.y : T.b]
-      const collinear = Math.abs(T.cx - sx) < EPS
+      const end: number[] = [tx, dir > 0 ? T.y : T.b]
+      const collinear = Math.abs(tx - sx) < EPS
       if (collinear) candidates.push({ pts: [start, end] })
 
       if (lane > 0) {
@@ -698,7 +803,7 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
         if (okSpan) {
           for (const off of LANE_OFFSETS) {
             candidates.push({
-              pts: [start, [sx, j1], [sx + off, j1], [sx + off, j2], [T.cx, j2], end],
+              pts: [start, [sx, j1], [sx + off, j1], [sx + off, j2], [tx, j2], end],
               trunk: { axis: 'y', coord: j1 },
             })
           }
@@ -712,7 +817,7 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
         if (dir > 0 ? span > 10 : span < -10) {
           for (let k = 1; k <= 6; k++) {
             const ty = ta + span * (k / 6)
-            candidates.push({ pts: [start, [sx, ty], [T.cx, ty], end], trunk: { axis: 'y', coord: ty } })
+            candidates.push({ pts: [start, [sx, ty], [tx, ty], end], trunk: { axis: 'y', coord: ty } })
           }
         }
       }
@@ -725,18 +830,56 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
           const entX = corr < T.x ? T.x : T.r
           candidates.push({ pts: [start, [sx, oyList[oi]], [corr, oyList[oi]], [corr, T.cy], [entX, T.cy]], penalty: CORRIDOR_PENALTY + oi * 4 })
         }
-      if (!collinear) candidates.push({ pts: [start, [sx, T.cy], [T.cx, T.cy]] })
+      if (!collinear) candidates.push({ pts: [start, [sx, end[1]], end] })
+    }
+
+    // Centered ports need choices on every side. Splitting only the dominant
+    // direction made unrelated relations share a long trunk or travel backward.
+    if ((opts.avoidDiamonds || opts.routeOnly) && !opts.spreadAnchors && !selfRef) {
+      const ports = (box: Box) => [
+        { p: [box.x, box.cy], stub: [box.x - 24, box.cy] },
+        { p: [box.r, box.cy], stub: [box.r + 24, box.cy] },
+        { p: [box.cx, box.y], stub: [box.cx, box.y - 24] },
+        { p: [box.cx, box.b], stub: [box.cx, box.b + 24] },
+      ]
+      const xs = [...new Set([S.cx, T.cx, (S.cx + T.cx) / 2, ...boxes.flatMap((box) => [box.x - 60, box.x - 36, box.r + 36, box.r + 60])])]
+      const ys = [...new Set([S.cy, T.cy, (S.cy + T.cy) / 2, ...boxes.flatMap((box) => [box.y - 60, box.y - 36, box.b + 36, box.b + 60])])]
+      for (const source of ports(S)) for (const target of ports(T)) {
+        const a = source.stub, b = target.stub
+        candidates.push({ pts: [source.p, a, [a[0], b[1]], b, target.p] })
+        candidates.push({ pts: [source.p, a, [b[0], a[1]], b, target.p] })
+        for (const x of xs) candidates.push({ pts: [source.p, a, [x, a[1]], [x, b[1]], b, target.p] })
+        for (const y of ys) candidates.push({ pts: [source.p, a, [a[0], y], [b[0], y], b, target.p] })
+      }
     }
 
     // 选路：障碍最少 → 弯数最少 → 越靠前越优先 → 复用已有干线 → 避免与同对实体的既有折线重叠
+    const endpointIndex = buildRectIndex([S, T].map((box) => ({ id: box.id, x: box.x + 0.5, y: box.y + 0.5, r: box.r - 0.5, b: box.b - 0.5 })))
     let chosen: number[][] | null = null
     let chosenTrunk: { axis: 'x' | 'y'; coord: number } | undefined
+    const diamondIndex = buildRectIndex(opts.avoidDiamonds ? placedDiamonds.map((point, index) => ({
+      id: `relationship-${index}`, x: point.x - DW / 2 - 6, y: point.y - DH / 2 - 6,
+      r: point.x + DW / 2 + 6, b: point.y + DH / 2 + 6,
+    })) : [])
     let bestScore = Infinity
     for (let idx = 0; idx < candidates.length; idx++) {
       const c = candidates[idx]
       const pts = dedupe(c.pts)
       if (pts.length < 2 || !isOrtho(pts)) continue
-      const hits = obstacleIndex.count(pts, obs)
+      // Reversing along the previous segment creates a dangling spur, not a bend.
+      if (pts.slice(2).some((point, i) => {
+        const a = pts[i], b = pts[i + 1]
+        return (b[0] - a[0]) * (point[0] - b[0]) + (b[1] - a[1]) * (point[1] - b[1]) < 0
+      })) continue
+      if (opts.avoidDiamonds && pts.length > 2 && pts.slice(1).some((point, i) => Math.abs(point[0] - pts[i][0]) + Math.abs(point[1] - pts[i][1]) < 14)) continue
+      if (!opts.spreadAnchors && !hasCenteredAnchors(pts, byIdToInput(S), byIdToInput(T))) continue
+      const matchesSide = (point: number[], box: Box, side: ERRelationInput['sourceSide']) => !side ||
+        (side === 'NORTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.y) < 0.5 :
+          side === 'SOUTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.b) < 0.5 :
+          side === 'EAST' ? Math.abs(point[0] - box.r) < 0.5 && Math.abs(point[1] - box.cy) < 0.5 :
+          Math.abs(point[0] - box.x) < 0.5 && Math.abs(point[1] - box.cy) < 0.5)
+      if (!matchesSide(pts[0], S, rel.sourceSide) || !matchesSide(pts[pts.length - 1], T, rel.targetSide)) continue
+      const hits = obstacleIndex.count(pts, obs) + diamondIndex.count(pts, new Set()) + endpointIndex.count(pts, new Set())
       const bends = pts.length - 2
       let shared = 0
       const tk = c.trunk
@@ -747,11 +890,24 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
       const overlap = countShared(pts, usedSegs)
       // 跨实体对的共线重叠：按重叠长度计（阈值 20，比同对的 40 更严），
       // 连"贴着实体的短引出段"也算，否则几条线会在枢纽旁边叠成一条粗线。
-      const overlapGlobalLen = separateOverlaps ? sharedLen(pts, globalSegs, 20) : 0
+      const overlapGlobalLen = separateOverlaps ? sharedLen(trimPortStubs(pts), globalSegs, opts.routeOnly ? 0.5 : 8) : 0
+      let nearbyLength = 0
+      if (opts.avoidDiamonds || opts.routeOnly) for (const segment of pathSegs(trimPortStubs(pts))) {
+        let nearby = 0
+        for (const used of globalSegs) {
+          if (segment.h !== used.h || Math.abs(segment.k - used.k) < 0.5 || Math.abs(segment.k - used.k) >= 16) continue
+          nearby = Math.max(nearby, Math.min(segment.b, used.b) - Math.max(segment.a, used.a))
+        }
+        nearbyLength += Math.max(0, nearby)
+      }
       const crossings = placedSegs.count(pts)
+      const length = pts.slice(1).reduce((sum, point, i) => sum + Math.abs(point[0] - pts[i][0]) + Math.abs(point[1] - pts[i][1]), 0)
+      const first = pts[0], next = pts[1], last = pts[pts.length - 1], previous = pts[pts.length - 2]
+      const pointsAway = ((next[0] - first[0]) * (T.cx - S.cx) + (next[1] - first[1]) * (T.cy - S.cy) < 0 ? 80 : 0) +
+        ((previous[0] - last[0]) * (S.cx - T.cx) + (previous[1] - last[1]) * (S.cy - T.cy) < 0 ? 80 : 0)
       const score =
-        hits * 1000 + bends * 10 + idx * 0.5 - shared * 3 +
-        overlap * LANE_PENALTY + overlapGlobalLen * OVERLAP_LEN_WEIGHT + crossings * CROSS_PENALTY +
+        solidIndex.count(pts, obs) * 1000000 + hits * (opts.routeOnly ? 40 : 10000) + nearbyLength * 10 + bends * 14 + length * 0.15 + pointsAway + idx * (opts.spreadAnchors ? 0.5 : 0.001) - (separateOverlaps ? 0 : shared * 3) +
+        overlap * LANE_PENALTY + overlapGlobalLen * OVERLAP_LEN_WEIGHT * ((opts.avoidDiamonds || opts.routeOnly) ? 20 : 1) + crossings * CROSS_PENALTY +
         (c.penalty ?? 0)
       if (score < bestScore) {
         bestScore = score
@@ -767,10 +923,15 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
     }
     // 记录本对实体已用片段与车道序号，供后续同对联系避让
     pairUsedSegs.set(pairKey, [...usedSegs, ...pathSegs(pts)])
-    if (separateOverlaps) globalSegs.push(...pathSegs(pts))
+    if (separateOverlaps) globalSegs.push(...pathSegs(trimPortStubs(pts)))
     pairLane.set(pairKey, lane + 1)
     // 记为"已路由"，供后续连线避让
     placedSegs.add(segsOf(pts))
+
+    if (opts.routeOnly) {
+      out.push({ id: rel.id, label: rel.label, points: pts, diamond: diamondOnPath(pts), srcCardAt: null, tgtCardAt: null })
+      continue
+    }
 
     // ---- 菱形落点：跳过首段（公共脊线），优先末段 ----
     const segs: { x1: number; y1: number; x2: number; y2: number; len: number; i: number; horizontal: boolean }[] = []
@@ -804,6 +965,9 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
         const y = s.y1 + (s.y2 - s.y1) * t
         const bx = { x: x - DW / 2, y: y - DH / 2, r: x + DW / 2, b: y + DH / 2 }
         if (diaObstacles.some((o) => !(bx.r < o.x || bx.x > o.r || bx.b < o.y || bx.y > o.b))) continue
+        if (opts.avoidDiamonds && foreignSegments.some((line) => line.h
+          ? line.k > bx.y && line.k < bx.b && line.b > bx.x && line.a < bx.r
+          : line.k > bx.x && line.k < bx.r && line.b > bx.y && line.a < bx.b)) continue
         if (placedDiamonds.some((p) => Math.abs(p.x - x) < DW + 6 && Math.abs(p.y - y) < DH + 6)) continue
         diamond = { x, y }
         break
@@ -820,6 +984,9 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
           const y = s.y1 + (s.y2 - s.y1) * t
           const bx = { x: x - DW / 2, y: y - DH / 2, r: x + DW / 2, b: y + DH / 2 }
           if (diaObstacles.some((o) => !(bx.r < o.x || bx.x > o.r || bx.b < o.y || bx.y > o.b))) continue
+        if (opts.avoidDiamonds && foreignSegments.some((line) => line.h
+          ? line.k > bx.y && line.k < bx.b && line.b > bx.x && line.a < bx.r
+          : line.k > bx.x && line.k < bx.r && line.b > bx.y && line.a < bx.b)) continue
           if (placedDiamonds.some((p) => Math.abs(p.x - x) < DW + 6 && Math.abs(p.y - y) < DH + 6)) continue
           diamond = { x, y }
           break
@@ -843,6 +1010,9 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
           const y = horiz ? my : my + sgn * stepY * k
           const bx = { x: x - DW / 2, y: y - DH / 2, r: x + DW / 2, b: y + DH / 2 }
           if (diaObstacles.some((o) => !(bx.r < o.x || bx.x > o.r || bx.b < o.y || bx.y > o.b))) continue
+        if (opts.avoidDiamonds && foreignSegments.some((line) => line.h
+          ? line.k > bx.y && line.k < bx.b && line.b > bx.x && line.a < bx.r
+          : line.k > bx.x && line.k < bx.r && line.b > bx.y && line.a < bx.b)) continue
           if (placedDiamonds.some((p) => Math.abs(p.x - x) < DW + 6 && Math.abs(p.y - y) < DH + 6)) continue
           diamond = { x, y }
           break outer
@@ -867,6 +1037,7 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
         diamond = best
       }
     }
+    diamond = diamondOnPath(pts, diamond)
     placedDiamonds.push(diamond)
 
     // 基数标注先登记，等所有路径与菱形都定好后再全局放置（见 placeAllCards）
@@ -986,8 +1157,8 @@ function placeAllCards(
   out: ERRoutedRelation[],
 ): void {
   if (!jobs.length) return
-  const along = [14, 22, 32, 45, 62, 84, 112, 150, 200]
-  const offs = [-13, 13, -24, 24, 0]
+  const along = [14, 22, 32, 45, 62]
+  const offs = [-13, 13, -24, 24, -36, 36, 0]
   const placed: { x: number; y: number; w: number }[] = []
   const emptySet = new Set<string>()
   const placedSegList = placedSegs.all()
@@ -1028,8 +1199,13 @@ function placeAllCards(
   const plans = jobs.map((job) => {
     const w = cardTextWidth(job.text)
     const cands: { x: number; y: number; offIdx: number; alongIdx: number; base: number }[] = []
-    for (let ai = 0; ai < along.length; ai++) {
-      const p = pointAlong(job.pts, along[ai])
+    const sharesPort = jobs.some((other) => other !== job && other.pts.length > 1 && job.pts.length > 1 &&
+      Math.abs(other.pts[0][0] - job.pts[0][0]) < 0.5 && Math.abs(other.pts[0][1] - job.pts[0][1]) < 0.5 &&
+      (other.pts[1][0] - other.pts[0][0]) * (job.pts[1][0] - job.pts[0][0]) +
+      (other.pts[1][1] - other.pts[0][1]) * (job.pts[1][1] - job.pts[0][1]) > 0)
+    const distances = sharesPort ? [38, 48, 62, 80, 100] : along
+    for (let ai = 0; ai < distances.length; ai++) {
+      const p = pointAlong(job.pts, distances[ai])
       if (!p) break
       for (let oi = 0; oi < offs.length; oi++) {
         const o = offs[oi]
@@ -1095,6 +1271,8 @@ export function collectERRelations(
         label: dia.label,
         srcId: lineEdge.source,
         tgtId: lineEdge.target,
+        sourceRole: d.sourceRole as string | undefined,
+        targetRole: d.targetRole as string | undefined,
         srcCard: (d.sourceCard as string) || '1',
         tgtCard: (d.targetCard as string) || 'N',
       })
@@ -1111,6 +1289,8 @@ export function collectERRelations(
         label: dia.label,
         srcId: inEdge.source,
         tgtId: outEdge.target,
+        sourceRole: inEdge.data?.sourceRole as string | undefined,
+        targetRole: outEdge.data?.targetRole as string | undefined,
         srcCard: (inEdge.data?.sourceCard as string) || '1',
         tgtCard: (outEdge.data?.targetCard as string) || 'N',
       })

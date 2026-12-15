@@ -1,7 +1,8 @@
+import { erScene } from './erScene'
 import type { Node, Edge } from '@xyflow/react'
-import type { DiagramNodeData } from '../types/diagram'
-import { layoutTreeStructure, rankOfFlow, layeredLayoutOf } from './layout'
-import { collectERRelations, routeRelations } from './erRouting'
+import type { DiagramNodeData, ERNotation } from '../types/diagram'
+import { deploymentLayout, layoutTreeStructure, rankOfFlow, layeredLayoutOf } from './layout'
+import { hasCenteredAnchors, diamondOnPath, collectERRelations, routeRelations } from './erRouting'
 import { structureBox } from './svgExport'
 
 type DNode = Node<DiagramNodeData>
@@ -33,7 +34,7 @@ const UML_DB = 'shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeC
  * 项目里有两种约定：类图把关系名放在 data.label，活动/部署/时序图放在顶层 label。
  * 两边都读，避免"生产者改了位置、消费者读不到"导致标注静默丢失。
  */
-function edgeLabel(e: Edge<any>): string {
+function edgeLabel(e: Edge): string {
   const top = (e as { label?: string }).label
   const inData = (e.data as { label?: string } | undefined)?.label
   return top || inData || ''
@@ -341,11 +342,14 @@ export function sequenceDrawio(nodes: DNode[], edges: Edge[]): string {
     const msgType = msgData.messageType || 'sync'
     const arrowStyle = msgType === 'return' ? ARROW_DASHED : msgType === 'async' ? ARROW_OPEN : ARROW
     const y = startY + 130 + i * 60
+    const self = srcIdx === tgtIdx
+    const bendX = colCenter(srcIdx) + 54
 
     cells.push(`<mxCell id="${msgId}" value="${esc(edgeLabel(msg))}" style="${arrowStyle}" edge="1" parent="1">
       <mxGeometry relative="1" as="geometry">
         <mxPoint x="${colCenter(srcIdx)}" y="${y}" as="sourcePoint" />
-        <mxPoint x="${colCenter(tgtIdx)}" y="${y}" as="targetPoint" />
+        <mxPoint x="${colCenter(tgtIdx)}" y="${self ? y + 26 : y}" as="targetPoint" />
+        ${self ? `<Array as="points"><mxPoint x="${bendX}" y="${y}"/><mxPoint x="${bendX}" y="${y+26}"/></Array>` : ''}
       </mxGeometry>
     </mxCell>`)
   })
@@ -367,12 +371,12 @@ export function classDrawio(nodes: DNode[], edges: Edge[]): string {
   // 再按行累计 y，行距取该行最高者 + 70（留给关系线）
   const LINE_H = 18
   const geo = nodes.map((node) => {
-    const attrs = ((node.data as any).attributes as string[]) || []
-    const methods = ((node.data as any).methods as string[]) || []
+    const attrs = (node.data.attributes as string[]) || []
+    const methods = (node.data.methods as string[]) || []
     const type = String(node.type || 'class')
     // 节点类型也要体现在图上：interface / enum 即使没填 stereotype 也要标出来
     const stereotype =
-      ((node.data as any).stereotype as string | undefined) ||
+      (node.data.stereotype as string | undefined) ||
       (type === 'interface' ? 'interface' : type === 'enum' ? 'enumeration' : undefined)
     const attrH = Math.max(24, attrs.length * LINE_H + 8)
     const methodH = Math.max(24, methods.length * LINE_H + 8)
@@ -405,7 +409,7 @@ export function classDrawio(nodes: DNode[], edges: Edge[]): string {
     const x = at.x
     const y = at.y
     const { w, h, attrH, methodH, attrs, methods, stereotype } = g
-    const isAbstract = !!(g.node.data as any).isAbstract
+    const isAbstract = !!g.node.data.isAbstract
 
     let text = g.node.data.label || ''
     if (stereotype) text = `\u00ab${stereotype}\u00bb\\n${text}`
@@ -437,7 +441,7 @@ export function classDrawio(nodes: DNode[], edges: Edge[]): string {
     const tgtId = idMap.get(edge.target)
     if (!srcId || !tgtId) return
 
-    const relType = (edge as any).data?.relationType || 'association'
+    const relType = edge.data?.relationType || 'association'
     let style = 'html=1;strokeColor=#000000;'
 
     switch (relType) {
@@ -580,57 +584,41 @@ export function deploymentDrawio(nodes: DNode[], edges: Edge[]): string {
   const nid = () => String(cellId++)
   const idMap = new Map<string, string>()
   const cells: string[] = []
-  const cols = Math.ceil(Math.sqrt(nodes.length))
-  const spacing = 200
-  const startX = 100
-  const startY = 60
-
-  // 各类型的图形与尺寸：服务器=立方体、数据库=圆柱（draw.io 无专用图形的用 UML 构造型标注）
+  const layout = deploymentLayout(nodes, edges)
   const styleOf = (t?: string) => {
     switch (t) {
       case 'database':
-        return { w: 110, h: 90, prefix: '', style: 'shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;size=12;' }
+        return { prefix: '', style: 'shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;size=12;' }
       case 'artifact':
-        return { w: 140, h: 80, prefix: '\u00abartifact\u00bb', style: 'shape=note;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;size=14;' }
+        return { prefix: '\u00abartifact\u00bb', style: 'shape=note;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;size=14;' }
       case 'component':
-        return { w: 150, h: 80, prefix: '\u00abcomponent\u00bb', style: RECT }
+        return { prefix: '\u00abcomponent\u00bb', style: RECT }
       case 'node':
-        return { w: 150, h: 80, prefix: '\u00abdevice\u00bb', style: RECT }
+        return { prefix: '\u00abdevice\u00bb', style: RECT }
       default:
-        return { w: 140, h: 100, prefix: '', style: 'shape=cube;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;size=15;' }
+        return { prefix: '', style: 'shape=cube;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;size=15;' }
     }
   }
 
-  nodes.forEach((node, i) => {
-    const nid2 = nid()
-    idMap.set(node.id, nid2)
-    const x = startX + (i % cols) * spacing
-    const y = startY + Math.floor(i / cols) * 210
+  layout.nodes.forEach(({node, x, y, w, h}) => {
+    const id = nid()
+    idMap.set(node.id, id)
     const sh = styleOf(node.type)
-    const text = node.data.label || ''
-    const value = sh.prefix ? `${sh.prefix}\n${esc(text)}` : esc(text)
-    cells.push(`<mxCell id="${nid2}" value="${value}" style="${sh.style}" vertex="1" parent="1">
-      <mxGeometry x="${x}" y="${y}" width="${sh.w}" height="${sh.h}" as="geometry" />
+    const value = [sh.prefix, node.data.label, node.data.technology].filter(Boolean).map(v => esc(esc(String(v)))).join('&lt;br&gt;')
+    cells.push(`<mxCell id="${id}" value="${value}" style="${sh.style}" vertex="1" parent="1">
+      <mxGeometry x="${x}" y="${y}" width="${w}" height="${h}" as="geometry" />
     </mxCell>`)
-
-    // 技术栈标签：贴在节点正下方（按各类型实际高度偏移，原来固定 +100 对矮节点会浮空）
-    if (node.data.technology) {
-      const techId = nid()
-      cells.push(`<mxCell id="${techId}" value="${esc(node.data.technology as string)}" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=1;fontSize=10;fontColor=#666666;" vertex="1" parent="1">
-        <mxGeometry x="${x}" y="${y + sh.h + 6}" width="${sh.w}" height="20" as="geometry" />
-      </mxCell>`)
-    }
   })
 
-  // 通信路径
-  edges.forEach((edge) => {
+  layout.links.forEach(({edge, points}) => {
+    const bends = points.slice(1, -1).map(p => `<mxPoint x="${p.x}" y="${p.y}"/>`).join('')
     const srcId = idMap.get(edge.source)
     const tgtId = idMap.get(edge.target)
     if (!srcId || !tgtId) return
 
     const edgeId = nid()
-    cells.push(`<mxCell id="${edgeId}" value="${esc(edgeLabel(edge))}" style="html=1;strokeColor=#000000;endArrow=none;dashed=1;" edge="1" parent="1" source="${srcId}" target="${tgtId}">
-      <mxGeometry relative="1" as="geometry" />
+    cells.push(`<mxCell id="${edgeId}" value="${esc(edgeLabel(edge))}" style="html=1;strokeColor=#000000;endArrow=block;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="${srcId}" target="${tgtId}">
+      <mxGeometry relative="1" as="geometry"><Array as="points">${bends}</Array></mxGeometry>
     </mxCell>`)
   })
 
@@ -776,7 +764,23 @@ export function flowchartDrawio(nodes: DNode[], edges: Edge[]): string {
 
 // ====== ER Diagram (Chen-style) ======
 
-export function erDrawio(nodes: DNode[], edges: Edge[]): string {
+export function erDrawio(nodes: DNode[], edges: Edge[], notation: ERNotation = 'chen'): string {
+  if (notation !== 'chen') {
+    const { boxes, paths } = erScene({ nodes, edges }, notation)
+    let id = 2
+    const cells = paths.map(points => {
+      const point = (p: { x: number; y: number }, role = '') =>
+        `<mxPoint x="${p.x}" y="${p.y}"${role ? ` as="${role}"` : ''}/>`
+      return `<mxCell id="${id++}" edge="1" parent="1" style="${LINE}edgeStyle=none;"><mxGeometry relative="1" as="geometry">${point(points[0], 'sourcePoint')}${point(points.at(-1)!, 'targetPoint')}<Array as="points">${points.slice(1,-1).map(p => point(p)).join('')}</Array></mxGeometry></mxCell>`
+    })
+    for (const b of boxes) {
+      const shape = b.kind === 'diamond' ? 'rhombus' : b.kind
+      const style = b.kind === 'text' ? `text;html=0;whiteSpace=nowrap;fontSize=${b.fontSize};align=center;verticalAlign=middle;`
+        : `${shape};fillColor=${b.fill === 'none' ? 'none' : '#ffffff'};strokeColor=#000000;dashed=${b.dashed ? 1 : 0};`
+      cells.push(rect(String(id++), b.x, b.y, b.w, b.h, b.label, style))
+    }
+    return wrap('总体ER图', cells.join('\n'))
+  }
   let cellId = 2
   const nid = () => String(cellId++)
   const idMap = new Map<string, string>()
@@ -866,7 +870,14 @@ export function erDrawio(nodes: DNode[], edges: Edge[]): string {
         const p = entityPos.get(ent.id)
         return { id: ent.id, x: p ? p.x : 0, y: p ? p.y : 0, w: p ? p.w : 120, h: entH }
       }),
-      relations,
+      relations.filter((relation) => {
+      const line = manual.get(relation.id)
+      const source = entityPos.get(relation.srcId), target = entityPos.get(relation.tgtId)
+      return !line || !source || !target || !hasCenteredAnchors(line,
+        { id: relation.srcId, x: source.x, y: source.y, w: source.w, h: entH },
+        { id: relation.tgtId, x: target.x, y: target.y, w: target.w, h: entH })
+    }),
+    { spreadAnchors: false, separateOverlaps: true, avoidDiamonds: true },
     ).map((r) => [r.id, r]),
   )
   const diaById = new Map(diamonds.map((d) => [d.id.replace(/^(dia_)+/, ''), d]))
@@ -899,8 +910,10 @@ export function erDrawio(nodes: DNode[], edges: Edge[]): string {
     placedCards.push({ x: px, y: py })
     return { x: px, y: py }
   }
-  const cardCell = (value: string, x: number, y: number) =>
-    `<mxCell id="${nid()}" value="${esc(value)}" style="text;html=1;align=center;verticalAlign=middle;fontStyle=1;fontSize=14;fontFamily=Arial, sans-serif;" vertex="1" parent="1"><mxGeometry x="${Math.round(x - 10)}" y="${Math.round(y - 10)}" width="20" height="20" as="geometry"/></mxCell>`
+  const cardCell = (value: string, x: number, y: number) => {
+    const width = Math.max(20, textWidth(value, 14) + 12)
+    return `<mxCell id="${nid()}" value="${esc(value)}" style="text;html=1;align=center;verticalAlign=middle;fontStyle=1;fontSize=14;fontFamily=Arial, sans-serif;" vertex="1" parent="1"><mxGeometry x="${Math.round(x - width / 2)}" y="${Math.round(y - 10)}" width="${width}" height="20" as="geometry"/></mxCell>`
+  }
 
   // 逐条联系输出：菱形 + 完整正交折线 + 基数
   for (const rel of relations) {
@@ -910,21 +923,30 @@ export function erDrawio(nodes: DNode[], edges: Edge[]): string {
     const absY = dia.data.y as number | undefined
     const hasAbs = typeof absX === 'number' && typeof absY === 'number'
     const manualLine = manual.get(rel.id)
+    const sourceBox = entityPos.get(rel.srcId)
+    const targetBox = entityPos.get(rel.tgtId)
+    const centeredManual = manualLine && sourceBox && targetBox && hasCenteredAnchors(
+      manualLine,
+      { id: rel.srcId, x: sourceBox.x, y: sourceBox.y, w: sourceBox.w, h: entH },
+      { id: rel.tgtId, x: targetBox.x, y: targetBox.y, w: targetBox.w, h: entH },
+    )
 
     let pts: number[][]
     let diamond: { x: number; y: number }
-    let srcCardAt: { x: number; y: number } | null = null
-    let tgtCardAt: { x: number; y: number } | null = null
+    let srcCardAt: { x: number; y: number } | null
+    let tgtCardAt: { x: number; y: number } | null
 
-    if (manualLine) {
-      const n = manualLine.length
+    if (manualLine && centeredManual) {
+      const stored = edges.find((edge) => edge.id === `e_${rel.id}`)?.data as { sourceCardAt?: { x: number; y: number }; targetCardAt?: { x: number; y: number } } | undefined
+      srcCardAt = stored?.sourceCardAt || null
+      tgtCardAt = stored?.targetCardAt || null
       pts = manualLine
-      diamond = hasAbs ? { x: absX!, y: absY! } : { x: (manualLine[0][0] + manualLine[n - 1][0]) / 2, y: (manualLine[0][1] + manualLine[n - 1][1]) / 2 }
+      diamond = diamondOnPath(pts, hasAbs ? { x: absX!, y: absY! } : undefined)
     } else {
       const rd = routedById.get(rel.id)
       if (!rd) continue
       pts = rd.points
-      diamond = hasAbs ? { x: absX!, y: absY! } : rd.diamond
+      diamond = rd.diamond
       srcCardAt = rd.srcCardAt
       tgtCardAt = rd.tgtCardAt
     }
@@ -935,15 +957,15 @@ export function erDrawio(nodes: DNode[], edges: Edge[]): string {
     cells.push(`<mxCell id="${diaId}" value="${esc(dia.data.label || '')}" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;fontStyle=1;fontSize=${diaFs};fontFamily='SimHei', 'Heiti SC', sans-serif;" vertex="1" parent="1"><mxGeometry x="${Math.round(diamond.x - diaW / 2)}" y="${Math.round(diamond.y - diaH / 2)}" width="${diaW}" height="${diaH}" as="geometry"/></mxCell>`)
 
     const mid = pts.slice(1, -1).map((p) => `<mxPoint x="${p[0]}" y="${p[1]}"/>`).join('')
-    cells.push(`<mxCell id="${nid()}" style="html=1;strokeColor=#000000;endArrow=none;startArrow=none;edgeStyle=none;rounded=0;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="${pts[0][0]}" y="${pts[0][1]}" as="sourcePoint"/><mxPoint x="${pts[pts.length - 1][0]}" y="${pts[pts.length - 1][1]}" as="targetPoint"/><Array as="points">${mid}</Array></mxGeometry></mxCell>`)
+    cells.push(`<mxCell id="${nid()}" style="html=1;strokeColor=#000000;endArrow=none;startArrow=none;edgeStyle=none;rounded=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="${pts[0][0]}" y="${pts[0][1]}" as="sourcePoint"/><mxPoint x="${pts[pts.length - 1][0]}" y="${pts[pts.length - 1][1]}" as="targetPoint"/><Array as="points">${mid}</Array></mxGeometry></mxCell>`)
 
     if (rel.srcCard) {
       const p = srcCardAt || manualCardAt(pts, false)
-      cells.push(cardCell(rel.srcCard, p.x, p.y))
+      cells.push(cardCell([rel.srcCard, rel.sourceRole].filter(Boolean).join(' '), p.x, p.y))
     }
     if (rel.tgtCard) {
       const p = tgtCardAt || manualCardAt(pts, true)
-      cells.push(cardCell(rel.tgtCard, p.x, p.y))
+      cells.push(cardCell([rel.tgtCard, rel.targetRole].filter(Boolean).join(' '), p.x, p.y))
     }
   }
 

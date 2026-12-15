@@ -52,7 +52,7 @@ export const FK_VERBS: Record<string, string> = {
   manager: '管理', supervisor: '管理', leader: '管理', parent: '包含', pid: '包含',
   owner: '拥有', creator: '创建', author: '创建', publisher: '发布', founder: '创建',
   operator: '操作', handler: '处理', approver: '审批', auditor: '审核',
-  sender: '发送', from: '发送', receiver: '接收', to: '接收',
+  sender: '发送', from: '发送', receiver: '接收', recipient: '接收', to: '接收',
   teacher: '教授', student: '选修', customer: '购买', buyer: '购买', seller: '出售',
   dept: '拥有', department: '拥有', org: '拥有', role: '拥有', user: '拥有',
   category: '包含', type: '分类', status: '关联', project: '包含', order: '包含',
@@ -151,12 +151,15 @@ export function resolveRelationLabel(column: string, refTable?: string, columnCo
     const v = FK_VERBS[p.toLowerCase()]
     if (v && !/^(id|no|num|code)$/i.test(p)) return v
   }
-  // 形如 <refTable>_id 的常规外键：父"拥有"子
-  if (refTable) {
-    const refBase = (refTable.includes('.') ? refTable.split('.').pop()! : refTable).toLowerCase()
-    if (raw.toLowerCase().replace(/[^a-z0-9]/g, '').startsWith(singular(refBase))) return '拥有'
-  }
-  const cc = (columnComment || '').trim()
-  if (cc) return cc
-  return '关联'
+  // Ordinary foreign keys establish a link, not a business verb.
+  void refTable
+  return (columnComment || '').trim() || '关联'
+}
+
+/** Roles are vocabulary, independent of layout; unknown self references retain their field name. */
+export function resolveSelfReferenceRoles(column: string): [string, string] {
+  const role = column.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/_?id$/, '')
+  if (['manager', 'supervisor', 'leader'].includes(role)) return ['上级', '下属']
+  if (['parent', 'pid'].includes(role)) return ['父级', '子级']
+  return [column, '引用方']
 }

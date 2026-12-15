@@ -30,11 +30,26 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  * 初始视图 = 自适应（`fitView` 语义：整张图放进视口，最多放大到 3×）；
  * 用户一旦拖动/缩放即切到自己的视图，点「适应画布」或百分比按钮回到自适应。
  */
-export default function SvgCanvas({ svg }: { svg: string }) {
+export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: string; selectedNodeId?: string | null; onNodeSelect?: (id: string) => void }) {
   const { t } = useTranslation()
+  const markup = useMemo(() => ({ __html: svg }), [svg])
   const { w: svgW, h: svgH } = useMemo(() => svgSize(svg), [svg])
 
   const wrapRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    wrapRef.current?.querySelectorAll<SVGElement>('.flow-shape').forEach((shape) => {
+      const selected = shape.dataset.nodeId === selectedNodeId
+      shape.setAttribute('stroke', selected ? '#2563eb' : '#000')
+      shape.setAttribute('stroke-width', selected ? '2.5' : '1.5')
+      if (onNodeSelect) {
+        shape.setAttribute('tabindex', '0')
+        shape.setAttribute('role', 'button')
+        const label = [...(wrapRef.current?.querySelectorAll<SVGElement>('.flow-node-label') || [])].filter((item) => item.dataset.nodeId === shape.dataset.nodeId).map((item) => item.textContent).join(' ')
+        shape.setAttribute('aria-label', label)
+        shape.style.cursor = 'pointer'
+      }
+    })
+  }, [svg, selectedNodeId, onNodeSelect])
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [userView, setUserView] = useState<View | null>(null)
 
@@ -131,6 +146,8 @@ export default function SvgCanvas({ svg }: { svg: string }) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
+    const nodeId = (e.target as Element).closest('[data-node-id]')?.getAttribute('data-node-id')
+    if (nodeId && onNodeSelect) { onNodeSelect(nodeId); return }
     const now = Date.now()
     const prev = lastDown.current
     if (prev && now - prev.t < 350 && Math.abs(e.clientX - prev.x) < 8 && Math.abs(e.clientY - prev.y) < 8) {
@@ -185,6 +202,10 @@ export default function SvgCanvas({ svg }: { svg: string }) {
       <div
         ref={wrapRef}
         className={`absolute inset-0 touch-none select-none ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+        onKeyDown={(event) => {
+          const id = (event.target as Element).getAttribute('data-node-id')
+          if (id && onNodeSelect && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onNodeSelect(id) }
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endPointer}
@@ -204,7 +225,7 @@ export default function SvgCanvas({ svg }: { svg: string }) {
             transform: `translate(${view.x}px, ${view.y}px)`,
             transformOrigin: '0 0',
           }}
-          dangerouslySetInnerHTML={{ __html: svg }}
+          dangerouslySetInnerHTML={markup}
         />
       </div>
       <div

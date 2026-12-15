@@ -6,6 +6,8 @@ import SvgCanvas from './SvgCanvas'
 
 interface Props {
   nodes: Node<DiagramNodeData>[]
+  selectedNodeId?: string | null
+  onNodeSelect?: (id: string) => void
   edges: Edge[]
 }
 
@@ -18,7 +20,7 @@ interface Props {
  * 符号：开始/结束 = 胶囊、处理 = 直角矩形、判断 = 菱形；
  * 分支条件（是/否、有效/无效）直接写在线旁，不带方括号。
  */
-export default function FlowchartDiagram({ nodes, edges }: Props) {
+export default function FlowchartDiagram({ nodes, edges, selectedNodeId, onNodeSelect }: Props) {
   const svg = useMemo(() => flowchartSvg(nodes, edges), [nodes, edges])
-  return <SvgCanvas svg={svg} />
+  return <SvgCanvas svg={svg} selectedNodeId={selectedNodeId} onNodeSelect={onNodeSelect} />
 }

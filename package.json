@@ -8,19 +8,22 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "mcp": "tsx mcp/server.ts",
-    "mcp:bridge": "tsx mcp/bridge-only.ts",
-    "mcp:selftest": "tsx mcp/selftest.ts",
-    "test:flowchart": "tsx mcp/flowchart-regression.ts",
-    "mcp:smoke": "node mcp/smoke.mjs",
-    "typecheck:mcp": "tsc -p tsconfig.mcp.json"
+    "api": "tsx api/server.ts",
+    "api:selftest": "tsx api/selftest.ts",
+    "test:er-routing": "tsx api/er-routing-regression.ts && tsx api/er-sql-routing-selftest.ts && tsx api/er-elk-regression.ts",
+    "test": "npm run test:editor && npm run test:flowchart && npm run test:er-routing && npm run api:selftest && npm run api:smoke",
+    "test:editor": "tsx api/editor-regression.ts",
+    "test:flowchart": "tsx api/flowchart-regression.ts && tsx api/flow-steps-regression.ts",
+    "api:smoke": "tsx api/smoke.ts",
+    "typecheck:api": "tsc -p tsconfig.api.json"
   },
   "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.2.4",
     "@vercount/react": "^0.1.4",
     "@xyflow/react": "^12.10.2",
     "dagre": "^0.8.5",
-    "file-saver": "^2.0.5",
+    "elkjs": "^0.12.0",
     "html-to-image": "^1.11.13",
     "i18next": "^26.0.8",
     "jszip": "^3.10.1",
@@ -33,9 +36,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@modelcontextprotocol/sdk": "^1.32.1",
     "@types/dagre": "^0.7.54",
-    "@types/file-saver": "^2.0.7",
     "@types/node": "^24.12.2",
     "@types/pako": "^2.0.4",
     "@types/react": "^19.2.14",
@@ -46,11 +47,9 @@
     "eslint-plugin-react-refresh": "^0.5.2",
     "gh-pages": "^6.3.0",
     "globals": "^17.5.0",
-    "jiti": "^2.7.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.2",
-    "vite": "^8.0.10",
-    "zod": "^4.6.7"
+    "vite": "^8.0.10"
   }
 }
