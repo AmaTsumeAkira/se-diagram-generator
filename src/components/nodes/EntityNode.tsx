@@ -17,7 +17,7 @@ function EntityNode({ data }: NodeProps<Node<DiagramNodeData>>) {
       style={{
         border: '1px solid #000',
         background: '#fff',
-        padding: '6px 16px',
+        width: data.nodeW, height: data.nodeH, whiteSpace: 'nowrap',
         minWidth: 80,
         display: 'flex',
         alignItems: 'center',

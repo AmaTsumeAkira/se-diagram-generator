@@ -1,10 +1,12 @@
+import { compactChenLayout } from '../src/utils/erCompactLayout.ts'
+import { repairChenRoutes } from '../src/utils/erScene.ts'
 import { renderAsync } from '@resvg/resvg-js'
 import { parseConfigPatch, serializeDiagram, TAB_KEYS } from '../src/utils/configSerialize.ts'
 import { buildDrawio, buildSvg, buildVisio } from '../src/utils/exportDiagram.ts'
 import { needsErLayout } from '../src/utils/erPlacement.ts'
 import { parseMermaidActivity } from '../src/utils/mermaidActivity.ts'
 import { parseSql, sqlToERConfig } from '../src/utils/sqlParser.ts'
-import type { DiagramType, ERNotation } from '../src/types/diagram.ts'
+import type { DiagramConfig, DiagramType, ERNotation } from '../src/types/diagram.ts'
 
 export type { DiagramType, ERNotation }
 export const DIAGRAM_TYPES = TAB_KEYS
@@ -28,6 +30,7 @@ function parseInput(body: Record<string, unknown>) {
   const key = type as DiagramType
   if ([mermaid !== undefined, sql !== undefined, nodes !== undefined || edges !== undefined].filter(Boolean).length !== 1)
     throw new InputError('请提供一种输入：nodes + edges、mermaid 或 sql')
+  let warnings: string[] = []
   let diagram: { nodes: unknown; edges: unknown } = { nodes, edges }
   if (mermaid !== undefined) {
     if (typeof mermaid !== 'string' || (key !== 'flowchart' && key !== 'activity'))
@@ -45,6 +48,7 @@ function parseInput(body: Record<string, unknown>) {
     if (typeof sql !== 'string' || key !== 'er') throw new InputError('SQL 仅支持 er')
     const parsed = parseSql(sql)
     if (!parsed.tables.length || parsed.errors.length) throw new InputError(parsed.errors.join('；') || '未识别到 CREATE TABLE')
+    warnings = parsed.warnings
     diagram = sqlToERConfig(parsed, { mergeManyToMany: false })
   }
   if (!Array.isArray(diagram.nodes) || !diagram.nodes.length || diagram.nodes.length > 500 ||
@@ -52,10 +56,15 @@ function parseInput(body: Record<string, unknown>) {
     throw new InputError('需要 1–500 个节点和 0–1000 条连线')
   const config = parseConfigPatch(JSON.stringify({ [key]: diagram }))?.[key]
   if (!config) throw new InputError('图数据无效，请检查节点类型、重复 ID 和连线端点')
-  return { type: key, config }
+  return { type: key, config, warnings }
 }
 
-export async function render(input: unknown) {
+async function localLayout({ nodes, edges }: DiagramConfig): Promise<DiagramConfig> {
+  const { layoutErWithElk } = await import('../src/utils/erElkLayout.ts')
+  return layoutErWithElk(nodes, edges)
+}
+
+export async function render(input: unknown, layout = localLayout) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InputError('请求体必须为 JSON 对象')
   const body = input as Record<string, unknown>
   const format = body.format ?? 'png'
@@ -64,11 +73,15 @@ export async function render(input: unknown) {
   if (typeof format !== 'string' || !Object.hasOwn(MIME, format)) throw new InputError('format 支持 png、svg、drawio、vsdx、json')
   if (!ER_NOTATIONS.includes(notation)) throw new InputError('notation 支持 chen、entity、attribute、table')
   if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < 0.5 || scale > 4) throw new InputError('scale 范围为 0.5 到 4')
-  const { type, config } = parseInput(body)
+  if (body.layout !== undefined && (format !== 'json' || typeof body.layout !== 'boolean'))
+    throw new InputError('layout 仅支持 JSON 输出，值须为布尔型')
+  const { type, config, warnings } = parseInput(body)
   let { nodes, edges } = config
-  if (type === 'er' && notation === 'chen' && needsErLayout(nodes)) {
-    const { layoutErWithElk } = await import('../src/utils/erElkLayout.ts')
-    ;({ nodes, edges } = await layoutErWithElk(nodes, edges))
+  if (body.layout !== false && type === 'er' && notation === 'chen') {
+    const placed = compactChenLayout(config) ?? (needsErLayout(nodes) ? await layout(config) : config)
+    const result = format === 'json' ? repairChenRoutes(placed) : placed
+    nodes = result.nodes
+    edges = result.edges
   }
   let data: Buffer
   if (format === 'json') {
@@ -100,7 +113,7 @@ export async function render(input: unknown) {
       data = image.asPng()
     }
   }
-  return { data, mime: MIME[format as keyof typeof MIME], filename: `${type}.${format}` }
+  return { data, warnings, mime: MIME[format as keyof typeof MIME], filename: `${type}.${format}` }
 }
 
 export async function renderSvg(spec: DiagramSpec, notation: ERNotation = 'chen') {

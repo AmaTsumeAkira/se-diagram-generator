@@ -1,3 +1,5 @@
+import { indexErDiamonds } from './erRelationNormalize'
+
 /**
  * ER 图正交寻线引擎
  *
@@ -79,8 +81,8 @@ const PAD_DIA = 3
  * 路径只离扇区 10px 时，菱形的尖角仍会搭到字段椭圆上（实测擦碰 3px）。
  */
 const PAD_EXTRA = 120
-/** 判定同行/同列的阈值 */
-const EPS = 6
+/** 两端各偏移不足 8px 时，可尝试共用一个精确的横坐标或纵坐标。 */
+const PORT_ALIGNMENT = 16
 /** 菱形尺寸 */
 const DW = 56
 const DH = 32
@@ -300,9 +302,9 @@ function dedupe(pts: number[][]): number[][] {
   return result
 }
 
-function isOrtho(pts: number[][]): boolean {
+export function isOrtho(pts: number[][]): boolean {
   for (let i = 0; i < pts.length - 1; i++) {
-    if (Math.abs(pts[i][0] - pts[i + 1][0]) > 0.5 && Math.abs(pts[i][1] - pts[i + 1][1]) > 0.5) return false
+    if (pts[i][0] !== pts[i + 1][0] && pts[i][1] !== pts[i + 1][1]) return false
   }
   return true
 }
@@ -469,32 +471,18 @@ export function anchorOutside(
   return { x: last[0] + ux * (margin + gap), y: last[1] + uy * (margin + gap), horizontal: Math.abs(ux) >= Math.abs(uy) }
 }
 
-/**
- * 自环路径（source === target）：从实体某侧引出，绕到上方/下方再回到本框。
- * 返回障碍最少的候选，四个方向依次尝试。
- */
-function selfLoopPath(S: Box, obs: RectHitCounter, exclude: Set<string>, placed: PlacedSegIndex): number[][] | null {
-  const OUT = 34
-  const RISE = 48
-  const off = Math.min(10, S.b - S.y) / 2
-  const cands: number[][][] = [
-    [[S.r, S.cy - off], [S.r + OUT, S.cy - off], [S.r + OUT, S.y - RISE], [S.cx, S.y - RISE], [S.cx, S.y]],
-    [[S.r, S.cy + off], [S.r + OUT, S.cy + off], [S.r + OUT, S.b + RISE], [S.cx, S.b + RISE], [S.cx, S.b]],
-    [[S.x, S.cy - off], [S.x - OUT, S.cy - off], [S.x - OUT, S.y - RISE], [S.cx, S.y - RISE], [S.cx, S.y]],
-    [[S.x, S.cy + off], [S.x - OUT, S.cy + off], [S.x - OUT, S.b + RISE], [S.cx, S.b + RISE], [S.cx, S.b]],
-  ]
-  let best: number[][] | null = null
-  let bestScore = Infinity
-  cands.forEach((c, i) => {
-    const pts = dedupe(c)
-    if (pts.length < 2 || !isOrtho(pts)) return
-    const score = obs.count(pts, exclude) * 1000 + placed.count(pts) * CROSS_PENALTY + i
-    if (score < bestScore) {
-      bestScore = score
-      best = pts
-    }
-  })
-  return best
+/** Route around each corner. Offset both ends so a loop can coexist with straight neighbors. */
+function selfLoopPaths(box: Box, spread: boolean) {
+  const dx = spread ? Math.min(32, (box.r - box.x) / 4) : 0
+  const dy = spread ? Math.min(18, (box.b - box.y) / 3) : 0
+  const paths: number[][][] = []
+  for (const sx of [1, -1]) for (const sy of [-1, 1]) {
+    const x = sx > 0 ? box.r : box.x, y = sy > 0 ? box.b : box.y
+    const portX = box.cx + sx * dx, portY = box.cy + sy * dy
+    const outerX = x + sx * 60, outerY = y + sy * 60
+    paths.push([[x, portY], [outerX, portY], [outerX, outerY], [portX, outerY], [portX, y]])
+  }
+  return paths
 }
 
 /**
@@ -506,7 +494,23 @@ function byIdToInput(box: Box): ERBoxInput {
   return { id: box.id, x: box.x, y: box.y, w: box.r - box.x, h: box.b - box.y }
 }
 
-/** A valid ER endpoint is the midpoint of a side, with an outward normal stub. */
+/** Multiple links may use distinct ports on one face. Check every segment, including interior bends. */
+export function hasOrthogonalAnchors(points: number[][], source: ERBoxInput, target: ERBoxInput): boolean {
+  const outward = ([x, y]: number[], [nx, ny]: number[], box: ERBoxInput) => {
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.01
+    if (x === nx && x >= box.x && x <= box.x + box.w) {
+      return (near(y, box.y) && ny < y) || (near(y, box.y + box.h) && ny > y)
+    }
+    if (y === ny && y >= box.y && y <= box.y + box.h) {
+      return (near(x, box.x) && nx < x) || (near(x, box.x + box.w) && nx > x)
+    }
+    return false
+  }
+  return points.length >= 2 && isOrtho(points) && outward(points[0], points[1], source) &&
+    outward(points[points.length - 1], points[points.length - 2], target)
+}
+
+/** The general obstacle router prefers a single centered port on each side. */
 export function hasCenteredAnchors(points: number[][], source: ERBoxInput, target: ERBoxInput): boolean {
   const valid = (point: number[], next: number[], box: ERBoxInput) => {
     const [x, y] = point, [nx, ny] = next
@@ -517,7 +521,7 @@ export function hasCenteredAnchors(points: number[][], source: ERBoxInput, targe
       (near(y, box.y) && near(x, cx) && near(nx, cx) && ny < y) ||
       (near(y, box.y + box.h) && near(x, cx) && near(nx, cx) && ny > y)
   }
-  return points.length >= 2 && valid(points[0], points[1], source) && valid(points[points.length - 1], points[points.length - 2], target)
+  return points.length >= 2 && isOrtho(points) && valid(points[0], points[1], source) && valid(points[points.length - 1], points[points.length - 2], target)
 }
 
 /** Keep a relationship center on its polyline, including imported coordinates. */
@@ -662,12 +666,7 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
    */
   const anchorSlot = new Map<string, { k: number; n: number }>()
   if (opts.spreadAnchors) {
-    const use = new Map<string, string[]>()
-    const enqueue = (key: string, id: string) => {
-      const list = use.get(key)
-      if (list) list.push(id)
-      else use.set(key, [id])
-    }
+    const use = new Map<string, { id: string; offset: number }[]>()
     for (const rel of rels) {
       const a = byId.get(rel.srcId)
       const b = byId.get(rel.tgtId)
@@ -675,14 +674,18 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
       for (const [from, to] of [[a, b], [b, a]] as [Box, Box][]) {
         const dx = to.cx - from.cx
         const dy = to.cy - from.cy
-        // 每条联系会同时生成"横向主导"和"纵向主导"两套候选，二者都可能被选中，
-        // 所以左右侧与上下侧要各自独立排队，而不是只按主导方向排一次。
-        enqueue(`${from.id}|${dx >= 0 ? 'R' : 'L'}`, rel.id)
-        enqueue(`${from.id}|${dy >= 0 ? 'D' : 'U'}`, rel.id)
+        // 只在朝向对端的边排队，按对端坐标分配槽位，避免图的声明顺序造成交叉。
+        const horizontal = Math.abs(dx) >= Math.abs(dy)
+        const side = horizontal ? dx >= 0 ? 'R' : 'L' : dy >= 0 ? 'D' : 'U'
+        const key = `${from.id}|${side}`
+        const list = use.get(key) ?? []
+        list.push({ id: rel.id, offset: horizontal ? dy : dx })
+        use.set(key, list)
       }
     }
-    for (const [key, ids] of use) {
-      ids.forEach((id, i) => anchorSlot.set(`${id}|${key}`, { k: i, n: ids.length }))
+    for (const [key, slots] of use) {
+      slots.sort((a,b) => a.offset - b.offset)
+      slots.forEach(({id}, i) => anchorSlot.set(`${id}|${key}`, { k: i, n: slots.length }))
     }
   }
 
@@ -727,12 +730,7 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
     const foreignSegments = placedSegs.all()
 
     if (selfRef) {
-      if (!opts.spreadAnchors) {
-        candidates.push({ pts: [[S.r, S.cy], [S.r + 60, S.cy], [S.r + 60, S.y - 60], [S.cx, S.y - 60], [S.cx, S.y]] })
-      } else {
-        const loop = selfLoopPath(S, obstacleIndex, obs, placedSegs)
-        if (loop) candidates.push({ pts: loop })
-      }
+      for (const pts of selfLoopPaths(S, !!opts.spreadAnchors)) candidates.push({ pts })
     }
 
     // —— 横向主导：出口在左右侧，干线为竖直 ——
@@ -743,8 +741,12 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
       const start: number[] = [dir > 0 ? S.r : S.x, sy]
       const end: number[] = [dir > 0 ? T.x : T.r, ty]
       // 源/目标已共线时，Z 型干线与"折向目标中心"都会退化成同一条直线，不再生成
-      const collinear = Math.abs(ty - sy) < EPS
-      if (collinear) candidates.push({ pts: [start, end] })
+      const collinear = sy === ty
+      if (Math.abs(sy - ty) < (opts.spreadAnchors ? PORT_ALIGNMENT : 0.5)) {
+        // A close pair of ports still needs one exact shared coordinate.
+        const y = (sy + ty) / 2
+        candidates.push({ pts: [[start[0], y], [end[0], y]] })
+      }
 
       // 平行车道（置于绕行方案之前，同分时优先分道，而不是贴边绕过）
       if (lane > 0) {
@@ -793,8 +795,12 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
       const sx = S.cx + anchorOff(dir > 0 ? 'D' : 'U', S.r - S.x)
       const start: number[] = [sx, dir > 0 ? S.b : S.y]
       const end: number[] = [tx, dir > 0 ? T.y : T.b]
-      const collinear = Math.abs(tx - sx) < EPS
-      if (collinear) candidates.push({ pts: [start, end] })
+      const collinear = sx === tx
+      if (Math.abs(sx - tx) < (opts.spreadAnchors ? PORT_ALIGNMENT : 0.5)) {
+        // A close pair of ports still needs one exact shared coordinate.
+        const x = (sx + tx) / 2
+        candidates.push({ pts: [[x, start[1]], [x, end[1]]] })
+      }
 
       if (lane > 0) {
         const j1 = dir > 0 ? S.b + LANE_STUB : S.y - LANE_STUB
@@ -861,6 +867,7 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
       id: `relationship-${index}`, x: point.x - DW / 2 - 6, y: point.y - DH / 2 - 6,
       r: point.x + DW / 2 + 6, b: point.y + DH / 2 + 6,
     })) : [])
+    const validPorts = opts.spreadAnchors ? hasOrthogonalAnchors : hasCenteredAnchors
     let bestScore = Infinity
     for (let idx = 0; idx < candidates.length; idx++) {
       const c = candidates[idx]
@@ -872,7 +879,7 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
         return (b[0] - a[0]) * (point[0] - b[0]) + (b[1] - a[1]) * (point[1] - b[1]) < 0
       })) continue
       if (opts.avoidDiamonds && pts.length > 2 && pts.slice(1).some((point, i) => Math.abs(point[0] - pts[i][0]) + Math.abs(point[1] - pts[i][1]) < 14)) continue
-      if (!opts.spreadAnchors && !hasCenteredAnchors(pts, byIdToInput(S), byIdToInput(T))) continue
+      if (!validPorts(pts, byIdToInput(S), byIdToInput(T))) continue
       const matchesSide = (point: number[], box: Box, side: ERRelationInput['sourceSide']) => !side ||
         (side === 'NORTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.y) < 0.5 :
           side === 'SOUTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.b) < 0.5 :
@@ -1260,10 +1267,18 @@ export function collectERRelations(
   const relations: ERRelationInput[] = []
   const manual = new Map<string, number[][]>()
 
-  for (const dia of diamonds) {
-    const relId = dia.id.replace(/^(dia_)+/, '')
-    // 显式几何：单条完整折线 e_<relId>
-    const lineEdge = edges.find((e) => e.id === `e_${relId}`)
+  // 由端点识别半边，避免导入的半边恰好也叫 e_<relId> 时被误认为完整连线。
+  const ids = new Set(diamonds.map((dia) => dia.id))
+  const incoming = new Map<string, typeof edges[number]>()
+  const outgoing = new Map<string, typeof edges[number]>()
+  const lines = new Map<string, typeof edges[number]>()
+  for (const edge of edges) {
+    if (ids.has(edge.target)) incoming.set(edge.target, edge)
+    else if (ids.has(edge.source)) outgoing.set(edge.source, edge)
+    else lines.set(edge.id, edge)
+  }
+  for (const [relId, dia] of indexErDiamonds(diamonds)) {
+    const lineEdge = lines.get(`e_${relId}`)
     if (lineEdge) {
       const d = lineEdge.data || {}
       relations.push({
@@ -1281,8 +1296,8 @@ export function collectERRelations(
       continue
     }
     // 自动模式：实体 -> 菱形 -> 实体
-    const inEdge = edges.find((e) => e.target === dia.id)
-    const outEdge = edges.find((e) => e.source === dia.id)
+    const inEdge = incoming.get(dia.id)
+    const outEdge = outgoing.get(dia.id)
     if (inEdge && outEdge) {
       relations.push({
         id: relId,

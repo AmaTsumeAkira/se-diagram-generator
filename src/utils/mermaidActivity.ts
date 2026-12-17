@@ -4,7 +4,7 @@ export interface ActivityState {
   nodes: {
     id: string
     label: string
-    nodeType: 'start' | 'end' | 'action' | 'decision'
+    nodeType: 'start' | 'end' | 'action' | 'decision' | 'fork' | 'join'
   }[]
   edges: {
     id: string

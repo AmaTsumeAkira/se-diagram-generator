@@ -28,7 +28,7 @@ export interface DeploymentState {
   nodes: {
     id: string
     label: string
-    nodeType: 'server' | 'database' | 'component' | 'artifact' | 'node'
+    nodeType: 'server' | 'database' | 'component' | 'artifact' | 'node' | 'mobile' | 'browser'
     technology?: string
   }[]
   edges: {
@@ -122,7 +122,7 @@ export function parseMermaidSequence(code: string): SequenceState | null {
 
 export function parseMermaidClass(code: string): {
   classes: { id: string; label: string; attributes: string[]; methods: string[]; isAbstract?: boolean; stereotype?: string; type?: 'class' | 'interface' | 'enum' }[]
-  relations: { id: string; source: string; target: string; relationType: string; label?: string }[]
+  relations: { id: string; source: string; target: string; relationType: string; label?: string; sourceMultiplicity?: string; targetMultiplicity?: string }[]
 } | null {
   const lines = mermaidLines(code)
   if (lines.length === 0) return null
@@ -132,7 +132,7 @@ export function parseMermaidClass(code: string): {
   startIdx += 1
 
   const classes: { id: string; label: string; attributes: string[]; methods: string[]; isAbstract?: boolean; stereotype?: string; type?: 'class' | 'interface' | 'enum' }[] = []
-  const relations: { id: string; source: string; target: string; relationType: string; label?: string }[] = []
+  const relations: { id: string; source: string; target: string; relationType: string; label?: string; sourceMultiplicity?: string; targetMultiplicity?: string }[] = []
   const nameToId = new Map<string, string>()
 
   const getOrCreateClass = (name: string): string => {
@@ -212,10 +212,10 @@ export function parseMermaidClass(code: string): {
       if (cls) {
         // 方法：带括号（方法名允许中文）
         if (/^[+#-]?\s*[^()]+\([^)]*\)\s*.*$/.test(line)) {
-          cls.methods.push(line.replace(/^[+#-]\s*/, '').trim())
+          cls.methods.push(line.trim())
           continue
         }
-        cls.attributes.push(line.replace(/^[+#-]\s*/, '').trim())
+        cls.attributes.push(line.trim())
         continue
       }
     }
@@ -233,8 +233,8 @@ export function parseMermaidClass(code: string): {
       const cls = classes.find((c) => c.id === cid)
       const member = memberLine[2].trim()
       if (cls) {
-        if (/\([^)]*\)/.test(member)) cls.methods.push(member.replace(/^[+#-]\s*/, ''))
-        else cls.attributes.push(member.replace(/^[+#-]\s*/, ''))
+        if (/\([^)]*\)/.test(member)) cls.methods.push(member)
+        else cls.attributes.push(member)
       }
       continue
     }
@@ -242,15 +242,16 @@ export function parseMermaidClass(code: string): {
     // 关系行：两侧都必须是类名（支持中文）
     let foundRelation = false
     for (const [pattern, relType, swap] of relationPatterns) {
-      const relRe = new RegExp(`^(${NAME_RE})${pattern.source}(${NAME_RE})(?:\\s*:\\s*(.+))?$`)
+      const relRe = new RegExp(String.raw`^(${NAME_RE})(?:\s+"([^"]+)")?${pattern.source}(?:"([^"]+)"\s+)?(${NAME_RE})(?:\s*:\s*(.+))?$`)
       const relMatch = line.match(relRe)
       if (relMatch) {
-        const srcName = swap ? relMatch[2] : relMatch[1]
-        const tgtName = swap ? relMatch[1] : relMatch[2]
-        const relLabel = relMatch[3]?.trim() || undefined
+        const [, left, leftCount, rightCount, right, caption] = relMatch
+        const [srcName, tgtName] = swap ? [right, left] : [left, right]
+        const [sourceMultiplicity, targetMultiplicity] = swap ? [rightCount, leftCount] : [leftCount, rightCount]
+        const relLabel = caption?.trim() || undefined
         const srcId = getOrCreateClass(srcName)
         const tgtId = getOrCreateClass(tgtName)
-        relations.push({ id: uid(), source: srcId, target: tgtId, relationType: relType, label: relLabel })
+        relations.push({ id: uid(), source: srcId, target: tgtId, relationType: relType, label: relLabel, sourceMultiplicity, targetMultiplicity })
         foundRelation = true
         break
       }

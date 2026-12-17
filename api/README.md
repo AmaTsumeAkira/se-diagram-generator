@@ -37,12 +37,13 @@ curl -fsS http://127.0.0.1:4711/api/v1/render -o usecase.svg --json '{
 
 - `type`、`nodes`、`edges` 适用于全部九类图。节点的 `id` 在图内唯一，连线的 `source` 和 `target` 指向已有节点。可直接使用目录中的 `example`。
 - `mermaid` 接收编辑器支持的 Mermaid 流程图子集，默认生成 `flowchart`，也可指定 `type: "activity"`。支持方框、判断、起止、链式箭头及分支标签，使用项目自身布局。复杂样式和子图可能被忽略。
-- `sql` 接收 CREATE TABLE 语句，自动生成 `er`，保留连接表。解析在本地完成，不会连接数据库或执行 SQL。
+- `sql` 接收 CREATE TABLE 语句，自动生成 `er`，保留连接表。解析在本地完成，不会连接数据库或执行 SQL。无法定位外键目标时会保留字段并跳过该连线，响应头 `X-Diagram-Warning-Count` 返回警告总数，`X-Diagram-Warning` 返回第一条警告的前 256 个字符，可使用 `decodeURIComponent` 解码。
 
 可选参数如下。
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| layout | true | 仅 JSON 输出可指定。传 false 跳过陈氏自动布局，直接返回可导入的图数据。 |
 | format | png | png、svg、drawio、vsdx、json。json 返回可在网页编辑器导入的单图配置包 |
 | scale | 2 | PNG 缩放倍数，范围 0.5 至 4 |
 | notation | chen | ER 支持 chen 陈氏、entity 实体直连、attribute 字段环绕、table 表格型 |
@@ -50,5 +51,9 @@ curl -fsS http://127.0.0.1:4711/api/v1/render -o usecase.svg --json '{
 请求体最多 2 MiB，节点 1 至 500 个，边最多 1000 条。PNG 单边最多 16384 像素，总像素不超过 3200 万。超大图建议导出 SVG。PNG 中文显示依赖系统字体。
 
 成功返回 HTTP 200。失败时返回 JSON 对象，`error` 字段说明原因。400 表示输入有误，404 表示路径不存在，405 表示渲染方法有误，415 表示内容类型不支持，500 表示渲染失败。
+
+总体 ER 图仅使用水平和垂直连线。陈氏图的默认 JSON 导出会同步修正旧版斜线及对应的菱形和基数位置。指定 `layout: false` 可保留原始线段。
+
+HTTP 服务最多并行搜索 2 个陈氏自动布局，其余最多 8 个等待。超过上限返回 503，排队加执行超过 30 秒返回 504。响应头 `Server-Timing` 的 `render` 是包含排队的渲染耗时，单位为毫秒。其他表示法和无需自动布局的输入不占用此队列。
 
 运行 `npm run api:smoke` 在独立临时端口验证 HTTP 接口，运行 `npm test` 执行完整回归。

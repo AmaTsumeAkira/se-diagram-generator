@@ -10,106 +10,19 @@ import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useVercount } from '@vercount/react'
 import type { Edge } from '@xyflow/react'
-import { layoutErEntities, suggestCenter } from '../../utils/erLayout'
-import type { ERField } from '../../types/diagram'
-import { parseFieldsText, fieldsToText, fieldsFromTable } from '../../utils/erFields'
+import EREditor from './EREditor'
+import type { ERState } from '../../utils/erEditor'
+import type { DiagramType } from '../../types/diagram'
+import { type TreeNode, type EntityState, treeToJson, entityToJson, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE } from '../../utils/hierarchyEditor'
+import { type ClassState, sequenceToJson, classToJson, activityToJson, deploymentToJson, flowchartToJson, DEPLOYMENT_TYPES } from '../../utils/umlEditor'
+import { serializeUseCase, type UseCaseState } from '../../utils/useCaseEditor'
+export type { UseCaseState } from '../../utils/useCaseEditor'
+export type { ERState } from '../../utils/erEditor'
 
-// ====== Types ======
-
-export interface UseCaseState {
-  fontFamily?: string
-  fontSize?: number
-  actors: {
-    id: string
-    label: string
-    useCases: { id: string; label: string }[]
-  }[]
-}
-
-export interface TreeNode {
-  id: string
-  label: string
-  vertical: boolean
-  children: TreeNode[]
-  fontSize?: number
-  fontFamily?: string
-  spacing?: number
-}
-
-export interface EntityState {
-  fontFamily?: string
-  fontSize?: number
-  entities: {
-    id: string
-    label: string
-    attributes: { id: string; label: string }[]
-  }[]
-  /**
-   * 未被任何实体引用的椭圆节点（例如历史数据里被孤立、或手工删除实体后残留的属性）。
-   * 由 App 从配置里挑出来注入，编辑器里可查看 / 删除；应用时原样写回为无连线节点，
-   * 避免「看不见 → 编辑一次就被静默删除」。
-   */
-  unlinkedAttributes?: { id: string; label: string }[]
-}
-
-// ====== 新增图表状态接口 ======
-
-export interface ClassState {
-  classes: {
-    id: string
-    label: string
-    attributes: string[]
-    methods: string[]
-    isAbstract?: boolean
-    stereotype?: string
-    /** 类 / 接口 / 枚举（缺省视为 class），决定节点 type 与渲染形状 */
-    type?: 'class' | 'interface' | 'enum'
-  }[]
-  relations?: {
-    id: string
-    source: string
-    target: string
-    relationType: string
-    label?: string
-  }[]
-}
-
-/**
- * 程序流程图（flowchart）：与活动图 nodeType 不同——这里没有 action，处理节点统一叫 process。
- * 渲染器契约：节点 `{id, type, label}`；条件文字放边**顶层 label**（`e.data?.label || e.label`）。
- */
+export type { TreeNode, EntityState } from '../../utils/hierarchyEditor'
+export type { ClassState } from '../../utils/umlEditor'
 export type { FlowState } from '../../utils/flowSteps'
-
-export interface ERState {
-  entities: {
-    id: string
-    label: string
-    row?: number
-    col?: number
-    group?: string
-    x?: number
-    y?: number
-    /** 字段列表（字段环绕 / 表格型表示法使用，可由 SQL 导入或手动填写） */
-    fields?: ERField[]
-  }[]
-  relationships: {
-    id: string
-    label: string
-    source: string
-    target: string
-    sourceRole?: string
-    targetRole?: string
-    sourceCard: string
-    targetCard: string
-    /** 显式几何：菱形中心坐标（px），缺省则自动取中点 */
-    diamondX?: number
-    diamondY?: number
-    /** 显式几何：完整正交折线（源实体边缘 → 干线 → 目标实体边缘） */
-    line?: number[][]
-  }[]
-}
-
-export type DiagramType = 'usecase' | 'structure' | 'entity' | 'er' | 'sequence' | 'class' | 'activity' | 'deployment' | 'flowchart'
+export type { DiagramType } from '../../types/diagram'
 
 interface Props {
   type: DiagramType
@@ -118,6 +31,8 @@ interface Props {
   tree?: { roots: TreeNode[] }
   entity?: EntityState
   er?: ERState
+  mergeMn?: boolean
+  onMergeMnChange?: (enabled: boolean) => void
   sequence?: SequenceState
   classState?: ClassState
   activity?: ActivityState
@@ -125,11 +40,8 @@ interface Props {
   flow?: FlowState
   selectedFlowStep?: string | null
   onSelectFlowStep?: (id: string) => void
-  onApply: (json: string) => void
+  onApply: (json: string) => boolean
 }
-
-
-
 
 /** 卡片级 Delete/Backspace 快捷键必须避开正在输入的控件（否则在输入框里退格会删掉整张卡片） */
 function isEditableTarget(e: React.KeyboardEvent): boolean {
@@ -138,9 +50,6 @@ function isEditableTarget(e: React.KeyboardEvent): boolean {
   const tag = el.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
 }
-
-const DEFAULT_FONT_FAMILY = 'SimSun'
-const DEFAULT_FONT_SIZE = 14
 
 const CHINESE_FONT_SIZES = [
   { name: '一号', pt: 26, px: 35 },
@@ -199,222 +108,9 @@ function FontSettings({
   )
 }
 
-// ====== JSON generators ======
-
-function serializeUseCase(state: UseCaseState): string {
-  const nodes: Record<string, unknown>[] = []
-  const edges: Record<string, unknown>[] = []
-  const fontFamily = state.fontFamily || DEFAULT_FONT_FAMILY
-  const fontSize = state.fontSize || DEFAULT_FONT_SIZE
-  state.actors.forEach((actor) => {
-    nodes.push({ id: actor.id, type: 'actor', label: actor.label, fontFamily, fontSize })
-    actor.useCases.forEach((uc, i) => {
-      nodes.push({ id: uc.id, type: 'usecase', label: uc.label, rx: 60, ry: 15, fontFamily, fontSize })
-      edges.push({ id: `e_${actor.id}_${i}`, source: actor.id, target: uc.id })
-    })
-  })
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-/**
- * 森林 → JSON：遍历全部根，输出所有节点与边。
- * 与原单根实现保持一致：只有根节点带 fontSize / fontFamily / spacing。
- */
-function treeToJson(roots: TreeNode[], fontSize = DEFAULT_FONT_SIZE, spacing = 26, fontFamily = DEFAULT_FONT_FAMILY): string {
-  const nodes: Record<string, unknown>[] = []
-  const edges: Record<string, unknown>[] = []
-  const seenNodes = new Set<string>()
-  const seenEdges = new Set<string>()
-  function walk(node: TreeNode, isRoot = false) {
-    if (!seenNodes.has(node.id)) {
-      seenNodes.add(node.id)
-      const n: Record<string, unknown> = { id: node.id, type: 'rectangle', label: node.label, vertical: node.vertical }
-      if (isRoot) { n.fontSize = node.fontSize || fontSize; n.fontFamily = node.fontFamily || fontFamily; n.spacing = node.spacing || spacing }
-      nodes.push(n)
-    }
-    node.children.forEach((child) => {
-      const eid = `e_${node.id}_${child.id}`
-      if (!seenEdges.has(eid)) {
-        seenEdges.add(eid)
-        edges.push({ id: eid, source: node.id, target: child.id })
-      }
-      walk(child)
-    })
-  }
-  roots.forEach((root) => walk(root, true))
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-function entityToJson(state: EntityState): string {
-  const nodes: Record<string, unknown>[] = []
-  const edges: Record<string, unknown>[] = []
-  const fontFamily = state.fontFamily || DEFAULT_FONT_FAMILY
-  const fontSize = state.fontSize || DEFAULT_FONT_SIZE
-  const emitted = new Set<string>()
-  state.entities.forEach((ent) => {
-    if (!emitted.has(ent.id)) {
-      emitted.add(ent.id)
-      nodes.push({ id: ent.id, type: 'rectangle', label: ent.label, fontFamily, fontSize })
-    }
-    const seenAttr = new Set<string>()
-    ent.attributes.forEach((a, i) => {
-      // 同一个属性 id 被多个实体引用（共享属性）时节点只输出一次，
-      // 否则每应用一次就多一份节点，连续应用会指数膨胀；
-      // 但每条 (实体 → 属性) 的连线仍要保留，否则共享属性会只剩一条边。
-      if (!seenAttr.has(a.id)) {
-        seenAttr.add(a.id)
-        if (!emitted.has(a.id)) {
-          emitted.add(a.id)
-          nodes.push({ id: a.id, type: 'ellipse', label: a.label, rx: 45, ry: 18, fontFamily, fontSize })
-        }
-      }
-      edges.push({ id: `e_${ent.id}_${i}`, source: ent.id, target: a.id })
-    })
-  })
-  // 未被任何实体引用的椭圆：原样输出为无连线节点（可见即可删）
-  ;(state.unlinkedAttributes || []).forEach((a) => {
-    if (emitted.has(a.id)) return
-    emitted.add(a.id)
-    nodes.push({ id: a.id, type: 'ellipse', label: a.label, rx: 45, ry: 18, fontFamily, fontSize })
-  })
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-// ====== 新增图表 JSON generators ======
-
-function sequenceToJson(state: SequenceState): string {
-  const nodes: Record<string, unknown>[] = []
-  state.participants.forEach((p) => {
-    nodes.push({ id: p.id, type: 'participant', label: p.label, participantType: p.participantType })
-  })
-  // participant 之外的节点（activation 等）原样补回，否则「应用一次就少一批」
-  ;(state.extraNodes || []).forEach((n) => nodes.push({ id: n.id, type: n.type, ...(n.data || {}) }))
-  const edges: Record<string, unknown>[] = (state.messages || []).map((m) => ({
-    id: m.id,
-    source: m.source,
-    target: m.target,
-    label: m.label,
-    data: { messageType: m.messageType || 'sync' },
-  }))
-  const knownNodes = new Set(nodes.map((n) => n.id))
-  const knownEdges = new Set(edges.map((e) => e.id))
-  ;(state.extraEdges || []).forEach((e) => {
-    if (knownEdges.has(e.id)) return
-    knownEdges.add(e.id)
-    // 原样补回（只补节点仍在的边，避免产生悬空边）
-    if (!knownNodes.has(String(e.source)) || !knownNodes.has(String(e.target))) return
-    edges.push({ id: e.id, source: e.source, target: e.target, ...(e.data && { data: e.data }), ...(e.label && { label: e.label }) })
-  })
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-function classToJson(state: ClassState, relations?: { id: string; source: string; target: string; relationType: string; label?: string }[]): string {
-  const nodes: Record<string, unknown>[] = []
-  state.classes.forEach((cls) => {
-    nodes.push({
-      id: cls.id,
-      // 接口 / 枚举不能被降级成 class，否则应用一次类型就丢了
-      type: cls.type ?? 'class',
-      label: cls.label,
-      attributes: cls.attributes,
-      methods: cls.methods,
-      isAbstract: cls.isAbstract,
-      stereotype: cls.stereotype,
-    })
-  })
-  const edges: Record<string, unknown>[] = (relations || []).map((r) => ({
-    id: r.id,
-    source: r.source,
-    target: r.target,
-    data: { relationType: r.relationType, label: r.label || '' },
-  }))
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-function activityToJson(state: ActivityState): string {
-  const nodes: Record<string, unknown>[] = []
-  state.nodes.forEach((n) => {
-    nodes.push({ id: n.id, type: n.nodeType, label: n.label })
-  })
-  const edges: Record<string, unknown>[] = (state.edges || []).map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    ...(e.guard && { data: { guard: e.guard } }),
-  }))
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-function erToJson(state: ERState): string {
-  const nodes: Record<string, unknown>[] = []
-  const edges: Record<string, unknown>[] = []
-  state.entities.forEach((ent) => {
-    nodes.push({ id: ent.id, type: 'erEntity', label: ent.label, row: ent.row, col: ent.col, group: ent.group, x: ent.x, y: ent.y, fields: ent.fields })
-  })
-  state.relationships.forEach((rel) => {
-    const diamondId = `dia_${rel.id}`
-    nodes.push({ id: diamondId, type: 'erDiamond', label: rel.label, x: rel.diamondX, y: rel.diamondY })
-    if (rel.line && rel.line.length >= 2) {
-      // 显式几何：单条完整正交折线
-      edges.push({
-        id: `e_${rel.id}`,
-        source: rel.source,
-        target: rel.target,
-        data: { sourceCard: rel.sourceCard, sourceRole: rel.sourceRole, targetCard: rel.targetCard, targetRole: rel.targetRole, line: rel.line },
-      })
-    } else {
-      // 自动布局：实体->菱形 / 菱形->实体 两段
-      edges.push({
-        id: `e_${rel.source}_${diamondId}`,
-        source: rel.source,
-        target: diamondId,
-        data: { sourceCard: rel.sourceCard, sourceRole: rel.sourceRole, targetCard: '' },
-      })
-      edges.push({
-        id: `e_${diamondId}_${rel.target}`,
-        source: diamondId,
-        target: rel.target,
-        data: { sourceCard: '', targetCard: rel.targetCard, targetRole: rel.targetRole },
-      })
-    }
-  })
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-function deploymentToJson(state: DeploymentState): string {
-  const nodes: Record<string, unknown>[] = []
-  state.nodes.forEach((n) => {
-    nodes.push({ id: n.id, type: n.nodeType, label: n.label, technology: n.technology })
-  })
-  const edges: Record<string, unknown>[] = (state.edges || []).map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    ...(e.label && { label: e.label }),
-  }))
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
-/**
- * 程序流程图序列化：`type` 直接取 nodeType（start/end/process/decision）；
- * 边的条件文字（是/否…）写**顶层 label**，渲染器按 `e.data?.label || e.label` 读取。
- * 注：保持模块内私有 —— 对外 export 会触发 react-refresh/only-export-components
- * （本文件此前零该类错误）；契约已由 FlowState + onApply 的 JSON 端到端验证。
- */
-function flowchartToJson(state: FlowState): string {
-  const nodes = (state.nodes || []).map((n) => ({ id: n.id, type: n.nodeType, label: n.label }))
-  const edges = (state.edges || []).map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    label: e.label || '',
-  }))
-  return JSON.stringify({ nodes, edges }, null, 2)
-}
-
 // ====== Main ======
 
-export default function NodeEditor({ type, useCase, tree, entity, er, sequence, classState, activity, deployment, flow, selectedFlowStep, onSelectFlowStep, onApply }: Props) {
+export default function NodeEditor({ type, useCase, tree, entity, er, mergeMn, onMergeMnChange, sequence, classState, activity, deployment, flow, selectedFlowStep, onSelectFlowStep, onApply }: Props) {
   const { t } = useTranslation()
   const { sitePv, pagePv, siteUv } = useVercount()
   const titleKeys: Record<DiagramType, string> = {
@@ -439,7 +135,7 @@ export default function NodeEditor({ type, useCase, tree, entity, er, sequence, 
         {type === 'usecase' && useCase && <UseCaseEditor state={useCase} onApply={onApply} />}
         {type === 'structure' && tree && <TreeEditor roots={tree.roots} onApply={onApply} />}
         {type === 'entity' && entity && <EntityEditor state={entity} onApply={onApply} />}
-        {type === 'er' && <EREditor state={er} onApply={onApply} />}
+        {type === 'er' && <EREditor state={er} onApply={onApply} mergeMn={mergeMn} onMergeMnChange={onMergeMnChange} />}
         {type === 'sequence' && <SequenceEditor state={sequence} onApply={onApply} />}
         {type === 'class' && <ClassEditor state={classState} onApply={onApply} />}
         {type === 'activity' && <ActivityEditor state={activity} onApply={onApply} />}
@@ -567,6 +263,35 @@ function UseCaseEditor({ state: initial, onApply }: { state: UseCaseState; onApp
           onRenameUc={(id, l) => renameUseCase(actor.id, id, l)}
           onMoveUc={(from, to) => moveUseCase(actor.id, from, to)} />
       ))}
+
+      {!!state.unlinkedUseCases?.length && (
+        <section className="space-y-2 rounded-lg border border-gray-200 bg-white p-3">
+          <h3 className="text-xs font-medium text-gray-600">{t('editor.unlinkedUseCases')}</h3>
+          {state.unlinkedUseCases.map(uc => (
+            <div key={uc.id} className="flex items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1 truncate" title={uc.label}>{uc.label}</span>
+              <select className="max-w-40 rounded border border-gray-300 p-1 text-xs"
+                aria-label={t('editor.assignActor')} value="" disabled={!state.actors.length}
+                onChange={event => {
+                  const actorId = event.target.value
+                  setState(s => ({
+                    ...s,
+                    actors: s.actors.map(actor => actor.id === actorId
+                      ? { ...actor, useCases: [...actor.useCases, uc] } : actor),
+                    unlinkedUseCases: s.unlinkedUseCases?.filter(other => other.id !== uc.id),
+                  }))
+                }}>
+                <option value="" disabled>{t('editor.assignActor')}</option>
+                {state.actors.map(actor => <option key={actor.id} value={actor.id}>{actor.label}</option>)}
+              </select>
+              <button title={t('editor.delete')} className="text-gray-400 hover:text-red-500"
+                onClick={() => setState(s => ({
+                  ...s, unlinkedUseCases: s.unlinkedUseCases?.filter(other => other.id !== uc.id),
+                }))}>×</button>
+            </div>
+          ))}
+        </section>
+      )}
 
       <button onClick={() => onApply(serializeUseCase(state))}
         className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
@@ -1487,7 +1212,7 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
   const [showMermaid, setShowMermaid] = useState(false)
   const [mermaidText, setMermaidText] = useState('')
   const [dragClassIdx, setDragClassIdx] = useState<number | null>(null)
-  const [relations, setRelations] = useState<{ id: string; source: string; target: string; relationType: string; label?: string }[]>(initial?.relations || [])
+  const [relations, setRelations] = useState<ClassState['relations']>(initial?.relations || [])
 
   // 外部配置变化（应用 / 撤销 / 导入）时同步
   const initialRef = useRef(initial)
@@ -1507,7 +1232,16 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
   const [classParseError, setClassParseError] = useState('')
   const [classParsePreview, setClassParsePreview] = useState<{ classes: number; relations: number; source: string } | null>(null)
 
+  const classRequest = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    classRequest.current = controller
+    return () => controller.abort()
+  }, [classAiText, classes, relations])
+
   const handleParseClassAi = async () => {
+    const signal = classRequest.current?.signal
+    if (!signal || signal.aborted) return
     setClassParseError('')
     setClassParsePreview(null)
     setIsParsingClass(true)
@@ -1517,7 +1251,9 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
 
       if (apiKey) {
         const { generateClassFromAI } = await import('../../utils/aiService')
-        const aiState = await generateClassFromAI(classAiText, apiKey)
+        if (signal.aborted) return
+        const aiState = await generateClassFromAI(classAiText, apiKey, signal)
+        if (signal.aborted) return
         setClasses(aiState.classes)
         setRelations(aiState.relations)
         setClassParsePreview({ classes: aiState.classes.length, relations: aiState.relations.length, source: 'AI' })
@@ -1527,7 +1263,7 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
         setClassParseError(t('editor.classAiNoKey'))
       }
     } catch (err) {
-      setClassParseError(err instanceof Error ? err.message : 'Parsing failed')
+      if (!signal.aborted) setClassParseError(err instanceof Error ? err.message : 'Parsing failed')
     } finally {
       setIsParsingClass(false)
     }
@@ -1586,7 +1322,7 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
   }
 
   const handleApply = () => {
-    onApply(classToJson({ classes }, relations))
+    onApply(classToJson({ classes, relations }))
   }
 
   const handleMermaidImport = () => {
@@ -1760,7 +1496,7 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
 
 function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; onApply: (json: string) => void }) {
   const { t } = useTranslation()
-  const [nodes, setNodes] = useState<{ id: string; label: string; nodeType: 'start' | 'end' | 'action' | 'decision' }[]>(initial?.nodes || [])
+  const [nodes, setNodes] = useState<ActivityState['nodes']>(initial?.nodes || [])
   const [edges, setEdges] = useState<{ id: string; source: string; target: string; guard?: string }[]>(initial?.edges || [])
   // 编辑态键带父级维度（序号 + id），重复 id 也不会两行互抢焦点
   const [editingKey, setEditingKey] = useState<string | null>(null)
@@ -1777,8 +1513,8 @@ function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; on
     setEditingKey(null)
   }, [initial])
 
-  const addNode = (nodeType: 'action' | 'decision') => {
-    setNodes((n) => [...n, { id: uid(), label: nodeType === 'action' ? t('editor.newAction') : t('editor.decisionNode'), nodeType }])
+  const addNode = (nodeType: 'action' | 'decision' | 'fork' | 'join') => {
+    setNodes((n) => [...n, { id: uid(), label: nodeType === 'action' ? t('editor.newAction') : t(`editor.${nodeType}Node`), nodeType }])
   }
 
   const moveNode = (from: number, to: number) => {
@@ -1860,6 +1596,12 @@ function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; on
           className="flex-1 py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500">
           {t('editor.addDecision')}
         </button>
+        {(['fork', 'join'] as const).map(nodeType => (
+          <button key={nodeType} onClick={() => addNode(nodeType)}
+            className="flex-1 py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500">
+            + {t(`editor.${nodeType}Node`)}
+          </button>
+        ))}
       </div>
 
       <div className="space-y-2">
@@ -1879,13 +1621,7 @@ function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; on
             }}>
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs text-gray-400 cursor-grab select-none">
-                ⋮⋮ {node.nodeType === 'start'
-                  ? t('editor.startNode')
-                  : node.nodeType === 'end'
-                    ? t('editor.endNode')
-                    : node.nodeType === 'decision'
-                      ? t('editor.decisionNode')
-                      : t('editor.actionNode')}
+                ⋮⋮ {t(`editor.${node.nodeType}Node`)}
               </span>
               <button onClick={() => requestRemoveNode(node.id, node.nodeType)} className="text-gray-400 hover:text-red-500 text-sm" title={t('editor.deleteAction')}>×</button>
             </div>
@@ -1982,8 +1718,13 @@ function FlowchartEditor({ state, onApply, selected, onSelect }: { state?: FlowS
     onChange={(next) => onApply(flowchartToJson(next))}
     parseMermaid={(text) => {
       const parsed = parseMermaidActivity(text)
+      if (parsed?.nodes.some(node => node.nodeType === 'fork' || node.nodeType === 'join')) return null
       return parsed ? {
-        nodes: parsed.nodes.map((node) => ({ id: node.id, label: node.label, nodeType: node.nodeType === 'action' ? 'process' : node.nodeType })),
+        nodes: parsed.nodes.map((node) => ({
+          id: node.id,
+          label: node.label,
+          nodeType: node.nodeType === 'start' || node.nodeType === 'end' || node.nodeType === 'decision' ? node.nodeType : 'process',
+        })),
         edges: parsed.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.guard })),
       } : null
     }} />
@@ -1994,7 +1735,6 @@ function FlowchartEditor({ state, onApply, selected, onSelect }: { state?: FlowS
 function DeploymentEditor({ state: initial, onApply }: { state?: DeploymentState; onApply: (json: string) => void }) {
   const { t } = useTranslation()
   type DepNodeType = DeploymentState['nodes'][number]['nodeType']
-  const DEP_TYPES: DepNodeType[] = ['server', 'database', 'component', 'artifact', 'node']
   const depLabel = (tp: DepNodeType) =>
     t('editor.depNode' + (tp === 'node' ? 'Device' : tp.charAt(0).toUpperCase() + tp.slice(1)))
   const [nodes, setNodes] = useState<{ id: string; label: string; nodeType: DepNodeType; technology?: string }[]>(initial?.nodes || [])
@@ -2066,15 +1806,15 @@ function DeploymentEditor({ state: initial, onApply }: { state?: DeploymentState
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2">
-        {DEP_TYPES.map((tp) => (
+      <div className="grid grid-cols-3 gap-2">
+        {DEPLOYMENT_TYPES.map((tp) => (
           <button key={tp} onClick={() => addNode(tp)}
-            className="px-3 py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500">
+            className="px-1 py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500">
             {'+ ' + depLabel(tp)}
           </button>
         ))}
         <button onClick={() => setShowMermaid(true)}
-          className="px-3 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100 text-gray-500">
+          className="col-span-2 px-3 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100 text-gray-500">
           {t('editor.importMermaid')}
         </button>
       </div>
@@ -2179,443 +1919,6 @@ function DeploymentEditor({ state: initial, onApply }: { state?: DeploymentState
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-// ====== ER Editor (SQL Import) ======
-
-function EREditor({ state: initial, onApply }: { state?: ERState; onApply: (json: string) => void }) {
-  const { t } = useTranslation()
-  const [state, setState] = useState<ERState>(initial || { entities: [], relationships: [] })
-  const [sqlText, setSqlText] = useState('')
-  const [parseError, setParseError] = useState('')
-  const [isParsing, setIsParsing] = useState(false)
-  const [aiLayout, setAiLayout] = useState(true)
-  const [mergeMn, setMergeMn] = useState(true)
-  const [centerId, setCenterId] = useState('auto')
-  const [parsePreview, setParsePreview] = useState<{ tables: number; relations: number; source: string } | null>(null)
-
-  // App 已去掉 key={er-...-configVersion} 的重挂载，改为受控同步：
-  // 外部配置变化（应用修改 / 撤销 / 导入）时刷新实体与关系，
-  // 但本地 UI 状态（SQL 文本 / 合并 M:N / AI 布局 / 中心实体 / 解析提示）保持不变，
-  // 否则点一次「应用修改」就把用户刚粘的 SQL 和布局选项清空了。
-  const initialRef = useRef(initial)
-  useEffect(() => {
-    if (initialRef.current === initial) return
-    initialRef.current = initial
-    setState(initial || { entities: [], relationships: [] })
-  }, [initial])
-
-  const handleParseSql = async () => {
-    setParseError('')
-    setParsePreview(null)
-    setIsParsing(true)
-
-    try {
-      const apiKey = getApiKey()
-
-      if (apiKey) {
-        const { generateERFromAI } = await import('../../utils/aiService')
-        const aiState = await generateERFromAI(sqlText, apiKey, aiLayout)
-        // 关闭 AI 网格时改用本地图布局（按外键结构），而不是退回声明顺序网格
-        const finalState = aiLayout
-          ? aiState
-          : (() => {
-              const placed = layoutErEntities(
-                aiState.entities.map(e => ({ id: e.id, label: e.label })),
-                aiState.relationships.map(r => ({ source: r.source, target: r.target })),
-                centerId === 'auto' ? {} : { centerId },
-              )
-              const pos = new Map(placed.map(p => [p.id, p]))
-              return {
-                ...aiState,
-                entities: aiState.entities.map(e => {
-                  const p = pos.get(e.id)
-                  return p ? { ...e, x: p.x, y: p.y, row: undefined, col: undefined } : e
-                }),
-              }
-            })()
-        setState(finalState)
-        setParsePreview({
-          tables: finalState.entities.length,
-          relations: finalState.relationships.length,
-          source: aiLayout ? 'AI+\u5e03\u5c40' : 'AI+\u672c\u5730\u5e03\u5c40',
-        })
-      } else {
-        // Fallback to local parser（本地解析 + 本地图布局，全链路不依赖 AI）
-        const { parseSql, buildErModel } = await import('../../utils/sqlParser')
-        const result = parseSql(sqlText)
-        if (result.errors.length > 0 && result.tables.length === 0) {
-          setParseError(result.errors.join('\n') + '\n\n' + t('editor.sqlAiFallback'))
-          setIsParsing(false)
-          return
-        }
-
-        // mergeMn：纯连接表折叠成一个 M:N 联系（Chen 表示法），不再保留关联实体
-        const model = buildErModel(result.tables, { mergeManyToMany: mergeMn })
-        const relationships = model.relationships
-        const baseEntities = model.entities.map(table => ({
-          id: `ent_${table.name}`,
-          label: table.label || table.name,
-          // 把列信息带进来：表格型 / 字段环绕型表示法要用
-          fields: fieldsFromTable(table),
-        }))
-        // 按外键结构布局（主表居中、近邻落在同行/同列），避免声明顺序造成的扇形长线
-        const placed = layoutErEntities(
-          baseEntities,
-          relationships.map(rel => ({ source: `ent_${rel.sourceTable}`, target: `ent_${rel.targetTable}` })),
-          centerId === 'auto' ? {} : { centerId },
-        )
-        const pos = new Map(placed.map(p => [p.id, p]))
-        const entities = baseEntities.map(e => {
-          const p = pos.get(e.id)
-          return p ? { ...e, x: p.x, y: p.y } : e
-        })
-        const rels = relationships.map(rel => ({
-          id: uid(),
-          label: rel.label,
-          source: `ent_${rel.sourceTable}`,
-          target: `ent_${rel.targetTable}`,
-          sourceRole: rel.sourceRole,
-          targetRole: rel.targetRole,
-          sourceCard: rel.sourceCardinality,
-          targetCard: rel.targetCardinality,
-        }))
-
-        setState({ entities, relationships: rels })
-        setParsePreview({ tables: entities.length, relations: rels.length, source: 'Local' })
-      }
-    } catch (err) {
-      setParseError(err instanceof Error ? err.message : 'Parsing failed')
-    } finally {
-      setIsParsing(false)
-    }
-  }
-
-  /** 系统建议的中心实体（下拉里直接显示，避免"算法猜了但用户不知道"） */
-  const autoCenter = useMemo(
-    () => suggestCenter(
-      state.entities.map((e) => ({ id: e.id, label: e.label })),
-      state.relationships.map((r) => ({ source: r.source, target: r.target })),
-    ),
-    [state.entities, state.relationships],
-  )
-
-  /** 重新排版：可指定中心实体（解决"度数最高 ≠ 业务核心"） */
-  const applyAutoLayout = (center: string) => {
-    setState((s) => {
-      if (s.entities.length < 2) return s
-      const placed = layoutErEntities(
-        s.entities.map((e) => ({ id: e.id, label: e.label })),
-        s.relationships.map((r) => ({ source: r.source, target: r.target })),
-        center === 'auto' ? {} : { centerId: center },
-      )
-      const pos = new Map(placed.map((p) => [p.id, p]))
-      return {
-        ...s,
-        // Explicit route geometry belongs to the previous positions.
-        relationships: s.relationships.map(rel => ({ ...rel, line: undefined, diamondX: undefined, diamondY: undefined })),
-        entities: s.entities.map((e) => {
-          const p = pos.get(e.id)
-          return p ? { ...e, x: p.x, y: p.y } : e
-        }),
-      }
-    })
-  }
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    const file = e.dataTransfer.files?.[0]
-    if (file) {
-      const reader = new FileReader()
-      reader.onload = (ev) => {
-        if (ev.target?.result) {
-          setSqlText(ev.target.result as string)
-        }
-      }
-      reader.readAsText(file)
-    }
-  }
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-  }
-
-  const addEntity = () => {
-    setState(s => ({
-      ...s,
-      entities: [...s.entities, { id: `ent_${uid()}`, label: t('editor.newErEntity') }],
-    }))
-  }
-
-  const removeEntity = (entId: string) => {
-    setState(s => ({
-      ...s,
-      entities: s.entities.filter(e => e.id !== entId),
-      relationships: s.relationships.filter(r => r.source !== entId && r.target !== entId),
-    }))
-  }
-
-  const renameEntity = (entId: string, label: string) => {
-    setState(s => ({
-      ...s,
-      entities: s.entities.map(e => e.id === entId ? { ...e, label } : e),
-    }))
-  }
-
-  const updateEntity = (entId: string, updates: Partial<ERState['entities'][0]>) => {
-    setState(s => ({
-      ...s,
-      entities: s.entities.map(e => e.id === entId ? { ...e, ...updates } : e),
-    }))
-  }
-
-  const addRelation = () => {
-    const src = state.entities[0]?.id || ''
-    const tgt = state.entities[1]?.id || state.entities[0]?.id || ''
-    setState(s => ({
-      ...s,
-      relationships: [...s.relationships, {
-        id: uid(),
-        label: t('editor.erRelationLabel'),
-        source: src,
-        target: tgt,
-        sourceCard: '1',
-        targetCard: 'N',
-      }],
-    }))
-  }
-
-  const removeRelation = (relId: string) => {
-    setState(s => ({
-      ...s,
-      relationships: s.relationships.filter(r => r.id !== relId),
-    }))
-  }
-
-  const updateRelation = (relId: string, updates: Partial<ERState['relationships'][0]>) => {
-    setState(s => ({
-      ...s,
-      relationships: s.relationships.map(r => r.id === relId ? { ...r, ...updates } : r),
-    }))
-  }
-
-  return (
-    <div className="space-y-4">
-      {/* SQL Input */}
-      <div className="border border-gray-200 rounded-lg bg-white p-3">
-        <h3 className="text-xs font-semibold text-gray-600 mb-2">{t('editor.importSql')}</h3>
-        <textarea
-          className="w-full h-40 text-xs font-mono border border-gray-300 rounded p-2 mb-2 focus:outline-none focus:ring-1 focus:ring-black resize-y"
-          placeholder={t('editor.sqlExample').replace(/\\n/g, '\n') + '\n\n(支持将 .sql 文件拖拽到此处)'}
-          value={sqlText}
-          onChange={(e) => setSqlText(e.target.value)}
-          onDrop={handleDrop}
-          onDragOver={handleDragOver}
-        />
-        {parseError && (
-          <div className="text-xs text-red-500 mb-2 bg-red-50 rounded p-2">{parseError}</div>
-        )}
-        {parsePreview && (
-          <div className="text-xs text-green-600 mb-2 bg-green-50 rounded p-2">
-            {t('editor.sqlPreview')} ({parsePreview.source}): {parsePreview.tables} {t('editor.sqlTables')}, {parsePreview.relations} {t('editor.sqlRelations')}
-          </div>
-        )}
-        <div className="flex items-center gap-2 mb-2">
-          <button
-            onClick={() => setAiLayout(!aiLayout)}
-            className={`px-3 py-1 text-xs rounded border font-medium transition-colors ${aiLayout ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-300 hover:border-gray-500'}`}
-            title={t('editor.aiLayoutHint')}
-          >
-            {aiLayout ? t('editor.aiLayoutOn') : t('editor.aiLayoutOff')}
-          </button>
-          <button
-            onClick={() => setMergeMn(!mergeMn)}
-            className={`px-3 py-1 text-xs rounded border font-medium transition-colors ${mergeMn ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-300 hover:border-gray-500'}`}
-            title={t('editor.mergeMnHint')}
-          >
-            {mergeMn ? t('editor.mergeMnOn') : t('editor.mergeMnOff')}
-          </button>
-        </div>
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-[10px] text-gray-400 flex-1">
-            {t('editor.aiLayoutHint')} · {t('editor.mergeMnHint')}
-          </span>
-        </div>
-        {state.entities.length >= 2 && (
-          <div className="flex items-center gap-2 mb-2">
-            <label className="text-[10px] text-gray-400 shrink-0">{t('editor.layoutCenter')}</label>
-            <select
-              className="flex-1 px-1 py-1 text-xs border border-gray-300 rounded bg-white"
-              value={centerId}
-              onChange={(e) => {
-                setCenterId(e.target.value)
-                applyAutoLayout(e.target.value)
-              }}
-            >
-              <option value="auto">
-                {t('editor.layoutCenterAuto', {
-                  name: autoCenter?.label ?? t('editor.layoutCenterAutoFallback'),
-                })}
-              </option>
-              {state.entities.map((e) => (
-                <option key={e.id} value={e.id}>{e.label}</option>
-              ))}
-            </select>
-          </div>
-        )}
-        <button
-          onClick={handleParseSql}
-          disabled={!sqlText.trim() || isParsing}
-          className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800 disabled:opacity-30"
-        >
-          {isParsing ? t('editor.sqlAiParsing') : t('editor.sqlGenerate')}
-        </button>
-      </div>
-
-      {/* Entity List */}
-      <div>
-        <button onClick={addEntity} className="w-full py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500 mb-3">
-          {t('editor.addErEntity')}
-        </button>
-        <div className="space-y-2">
-          {state.entities.map((ent) => (
-            <div key={ent.id} className="px-3 py-2 border border-gray-200 rounded-lg bg-white">
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-gray-400 shrink-0">▪</span>
-                <input
-                  className="flex-1 text-sm bg-transparent focus:outline-none font-medium"
-                  value={ent.label}
-                  onChange={(e) => renameEntity(ent.id, e.target.value)}
-                />
-                <button
-                  onClick={() => removeEntity(ent.id)}
-                  className="text-gray-400 hover:text-red-500 text-sm"
-                  title={t('editor.deleteErEntity')}
-                >×</button>
-              </div>
-              <input
-                className="w-full mt-1 px-1 py-0.5 text-xs border border-gray-300 rounded"
-                placeholder={t('editor.erGroupPlaceholder')}
-                value={ent.group || ''}
-                onChange={(e) => updateEntity(ent.id, { group: e.target.value.trim() || undefined })}
-              />
-              <textarea
-                className="w-full mt-1 px-1 py-1 text-xs border border-gray-300 rounded font-mono resize-y"
-                rows={Math.min(7, Math.max(2, (ent.fields?.length || 0) + 1))}
-                placeholder={t('editor.erFieldsPlaceholder')}
-                value={fieldsToText(ent.fields)}
-                onChange={(e) => {
-                  const fields = parseFieldsText(e.target.value)
-                  updateEntity(ent.id, { fields: fields.length ? fields : undefined })
-                }}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Relationship List */}
-      {state.entities.length >= 2 && (
-        <div>
-          <button onClick={addRelation} className="w-full py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500 mb-3">
-            {t('editor.addErRelation')}
-          </button>
-          <div className="space-y-2">
-            {state.relationships.map((rel) => (
-              <div key={rel.id} className="border border-gray-200 rounded-lg bg-white p-3">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="text-xs text-gray-400 shrink-0">◇</span>
-                  <input
-                    className="flex-1 text-sm bg-transparent focus:outline-none font-medium"
-                    value={rel.label}
-                    placeholder={t('editor.erRelationName')}
-                    onChange={(e) => updateRelation(rel.id, { label: e.target.value })}
-                  />
-                  <button
-                    onClick={() => removeRelation(rel.id)}
-                    className="text-gray-400 hover:text-red-500 text-sm"
-                    title={t('editor.deleteErRelation')}
-                  >×</button>
-                </div>
-                {(rel.source === rel.target || rel.sourceRole || rel.targetRole) && (
-                  <div className="grid grid-cols-2 gap-2 text-xs mb-2">
-                    <label className="text-gray-500">{t('editor.erSourceRole')}
-                      <input className="w-full px-2 py-1 border border-gray-300 rounded mt-1" value={rel.sourceRole || ''} onChange={(e) => updateRelation(rel.id, { sourceRole: e.target.value })} />
-                    </label>
-                    <label className="text-gray-500">{t('editor.erTargetRole')}
-                      <input className="w-full px-2 py-1 border border-gray-300 rounded mt-1" value={rel.targetRole || ''} onChange={(e) => updateRelation(rel.id, { targetRole: e.target.value })} />
-                    </label>
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erSource')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.source}
-                      onChange={(e) => updateRelation(rel.id, { source: e.target.value })}
-                    >
-                      {state.entities.map(e => (
-                        <option key={e.id} value={e.id}>{e.label}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erTarget')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.target}
-                      onChange={(e) => updateRelation(rel.id, { target: e.target.value })}
-                    >
-                      {state.entities.map(e => (
-                        <option key={e.id} value={e.id}>{e.label}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erSourceCard')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.sourceCard}
-                      onChange={(e) => updateRelation(rel.id, { sourceCard: e.target.value })}
-                    >
-                      <option value="1">1</option>
-                      <option value="N">N</option>
-                      <option value="M">M</option>
-                      <option value="0..1">0..1</option>
-                      <option value="0..N">0..N</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erTargetCard')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.targetCard}
-                      onChange={(e) => updateRelation(rel.id, { targetCard: e.target.value })}
-                    >
-                      <option value="1">1</option>
-                      <option value="N">N</option>
-                      <option value="M">M</option>
-                      <option value="0..1">0..1</option>
-                      <option value="0..N">0..N</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Apply Button：不再受 entities.length > 0 门禁，空实体（全删）也要能提交 */}
-      <button
-        onClick={() => onApply(erToJson(state))}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800"
-      >
-        {t('editor.apply')}
-      </button>
     </div>
   )
 }

@@ -2,6 +2,26 @@ import type { Edge, Node } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
 
 /**
+ * 历史格式把 dia_ 前缀去掉作为关系 ID。导入的菱形可用任意 ID（如 owns），
+ * 也可与 dia_owns 并存。所有阶段按同一顺序分配关系 ID，保留原节点和端点。
+ */
+export function indexErDiamonds<T extends { id: string }>(diamonds: T[]): Map<string, T> {
+  const index = new Map<string, T>()
+  for (const node of diamonds) {
+    const base = node.id.replace(/^(dia_)+/, '') || node.id
+    let key = base, suffix = 2
+    while (index.has(key)) key = `${base}_${suffix++}`
+    index.set(key, node)
+  }
+  return index
+}
+
+export function diamondsByEdge<T extends { id: string; type?: string }>(nodes: T[]): Map<string, T> {
+  const byRelation = indexErDiamonds(nodes.filter((n) => n.type === 'erDiamond'))
+  return new Map([...byRelation].map(([id, node]) => [`e_${id}`, node]))
+}
+
+/**
  * ER 图关系补全（编辑器 / HTTP API 共用一份实现）
  *
  * 背景：ER 图的排版与寻线引擎（src/utils/erRouting.ts 的 collectERRelations）只从
@@ -20,9 +40,9 @@ export function normalizeErRelations<T extends { nodes: Node<DiagramNodeData>[];
   const entityIds = new Set(nodes.filter((n) => n.type === 'erEntity').map((n) => n.id))
   if (entityIds.size === 0) return cfg
 
-  const diamondIds = new Set(nodes.filter((node) => node.type === 'erDiamond').map((node) => node.id.replace(/^(dia_)+/, '')))
+  const byEdge = diamondsByEdge(nodes)
   const direct = edges.filter((e) => entityIds.has(String(e.source)) && entityIds.has(String(e.target)) &&
-    !(Array.isArray(e.data?.line) && diamondIds.has(e.id.replace(/^e_/, ''))))
+    !(Array.isArray(e.data?.line) && byEdge.has(e.id)))
   if (direct.length === 0) return cfg
 
   const keptEdges = edges.filter((e) => !direct.includes(e))
@@ -35,7 +55,7 @@ export function normalizeErRelations<T extends { nodes: Node<DiagramNodeData>[];
     const base = relId.replace(/^(dia_)+/, '') || 'relation'
     let diamondId = `dia_${base}`
     let suffix = 1
-    while (used.has(diamondId) || used.has(`e_${diamondId}_in`) || used.has(`e_${diamondId}_out`)) {
+    while (used.has(diamondId) || byEdge.has(`e_${diamondId.slice(4)}`) || used.has(`e_${diamondId}_in`) || used.has(`e_${diamondId}_out`)) {
       diamondId = `dia_${base}_${suffix++}`
     }
     used.add(diamondId)
@@ -44,7 +64,7 @@ export function normalizeErRelations<T extends { nodes: Node<DiagramNodeData>[];
     const data = (edge.data ?? {}) as Record<string, unknown>
     const srcCard = (data.sourceCard as string) || '1'
     const tgtCard = (data.targetCard as string) || 'N'
-    const label = typeof edge.label === 'string' && edge.label.trim() ? edge.label : '关联'
+    const label = [edge.label, data.label].find((v): v is string => typeof v === 'string' && !!v.trim()) || '关联'
     addedNodes.push({
       id: diamondId,
       type: 'erDiamond',

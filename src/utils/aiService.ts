@@ -1,5 +1,5 @@
-import { getAiModel, getAiThinking, getApiUrl } from './aiSettings'
-import type { ERState } from '../components/panels/NodeEditor'
+import { getAiModel, getAiThinking, getApiUrl, DEFAULT_API_URL } from './aiSettings'
+import type { ERState } from './erEditor'
 import { parseFieldsText } from './erFields'
 
 interface AiERResult {
@@ -13,12 +13,86 @@ interface AiERResult {
   }[]
 }
 
-// Read API URL from user settings; in dev mode use Vite proxy
-function getEffectiveApiUrl(): string {
-  if (import.meta.env.DEV) {
-    return '/api/ai/zen/go/v1/chat/completions'
+// A custom URL must never fall back to the default provider, even on failure.
+export function resolveAiUrl(configured: string, development: boolean): string {
+  const url = new URL(configured.trim())
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('AI 接口地址无效，请检查设置')
   }
-  return getApiUrl()
+  return development && url.href === DEFAULT_API_URL
+    ? '/api/ai/zen/go/v1/chat/completions'
+    : url.href
+}
+
+async function requestDiagram(prompt: string, apiKey: string, signal?: AbortSignal) {
+  const thinking = getAiThinking()
+  const response = await fetch(resolveAiUrl(getApiUrl(), import.meta.env.DEV), {
+    method: 'POST',
+    redirect: 'error',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: getAiModel(),
+      messages: [
+        { role: 'system', content: '你是一个只输出合法 JSON 的 AI 助手。' },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0.1,
+      thinking: { type: thinking ? 'enabled' : 'disabled' },
+      ...(thinking && { reasoning_effort: 'high' }),
+    }),
+  })
+  if (!response.ok) throw new Error(`API error: ${response.status} ${response.statusText}`)
+
+  const data = await response.json()
+  const content = data?.choices?.[0]?.message?.content
+  if (typeof content !== 'string' || !content.trim()) throw new Error('AI 未返回图表数据')
+  return JSON.parse(content.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim())
+}
+
+function hasText(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim()
+}
+
+function textList(value: unknown) {
+  return Array.isArray(value) && value.every(v => typeof v === 'string')
+}
+
+function validateGraph(nodes: { id: string; label: string }[], links: { source: string; target: string }[]) {
+  if (!Array.isArray(nodes) || !nodes.length) throw new Error('AI 返回的节点列表为空')
+  if (!Array.isArray(links)) throw new Error('AI 返回的关系列表缺失')
+  const ids = new Set<string>()
+  for (const node of nodes) {
+    if (!hasText(node?.id) || !hasText(node?.label) || ids.has(node.id)) {
+      throw new Error('AI 返回的节点缺少名称或 ID，或 ID 重复')
+    }
+    ids.add(node.id)
+  }
+  for (const link of links) {
+    if (!ids.has(link?.source) || !ids.has(link?.target)) {
+      throw new Error('AI 返回的关系包含未知节点')
+    }
+  }
+}
+
+const cardinalities = new Set(['1', 'N', 'M', '0..1', '0..N'])
+
+export function validateAiEr(result: AiERResult) {
+  validateGraph(result?.entities, result?.relationships)
+  for (const entity of result.entities) {
+    if (entity.fields !== undefined && !textList(entity.fields)) throw new Error('AI 返回的字段格式错误')
+    if ([entity.row, entity.col].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0))) {
+      throw new Error('AI 返回的布局坐标无效')
+    }
+  }
+  for (const rel of result.relationships) {
+    if (!hasText(rel.label) || !cardinalities.has(rel.sourceCard) || !cardinalities.has(rel.targetCard)) {
+      throw new Error('AI 返回的关系名称或基数无效')
+    }
+  }
 }
 
 /**
@@ -27,7 +101,7 @@ function getEffectiveApiUrl(): string {
  * @param apiKey - API key for the model
  * @param withLayout - if true, AI also determines row/col grid positions for entities
  */
-export async function generateERFromAI(input: string, apiKey: string, withLayout = true): Promise<ERState> {
+export async function generateERFromAI(input: string, apiKey: string, withLayout = true, signal?: AbortSignal): Promise<ERState> {
   const layoutRule = withLayout
     ? `   - 【排版要求】：你需要在脑海中构建一个二维网格（如 3x3, 4x4 等），为每个实体分配合理的 \`row\`（行号，从0开始）和 \`col\`（列号，从0开始）。
    - 必须确保有联系的实体相互靠近（同行或同列，距离相近），并且连线尽量不跨越其他实体，以免连线和实体在图上重叠。`
@@ -62,51 +136,20 @@ ${input}
 `
 
   try {
-    const modelName = getAiModel()
-    const payload: Record<string, unknown> = {
-      model: modelName,
-      messages: [
-        { role: 'system', content: '你是一个只输出合法 JSON 的 AI 助手。' },
-        { role: 'user', content: prompt }
-      ],
-      temperature: 0.1,
-    }
-
-    const isThinking = getAiThinking()
-    payload.thinking = { type: isThinking ? 'enabled' : 'disabled' }
-    if (isThinking) {
-      payload.reasoning_effort = 'high'
-    }
-
-    const response = await fetch(getEffectiveApiUrl(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(payload)
-    })
-
-    if (!response.ok) {
-      throw new Error(`API error: ${response.status} ${response.statusText}`)
-    }
-
-    const data = await response.json()
-    const content = data.choices[0]?.message?.content || ''
-    
-    // Clean up potential markdown formatting if the model disobeys
-    const cleanContent = content.replace(/```json/gi, '').replace(/```/g, '').trim()
-    const result: AiERResult = JSON.parse(cleanContent)
-
-    // Add unique IDs to relationships
-    const relationships = (result.relationships || []).map((rel, i) => ({
-      ...rel,
-      id: `rel_ai_${Date.now()}_${i}`
+    const result: AiERResult = await requestDiagram(prompt, apiKey, signal)
+    validateAiEr(result)
+    const relationships = result.relationships.map((rel, i) => ({
+      id: `rel_ai_${Date.now()}_${i}`,
+      source: rel.source,
+      target: rel.target,
+      label: rel.label,
+      sourceCard: rel.sourceCard,
+      targetCard: rel.targetCard,
     }))
 
     return {
-      entities: (result.entities || []).map(e => {
-        const fields = Array.isArray(e.fields) ? parseFieldsText((e.fields as string[]).join('\n')) : []
+      entities: result.entities.map(e => {
+        const fields = parseFieldsText((e.fields ?? []).join('\n'))
         return {
           id: e.id,
           label: e.label,
@@ -118,7 +161,6 @@ ${input}
       relationships
     }
   } catch (error) {
-    console.error('AI parse error:', error)
     throw new Error(`AI 解析失败: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
 }
@@ -141,7 +183,7 @@ export interface AiClassResult {
   }[]
 }
 
-export async function generateClassFromAI(input: string, apiKey: string): Promise<AiClassResult> {
+export async function generateClassFromAI(input: string, apiKey: string, signal?: AbortSignal): Promise<AiClassResult> {
   const prompt = `你是一个资深的软件架构师。用户将提供一段代码（Java/TypeScript等）或者一段自然语言描述的系统需求。
 你的任务是：提取系统中的主要类及其属性、方法，并分析类之间的UML关系。
 
@@ -168,52 +210,24 @@ ${input}
 `
 
   try {
-    const modelName = getAiModel()
-    const payload: Record<string, unknown> = {
-      model: modelName,
-      messages: [
-        { role: 'system', content: '你是一个只输出合法 JSON 的 AI 助手。' },
-        { role: 'user', content: prompt }
-      ],
-      temperature: 0.1,
+    const result: AiClassResult = await requestDiagram(prompt, apiKey, signal)
+    validateGraph(result?.classes, result?.relations)
+    for (const cls of result.classes) {
+      if (!textList(cls.attributes) || !textList(cls.methods)
+        || (cls.isAbstract !== undefined && typeof cls.isAbstract !== 'boolean')
+        || (cls.stereotype !== undefined && typeof cls.stereotype !== 'string')) {
+        throw new Error('AI 返回的类属性或方法格式错误')
+      }
     }
-
-    const isThinking = getAiThinking()
-    payload.thinking = { type: isThinking ? 'enabled' : 'disabled' }
-    if (isThinking) {
-      payload.reasoning_effort = 'high'
-    }
-
-    const response = await fetch(getEffectiveApiUrl(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(payload)
+    const types = ['inheritance', 'implementation', 'dependency', 'aggregation', 'composition', 'association']
+    const relations = result.relations.map((rel, i) => {
+      if (!types.includes(rel.relationType) || (rel.label !== undefined && typeof rel.label !== 'string')) {
+        throw new Error('AI 返回的类关系无效')
+      }
+      return { ...rel, id: `rel_class_${Date.now()}_${i}` }
     })
-
-    if (!response.ok) {
-      throw new Error(`API error: ${response.status} ${response.statusText}`)
-    }
-
-    const data = await response.json()
-    const content = data.choices[0]?.message?.content || ''
-    
-    const cleanContent = content.replace(/```json/gi, '').replace(/```/g, '').trim()
-    const result: AiClassResult = JSON.parse(cleanContent)
-
-    const relations = (result.relations || []).map((rel, i) => ({
-      ...rel,
-      id: `rel_class_${Date.now()}_${i}`
-    }))
-
-    return {
-      classes: result.classes || [],
-      relations
-    }
+    return { classes: result.classes, relations }
   } catch (error) {
-    console.error('AI Class parse error:', error)
     throw new Error(`AI 解析类图失败: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
 }

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createLayoutPool, LayoutBusy, LayoutTimeout } from './er-pool.ts'
 import { CATALOG, NOTATION_DOC } from './catalog.ts'
 import { InputError, MIME, render } from './engine.ts'
 
@@ -19,7 +20,7 @@ async function readBody(req: IncomingMessage) {
   catch { throw new InputError('请求体不是有效的 JSON') }
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse) {
+async function handle(req: IncomingMessage, res: ServerResponse, pool: ReturnType<typeof createLayoutPool>) {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   const { pathname, searchParams } = new URL(req.url || '/', 'http://127.0.0.1')
@@ -41,7 +42,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 415, { error: '需要 Content-Type: application/json' })
     input = await readBody(req)
   } else return json(res, 404, { error: '接口不存在' })
-  const { data, mime, filename } = await render(input)
+  const start = performance.now()
+  const { data, mime, filename, warnings } = await render(input, pool.layout)
+  res.setHeader('Server-Timing', `render;dur=${(performance.now() - start).toFixed(1)}`)
+  if (warnings.length) {
+    // Keep file responses importable and limit the headers even for large scripts.
+    res.setHeader('X-Diagram-Warning-Count', warnings.length)
+    const first = [...warnings[0]].slice(0, 256).join('')
+    res.setHeader('X-Diagram-Warning', encodeURIComponent(Buffer.from(first).toString()))
+  }
   const disposition = mime.startsWith('image/') ? 'inline' : 'attachment'
   res.writeHead(200, {
     'Content-Type': mime, 'Content-Length': data.length,
@@ -51,11 +60,16 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 }
 
 export function createApi() {
-  return createServer((req, res) => {
-    handle(req, res).catch(error => {
+  const pool = createLayoutPool()
+  const server = createServer((req, res) => {
+    handle(req, res, pool).catch(error => {
+      if (error instanceof LayoutBusy) return json(res, 503, { error: error.message })
+      if (error instanceof LayoutTimeout) return json(res, 504, { error: error.message })
       if (error instanceof InputError) return json(res, 400, { error: error.message })
       console.error(error)
       json(res, 500, { error: '生成图表失败，请检查服务日志' })
     })
   })
+  server.once('close', pool.close)
+  return server
 }

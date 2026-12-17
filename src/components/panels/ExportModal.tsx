@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toPng } from 'html-to-image'
+import { svgToPng } from '../../utils/browserPng'
+import { buildExportGroups } from '../../utils/exportGroups'
 import { buildSvg, buildDrawio, buildVisio } from '../../utils/exportDiagram'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData, DiagramType, ERNotation } from '../../types/diagram'
@@ -8,26 +9,12 @@ import type { DiagramNodeData, DiagramType, ERNotation } from '../../types/diagr
 interface Props {
   active: DiagramType
   config: { nodes: Node<DiagramNodeData>[]; edges: Edge[] }
-  flowRef: React.RefObject<HTMLDivElement | null>
   /** ER 图的表示法：导出与屏幕上看到的一致 */
   erNotation?: ERNotation
   onClose: () => void
 }
 
-function buildGroups(nodes: Node<DiagramNodeData>[], edges: Edge[], active: string) {
-  if (active !== 'usecase' && active !== 'entity') return []
-  const sources = nodes.filter((n) => active === 'usecase' ? n.type === 'actor' : n.type === 'rectangle')
-  return sources.map((src) => {
-    const ids = [src.id]
-    edges.filter((e) => e.source === src.id).forEach((e) => ids.push(e.target))
-    return { ids }
-  })
-}
-
-// 这些类型的 PNG 走「SVG → Canvas」（iframe/跨域 DOM 截不了图）；程序流程图同样由 SVG 渲染，故一并纳入
-const svgPngExportTypes = new Set(['structure', 'er', 'sequence', 'class', 'activity', 'deployment', 'flowchart'])
-
-export default function ExportModal({ active, config, flowRef, erNotation = 'chen', onClose }: Props) {
+export default function ExportModal({ active, config, erNotation = 'chen', onClose }: Props) {
   const { t } = useTranslation()
   // 仅用例图/实体属性图支持按角色/实体分图导出
   const splitSupported = active === 'usecase' || active === 'entity'
@@ -38,105 +25,37 @@ export default function ExportModal({ active, config, flowRef, erNotation = 'che
 
   const [previewFailed, setPreviewFailed] = useState(false)
   useEffect(() => {
-    const groups = buildGroups(config.nodes, config.edges, active)
-    const nodeMap = new Map(config.nodes.map((n) => [n.id, n]))
-
-    const getBox = (nodeIds: string[]) => {
-      const el = (flowRef.current?.querySelector('.react-flow') || flowRef.current?.querySelector('.drawio-wrapper')) as HTMLElement | null
-      if (!el) return null
-      const flowRect = el.getBoundingClientRect()
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-      nodeIds.forEach((id) => {
-        const dom = el.querySelector(`[data-id="${CSS.escape(id)}"]`) as HTMLElement | null
-        if (!dom) return
-        const r = dom.getBoundingClientRect()
-        minX = Math.min(minX, r.left - flowRect.left)
-        minY = Math.min(minY, r.top - flowRect.top)
-        maxX = Math.max(maxX, r.right - flowRect.left)
-        maxY = Math.max(maxY, r.bottom - flowRect.top)
-      })
-      return minX === Infinity ? null : { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
-    }
-
-    const crop = (img: HTMLImageElement, box: { x: number; y: number; w: number; h: number }, pad: number, scale = 2) => {
-      const sx = Math.max(0, box.x - pad) * scale
-      const sy = Math.max(0, box.y - pad) * scale
-      const sw = (box.w + pad * 2) * scale
-      const sh = (box.h + pad * 2) * scale
-      const canvas = document.createElement('canvas')
-      canvas.width = sw; canvas.height = sh
-      const ctx = canvas.getContext('2d')!
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh)
-      return canvas.toDataURL('image/png')
-    }
-
-    let cancelled = false
-    ;(async () => {
+    const controller = new AbortController()
+    const { signal } = controller
+    async function preview() {
       setLoading(true)
       setPreviewFailed(false)
       setFullUrl('')
       setSplitUrls([])
-
-      // 结构图：iframe 跨域无法截图，用 SVG 转 Canvas
-      if (svgPngExportTypes.has(active)) {
-        const svg = buildSvg(active, config.nodes, config.edges, erNotation)
-        // 渲染器暂不可用（如流程图 SVG 尚未落地）时直接结束预览，避免空 blob 触发
-        // img.onerror → 未捕获 rejection，弹窗永远停在「生成中」
-        if (!svg) { if (!cancelled) setLoading(false); return }
-        const img = new Image()
-        const svgBlob = new Blob([svg], { type: 'image/svg+xml' })
-        const url = URL.createObjectURL(svgBlob)
-        try { await new Promise<void>((r, j) => { img.onload = () => r(); img.onerror = () => j(new Error('Image load failed')); img.src = url }) }
-        finally { URL.revokeObjectURL(url) }
-        if (cancelled) return
-        const canvas = document.createElement('canvas')
-        const scale = 2
-        canvas.width = img.naturalWidth * scale; canvas.height = img.naturalHeight * scale
-        const ctx = canvas.getContext('2d')!
-        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-        if (cancelled) return
-        setFullUrl(canvas.toDataURL('image/png'))
-        setSplitUrls([]); setSplitLabels([])
-        setLoading(false)
-        return
+      const svg = buildSvg(active, config.nodes, config.edges, erNotation)
+      if (!svg) throw new Error('Empty diagram')
+      const full = await svgToPng(svg, signal)
+      const groups = buildExportGroups(active, config.nodes, config.edges)
+      const urls: string[] = []
+      for (const group of groups) {
+        const part = groups.length === 1 ? full :
+          await svgToPng(buildSvg(active, group.nodes, group.edges, erNotation), signal)
+        urls.push(part)
       }
-
-      const el = flowRef.current?.querySelector('.react-flow') as HTMLElement | null
-      if (!el) { if (!cancelled) setLoading(false); return }
-
-      const bg = el.querySelector('.react-flow__background') as HTMLElement | null
-      if (bg) bg.style.display = 'none'
-      let full = ''
-      try { full = await toPng(el, { backgroundColor: '#ffffff', pixelRatio: 2 }) }
-      finally { if (bg) bg.style.display = '' }
-      if (cancelled) return
-
-      const img = new Image()
-      await new Promise<void>((r, j) => { img.onload = () => r(); img.onerror = () => j(new Error('Image load failed')); img.src = full })
-      if (cancelled) return
-
-      const allBox = getBox(config.nodes.map((n) => n.id))
-      setFullUrl(allBox ? crop(img, allBox, 20) : full)
-      const urls: string[] = []; const labels: string[] = []
-      groups.forEach((g) => {
-        const box = getBox(g.ids)
-        if (!box) return
-        urls.push(crop(img, box, 16))
-        labels.push((nodeMap.get(g.ids[0])?.data.label as string) || '')
-      })
-      if (cancelled) return
-      setSplitUrls(urls); setSplitLabels(labels)
+      if (signal.aborted) return
+      setFullUrl(full)
+      setSplitLabels(groups.map(g => g.owner?.data.label ?? t(active === 'usecase' ? 'editor.unlinkedUseCases' : 'editor.unlinkedAttributes')))
+      setSplitUrls(urls)
       setLoading(false)
-    })().catch(error => {
-      if (cancelled) return
+    }
+    preview().catch(error => {
+      if (signal.aborted) return
       console.error('Preview failed', error)
       setPreviewFailed(true)
       setLoading(false)
     })
-    return () => { cancelled = true }
-  }, [active, config.nodes, config.edges, erNotation, flowRef])
+    return () => controller.abort()
+  }, [active, config.nodes, config.edges, erNotation, t])
 
   const dl = (url: string, name: string, ext = 'png') => {
     const a = document.createElement('a'); a.download = `${name}.${ext}`; a.href = url; a.click()

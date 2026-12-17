@@ -1,0 +1,163 @@
+import type { ERField } from '../types/diagram'
+import type { ConfigLike } from './configSerialize'
+import { parseFieldsText } from './erFields'
+import { layoutErEntities } from './erLayout'
+import { collectERRelations } from './erRouting'
+import { indexErDiamonds } from './erRelationNormalize'
+
+export interface ERState {
+  entities: {
+    id: string
+    label: string
+    row?: number
+    col?: number
+    group?: string
+    x?: number
+    y?: number
+    /** 字段列表（字段环绕 / 表格型表示法使用，可由 SQL 导入或手动填写） */
+    fields?: ERField[]
+    junction?: boolean
+    /** Keep spaces, blank lines and the caret intact until Apply. Never persisted. */
+    fieldsText?: string
+  }[]
+  relationships: {
+    id: string
+    label: string
+    source: string
+    target: string
+    sourceRole?: string
+    targetRole?: string
+    sourceCard: string
+    targetCard: string
+    /** 显式几何：菱形中心坐标（px），缺省则自动取中点 */
+    diamondId?: string
+    diamondX?: number
+    diamondY?: number
+    /** 显式几何：完整路径（源实体边缘 → 干线 → 目标实体边缘） */
+    line?: number[][]
+    sourceCardAt?: { x: number; y: number }
+    targetCardAt?: { x: number; y: number }
+  }[]
+}
+
+export function configToERState(cfg: ConfigLike): ERState {
+  const entities = cfg.nodes.filter(n => n.type === 'erEntity').map(({ id, data }) => ({
+    id, label: data.label, row: data.row, col: data.col, group: data.group,
+    x: data.x, y: data.y, fields: data.fields, junction: data.junction === true || undefined,
+  }))
+  const diamonds = cfg.nodes.filter(n => n.type === 'erDiamond')
+  const byRelation = indexErDiamonds(diamonds)
+  const { relations, manual } = collectERRelations(
+    diamonds.map(n => ({ id: n.id, label: n.data.label })), cfg.edges,
+  )
+  const placedEdges = new Map(cfg.edges.filter(e => Array.isArray(e.data?.line)).map(e => [e.id, e.data]))
+  const relationships = relations.map(rel => {
+    const placed = placedEdges.get('e_' + rel.id)
+    const diamond = byRelation.get(rel.id)
+    return {
+      id: rel.id, label: rel.label,
+      source: rel.srcId, target: rel.tgtId, sourceRole: rel.sourceRole, targetRole: rel.targetRole,
+      sourceCard: rel.srcCard, targetCard: rel.tgtCard,
+      diamondId: diamond?.id, diamondX: diamond?.data.x, diamondY: diamond?.data.y,
+      line: manual.get(rel.id),
+      sourceCardAt: placed?.sourceCardAt as { x: number; y: number } | undefined,
+      targetCardAt: placed?.targetCardAt as { x: number; y: number } | undefined,
+    }
+  })
+  return { entities, relationships }
+}
+
+/** Only Chen display collapses junctions. Stored data and the editor keep both original foreign keys. */
+export function chenProjection(state: ERState): ERState {
+  const junctions = state.entities.filter(e => e.junction)
+  if (!junctions.length) return state
+
+  // A subsequent edit may have added references or changed cardinality since SQL import.
+  const incoming = new Map<string, ERState['relationships']>()
+  const referenced = new Set<string>()
+  for (const rel of state.relationships) {
+    const list = incoming.get(rel.target) ?? []
+    list.push(rel)
+    incoming.set(rel.target, list)
+    referenced.add(rel.source)
+  }
+  const folded = new Set<string>()
+  const links: ERState['relationships'] = []
+  for (const entity of junctions) {
+    const parents = incoming.get(entity.id)
+    if (referenced.has(entity.id) || parents?.length !== 2) continue
+    const [a, b] = parents
+    if (a.source === b.source || parents.some(p => p.sourceCard !== '1' || p.targetCard !== 'N')) continue
+    folded.add(entity.id)
+    links.push({
+      id: a.id, diamondId: a.diamondId, label: entity.label,
+      source: a.source, target: b.source, sourceCard: 'M', targetCard: 'N',
+    })
+  }
+  if (!folded.size) return state
+  return {
+    entities: state.entities.filter(e => !folded.has(e.id)),
+    relationships: [...links, ...state.relationships.filter(r => !folded.has(r.target))],
+  }
+}
+
+export function erToJson(state: ERState): string {
+  const nodes: Record<string, unknown>[] = []
+  const edges: Record<string, unknown>[] = []
+  state.entities.forEach((ent) => {
+    const fields = ent.fieldsText === undefined ? ent.fields : parseFieldsText(ent.fieldsText)
+    nodes.push({
+      id: ent.id, type: 'erEntity', label: ent.label, row: ent.row, col: ent.col,
+      group: ent.group?.trim() || undefined, x: ent.x, y: ent.y, fields,
+      junction: ent.fieldsText === undefined ? ent.junction : undefined,
+    })
+  })
+  state.relationships.forEach((rel) => {
+    const diamondId = rel.diamondId ?? `dia_${rel.id}`
+    nodes.push({ id: diamondId, type: 'erDiamond', label: rel.label, x: rel.diamondX, y: rel.diamondY })
+    if (rel.line && rel.line.length >= 2) {
+      // 显式几何：单条完整正交折线
+      edges.push({
+        id: `e_${rel.id}`,
+        source: rel.source,
+        target: rel.target,
+        data: { sourceCard: rel.sourceCard, sourceRole: rel.sourceRole, targetCard: rel.targetCard, targetRole: rel.targetRole,
+          line: rel.line, sourceCardAt: rel.sourceCardAt, targetCardAt: rel.targetCardAt },
+      })
+    } else {
+      // 自动布局：实体->菱形 / 菱形->实体 两段
+      edges.push({
+        id: `e_${rel.source}_${diamondId}`,
+        source: rel.source,
+        target: diamondId,
+        data: { sourceCard: rel.sourceCard, sourceRole: rel.sourceRole, targetCard: '' },
+      })
+      edges.push({
+        id: `e_${diamondId}_${rel.target}`,
+        source: diamondId,
+        target: rel.target,
+        data: { sourceCard: '', targetCard: rel.targetCard, targetRole: rel.targetRole },
+      })
+    }
+  })
+  return JSON.stringify({ nodes, edges }, null, 2)
+}
+
+/** Auto mode defers routing to the renderer. Only a manual center pins coordinates. */
+export function layoutErState(s: ERState, center: string): ERState {
+  const placed = center === 'auto' ? [] : layoutErEntities(
+    s.entities.map((e) => ({ id: e.id, label: e.label })),
+    s.relationships.map((r) => ({ source: r.source, target: r.target })),
+    { centerId: center },
+  )
+  const pos = new Map(placed.map((p) => [p.id, p]))
+  return {
+    ...s,
+    // Explicit route geometry belongs to the previous positions.
+    relationships: s.relationships.map(rel => ({ ...rel, line: undefined, diamondX: undefined, diamondY: undefined, sourceCardAt: undefined, targetCardAt: undefined })),
+    entities: s.entities.map((e) => {
+      const p = pos.get(e.id)
+      return { ...e, row: undefined, col: undefined, x: p?.x, y: p?.y }
+    }),
+  }
+}

@@ -87,173 +87,98 @@ export function layoutTreeStructure(
 ): { nodes: Node<DiagramNodeData>[]; edges: Edge[] } {
   const o = { ...defaultOptions, ...opts }
 
-  // 构建父子关系
-  const childrenMap = new Map<string, string[]>()
-  const parentMap = new Map<string, string[]>()
-
-  nodes.forEach((n) => parentMap.set(n.id, []))
-  edges.forEach((e) => {
-    const list = childrenMap.get(e.source) || []
-    list.push(e.target)
-    childrenMap.set(e.source, list)
-    const parents = parentMap.get(e.target) || []
-    parents.push(e.source)
-    parentMap.set(e.target, parents)
-  })
-
-  // 支持多根（森林）
-  const rootIds = nodes.filter((n) => (parentMap.get(n.id) || []).length === 0).map((n) => n.id)
-  if (rootIds.length === 0) return { nodes, edges }
-
-  // BFS 分层（带已访问检查）
-  const levels = new Map<string, number>()
-  const queue: string[] = [...rootIds]
-  rootIds.forEach((id) => levels.set(id, 0))
-
-  while (queue.length > 0) {
-    const id = queue.shift()!
-    const lv = levels.get(id)!
-    ;(childrenMap.get(id) || []).forEach((cid) => {
-      if (!levels.has(cid)) {
-        levels.set(cid, lv + 1)
-        queue.push(cid)
-      }
-    })
+  const nodeMap = new Map(nodes.map(n => [n.id, { ...n, data: { ...n.data } }]))
+  const adjacency = new Map(nodes.map(n => [n.id, [] as string[]]))
+  const incoming = new Set<string>()
+  for (const { source, target } of edges) {
+    if (!nodeMap.has(source) || !nodeMap.has(target)) continue
+    adjacency.get(source)!.push(target)
+    incoming.add(target)
   }
 
-  const levelNodes = new Map<number, string[]>()
-  levels.forEach((lv, id) => {
-    const list = levelNodes.get(lv) || []
-    list.push(id)
-    levelNodes.set(lv, list)
-  })
-
-  const maxLevel = levelNodes.size > 0 ? Math.max(...levelNodes.keys()) : 0
-  const nodeMap = new Map(nodes.map((n) => [n.id, { ...n, data: { ...n.data } }]))
+  // Build a spanning forest for placement only. Keep cross-links and cycles in the output.
+  const rootIds = nodes.filter(n => !incoming.has(n.id)).map(n => n.id)
+  const levels = new Map(rootIds.map(id => [id, 0]))
+  const children = new Map<string, string[]>()
+  const order = [...rootIds]
+  let cursor = 0
+  function visit() {
+    while (cursor < order.length) {
+      const id = order[cursor++]
+      const kids: string[] = []
+      children.set(id, kids)
+      for (const child of adjacency.get(id)!) {
+        if (levels.has(child)) continue
+        levels.set(child, levels.get(id)! + 1)
+        kids.push(child)
+        order.push(child)
+      }
+    }
+  }
+  visit()
+  for (const n of nodes) {
+    if (levels.has(n.id)) continue
+    rootIds.push(n.id)
+    order.push(n.id)
+    levels.set(n.id, 0)
+    visit()
+  }
 
   // 读取第一个根节点的设置参数
   const rootNd = nodeMap.get(rootIds[0])
   const userFontSize = (rootNd?.data?.fontSize as number) || 14
   const userFontFamily = (rootNd?.data?.fontFamily as string) || 'SimSun'
   const userSpacing = (rootNd?.data?.spacing as number) || 26
-  if (userSpacing !== o.lv3Gap) o.lv3Gap = userSpacing
-  const ls = Math.max(1, userFontSize * 0.15)
-  const charPx = userFontSize + ls  // 竖排字高 = 字号 + 字间距
-  // 根据字号调整节点尺寸
-  o.lv3W = Math.max(18, Math.round(userFontSize * 1.2))
-  const padV = Math.round(userFontSize * 0.4)
-  o.lv2H = userFontSize + padV * 2 + 2
+  o.lv3Gap = Math.max(0, userSpacing)
+  const charPx = userFontSize + Math.max(1, userFontSize * 0.15)
+  o.lv3W = Math.max(18, userFontSize * 1.2)
+  o.lv2H = userFontSize + Math.round(userFontSize * 0.4) * 2 + 2
   o.rootH = o.lv2H
-
-  // 根据功能节点最长文字动态计算竖排矩形高度
-  let funcMaxChars = 0
-  for (let lv = 2; lv <= maxLevel; lv++) {
-    (levelNodes.get(lv) || []).forEach((id) => {
-      const nd = nodeMap.get(id)
-      if (nd) {
-        nd.data = { ...nd.data, fontSize: userFontSize, fontFamily: userFontFamily }
-        funcMaxChars = Math.max(funcMaxChars, String(nd.data.label || '').length)
-      }
-    })
-  }
-  if (funcMaxChars > 0) o.lv3H = Math.max(50, funcMaxChars * charPx + 8)
-  // 所有节点设置 fontSize + 横排节点统一高度
+  const verticalLabels = order.filter(id => levels.get(id)! >= 2)
+  const maxChars = verticalLabels.reduce((max, id) =>
+    Math.max(max, [...String(nodeMap.get(id)!.data.label ?? '')].length), 0)
+  o.lv3H = Math.max(50, maxChars * charPx + 8)
   const padH = Math.round(userFontSize * 1.1)
-  const textW = (s: string) => { let w = 0; for (const ch of s) w += ch.charCodeAt(0) > 127 ? userFontSize : userFontSize * 0.6; return Math.ceil(w) }
-  let maxRootW = o.rootW; let maxLv2W = o.lv2W
-  nodeMap.forEach((nd, id) => {
-    const lv = levels.get(id)
-    if (lv === undefined) return
-    nd.data = { ...nd.data, fontSize: userFontSize, fontFamily: userFontFamily }
-    if (lv === 0) { nd.data.nodeH = o.rootH; nd.data.nodeW = textW(String(nd.data.label)) + padH * 2; maxRootW = Math.max(maxRootW, nd.data.nodeW as number) }
-    else if (lv === 1) { nd.data.nodeH = o.lv2H; nd.data.nodeW = textW(String(nd.data.label)) + padH * 2; maxLv2W = Math.max(maxLv2W, nd.data.nodeW as number) }
-  })
-  o.rootW = maxRootW; o.lv2W = maxLv2W
+  const widths = new Map<string, number>()
+  const subtreeWidths = new Map<string, number>()
+  const childrenWidths = new Map<string, number>()
+  const gap = (id: string) => levels.get(id) === 0 ? o.subtreeGap : o.lv3Gap
 
-  const positioned = new Map<string, { x: number; y: number }>()
+  // Bottom up: reserve the entire descendant span at every level.
+  for (let i = order.length - 1; i >= 0; i--) {
+    const id = order[i]
+    const node = nodeMap.get(id)!
+    const vertical = levels.get(id)! >= 2
+    const labelWidth = [...String(node.data.label ?? '')].reduce((w, ch) => w + (ch.charCodeAt(0) > 127 ? 1 : 0.6) * userFontSize, 0)
+    const w = vertical ? o.lv3W : Math.ceil(labelWidth) + padH * 2
+    node.data = { ...node.data, fontSize: userFontSize, fontFamily: userFontFamily,
+      vertical, nodeW: w, nodeH: vertical ? o.lv3H : o.lv2H }
+    widths.set(id, w)
+    const kids = children.get(id)!
+    const span = kids.reduce((sum, child) => sum + subtreeWidths.get(child)!, 0)
+      + Math.max(0, kids.length - 1) * gap(id)
+    childrenWidths.set(id, span)
+    subtreeWidths.set(id, Math.max(w, span))
+  }
 
-  // 计算子树宽度 (叶子用 lv3W，其它用 lv2W) - 带环检测
-  const calcVisited = new Set<string>()
-  function calcSubtreeWidth(id: string): number {
-    if (calcVisited.has(id)) return o.lv3W
-    calcVisited.add(id)
-    const kids = childrenMap.get(id) || []
-    if (kids.length === 0) {
-      const lv = levels.get(id) || 0
-      calcVisited.delete(id)
-      return lv >= 2 ? o.lv3W : o.lv2W
+  // Top down: center a node and its group of children in that span.
+  const centers = new Map<string, number>()
+  function placeRow(ids: string[], left: number, space: number) {
+    for (const id of ids) {
+      const width = subtreeWidths.get(id)!
+      centers.set(id, left + width / 2)
+      left += width + space
     }
-    const sum = kids.reduce((s, k) => s + calcSubtreeWidth(k), 0)
-    const gaps = (kids.length - 1) * o.lv3Gap
-    calcVisited.delete(id)
-    return Math.max(o.lv2W, sum + gaps)
   }
-
-  // 第 1 层：根据子树宽度分配位置
-  const lv1Ids = levelNodes.get(1) || []
-  const lv1SubWidths = lv1Ids.map((id) => calcSubtreeWidth(id))
-  const lv1TotalW =
-    lv1SubWidths.reduce((a, b) => a + b, 0) +
-    (lv1Ids.length - 1) * o.subtreeGap
-
-  // 动态计算根节点 X，使其居中对齐整棵树
-  const rootX = lv1TotalW / 2
-  const rootNd2 = nodeMap.get(rootIds[0])
-  const rw = (rootNd2?.data?.nodeW as number) || o.rootW
-  positioned.set(rootIds[0], { x: rootX - rw / 2, y: o.rootY })
-
-  let currentX = 0
-  lv1Ids.forEach((id, i) => {
-    const sw = lv1SubWidths[i]
-    const nd = nodeMap.get(id)
-    const w = (nd?.data?.nodeW as number) || o.lv2W
-    const x = currentX + sw / 2 - w / 2
-    positioned.set(id, { x, y: o.lv2Y })
-    currentX += sw + o.subtreeGap
-  })
-
-  // 第 2 层+：分组排在父节点下方
-  for (let lv = 2; lv <= maxLevel; lv++) {
-    const ids = levelNodes.get(lv) || []
-
-    const groups = new Map<string, string[]>()
-    ids.forEach((id) => {
-      const parents = parentMap.get(id) || []
-      if (parents.length === 0) return
-      const p = parents[0]
-      const list = groups.get(p) || []
-      list.push(id)
-      groups.set(p, list)
-    })
-
-    groups.forEach((childIds, parentId) => {
-      const parentPos = positioned.get(parentId)
-      if (!parentPos) return
-
-      const parentNd = nodeMap.get(parentId)
-      const parentW = lv === 2 ? ((parentNd?.data?.nodeW as number) || o.lv2W) : o.lv3W
-      const totalW =
-        childIds.length * o.lv3W + (childIds.length - 1) * o.lv3Gap
-      const startX = parentPos.x + parentW / 2 - totalW / 2
-
-      childIds.forEach((cid, j) => {
-        const x = startX + j * (o.lv3W + o.lv3Gap)
-        const nd = nodeMap.get(cid)
-        if (nd) nd.data = { ...nd.data, vertical: true, nodeH: o.lv3H }
-        positioned.set(cid, {
-          x,
-          y: lv === 2 ? o.lv3Y : o.lv3Y + (lv - 2) * (o.lv3H + o.levelVSpacing),
-        })
-      })
-    })
+  placeRow(rootIds, 0, o.subtreeGap)
+  for (const id of order) {
+    const cx = centers.get(id)!
+    const level = levels.get(id)!
+    const y = level === 0 ? o.rootY : level === 1 ? o.lv2Y : o.lv3Y + (level - 2) * (o.lv3H + o.levelVSpacing)
+    nodeMap.get(id)!.position = { x: cx - widths.get(id)! / 2, y }
+    placeRow(children.get(id)!, cx - childrenWidths.get(id)! / 2, gap(id))
   }
-
-  const layoutedNodes = nodes.map((n) => {
-    const pos = positioned.get(n.id)
-    const nd = nodeMap.get(n.id)
-    if (!pos) return n
-    return { ...(nd || n), position: pos }
-  })
+  const layoutedNodes = nodes.map(n => nodeMap.get(n.id)!)
 
   // 自定义 StructureEdge：步进折线，同一父节点所有子边水平段精确对齐
   const styledEdges = edges.map((e) => ({

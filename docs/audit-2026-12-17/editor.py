@@ -1,0 +1,217 @@
+"""Run against npm run dev, with Python Playwright, Chromium and Pillow installed."""
+import json
+import os
+import re
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+from pathlib import Path
+from PIL import Image, ImageChops
+from playwright.sync_api import sync_playwright
+
+BASE = f"http://127.0.0.1:{int(os.getenv('DIAGRAM_TEST_PORT', '5173'))}/"
+CUSTOM = 'https://example.invalid/custom'
+OUT = Path('.tmp-audit-20261217')
+KEY = 'diagram-editor-configs'
+failures = []
+checks = []
+
+
+def check(code, ok, evidence):
+    checks.append(code)
+    if not ok:
+        failures.append(code)
+    print('PASS' if ok else 'FAIL', code, evidence)
+
+
+def page(ctx):
+    p = ctx.new_page()
+    p.goto(BASE)
+    p.get_by_role('tab').first.wait_for()
+    return p
+
+
+def tab(p, name):
+    p.get_by_role('tab', name=name, exact=True).click()
+
+
+def click(p, name):
+    p.get_by_role('button', name=name, exact=True).click()
+
+
+def saved(p):
+    p.wait_for_timeout(550)  # Current autosave debounce is 300 ms.
+    return p.evaluate('key => JSON.parse(localStorage.getItem(key))', KEY) or {}
+
+
+def new_session(browser):
+    ctx = browser.new_context(viewport={'width': 1276, 'height': 889}, service_workers='block')
+    ctx.set_default_timeout(8000)
+    ctx.route('**/*', lambda r: r.continue_() if r.request.method == 'GET'
+              and r.request.url.startswith(BASE) and '/api/' not in r.request.url else r.abort())
+    return ctx
+
+
+def png_width(p, name):
+    p.wait_for_timeout(600)
+    click(p, '导出图片')
+    with p.expect_download() as dl:
+        p.get_by_role('button', name=re.compile('PNG$')).click()
+    path = OUT / (name + '.png')
+    dl.value.save_as(path)
+    p.get_by_role('button', name='×', exact=True).last.click()
+    with Image.open(path) as im:
+        box = ImageChops.invert(im.convert('RGB')).getbbox()
+    return box[2] - box[0] if box else 0
+
+
+def run(browser):
+    ctx = new_session(browser)
+    p = page(ctx)
+    requests = []
+
+    def intercept(r):
+        req = r.request
+        requests.append((req.url, req.headers.get('authorization') == 'Bearer dummy-test',
+                         'CREATE TABLE users' in (req.post_data or '')))
+        r.fulfill(json={'choices': [{'message': {'content': '{}'}}]})
+
+    # No real keys, no AI service, no external requests.
+    p.route('**/api/ai/**', intercept)
+    p.route(CUSTOM, intercept)
+    p.evaluate("""url => {
+      localStorage.setItem('diagram-ai-api-key','dummy-test')
+      localStorage.setItem('diagram-ai-api-url',url)
+    }""", CUSTOM)
+    tab(p, '总体ER图')
+    click(p, '填入示例 SQL')
+    click(p, '生成 ER 图')
+    stored = saved(p).get('er', {}).get('nodes')
+    check('U1', requests == [(CUSTOM, True, True)], requests)
+    p.reload()
+    tab(p, '总体ER图')
+    # A cold worker can take longer than 500 ms. Wait for a rendered chart, then check its identity.
+    p.locator('svg text').first.wait_for(timeout=32000)
+    check('U2', stored != [] and p.locator('svg text').filter(has_text='员工主表').count() > 0,
+          f'after empty AI response: stored nodes={stored}, labels after reload={p.locator("svg text").count()}')
+    click(p, 'AI 解析与布局')
+    p.reload()
+    tab(p, '总体ER图')
+    p.get_by_role('button', name='仅本地解析', exact=True).wait_for()
+    requests.clear()
+    click(p, '填入示例 SQL')
+    click(p, '生成 ER 图')
+    p.locator('svg text').filter(has_text=re.compile('^订单$')).first.wait_for(timeout=32000)
+    assert not requests, f'Local-only SQL attempted AI access: {requests}'
+    print('PASS local-only mode survives reload with zero AI requests')
+    ctx.close()
+
+    ctx = new_session(browser)
+    p = page(ctx)
+    tab(p, '总体ER图')
+    fields = p.locator('textarea').nth(1)
+    fields.fill('')
+    fields.press_sequentially('user_id INT PK')
+    fields.press('Enter')
+    fields.press_sequentially('email VARCHAR(64)')
+    click(p, '应用修改')
+    original = saved(p)['er']['nodes']
+    result = original[0]['fields']
+    check('U3', len(result) == 2 and result[0].get('pk') and result[1]['name'] == 'email', result)
+    p.locator('textarea').first.fill('CREATE TABLE users(id INT PRIMARY KEY); CREATE TABLE orders(id INT;')
+    click(p, '生成 ER 图')
+    nodes = saved(p)['er']['nodes']
+    check('U4', nodes == original, [n['id'] for n in nodes])
+    p.locator('textarea').first.fill('CREATE TABLE employees(id INT PRIMARY KEY,manager_id INT REFERENCES employees(id));')
+    click(p, '生成 ER 图')
+    p.locator('svg text').filter(has_text='上级').first.wait_for()
+    count = p.locator('input[placeholder*="关系名称"]').count()
+    check('U5', count > 0, f'{count} relationship inputs for self-reference')
+    ctx.close()
+
+    ctx = new_session(browser)
+    for label in ['version_a', 'version_b']:
+        p = page(ctx)
+        tab(p, '程序流程图')
+        p.locator('section[data-step-id] input').first.fill(label)
+        assert saved(p)['flowchart']['nodes'][1]['label'] == label
+        if label == 'version_a':
+            older = p
+    older.goto('about:blank')
+    final = saved(p)['flowchart']['nodes'][1]['label']
+    check('U6', final == 'version_b', 'stored after leaving older page: ' + final)
+    ctx.close()
+
+    ctx = new_session(browser)
+    p = page(ctx)
+    data = {'usecase': {'nodes': [{'id': 'a', 'type': 'actor'}, {'id': 'book', 'type': 'usecase'},
+                                  {'id': 'orphan', 'type': 'usecase'}],
+                        'edges': [{'source': 'a', 'target': 'book'}]}}
+    with p.expect_file_chooser() as fc:
+        click(p, '导入')
+    fc.value.set_files({'name': 'sample.json', 'mimeType': 'application/json',
+                        'buffer': json.dumps(data).encode()})
+    click(p, '确定')
+    before = len(saved(p)['usecase']['nodes'])
+    click(p, '应用修改')
+    after = len(saved(p)['usecase']['nodes'])
+    p.locator('.react-flow__node').filter(has_text='orphan').first.wait_for()
+    check('U7', before == after == 3, f'{before} -> {after}')
+    ctx.close()
+
+    OUT.mkdir(exist_ok=True)
+    for name, key in [('用例图', 'usecase'), ('实体属性图', 'entity')]:
+        ctx = new_session(browser)
+        p = page(ctx)
+        tab(p, name)
+        p.locator('.react-flow__node').first.wait_for()
+        before = png_width(p, key + '-base')
+        p.mouse.move(820, 440)
+        p.mouse.down()
+        p.mouse.move(130, 440, steps=18)
+        p.mouse.up()
+        after = png_width(p, key + '-pan')
+        check('U8-' + key, before > 0 and abs(after - before) < 5, f'{before} -> {after} nonwhite width')
+        ctx.close()
+
+
+def check_downloads(browser):
+    ctx = new_session(browser)
+    p = page(ctx)
+    errors = []
+    p.on('pageerror', lambda e: errors.append(str(e)))
+    p.on('console', lambda m: errors.append(m.text) if '[React Flow]' in m.text else None)
+    tabs = p.get_by_role('tab')
+    assert tabs.count() == 9 and tabs.nth(2).inner_text() == '程序流程图'
+    for i in range(9):
+        tabs.nth(i).click()
+        name = tabs.nth(i).inner_text()
+        p.locator('.react-flow__node' if i in [0, 3] else 'svg text').first.wait_for(timeout=32000)
+        click(p, '导出图片')
+        for kind in ['PNG', 'SVG', 'Drawio', 'Visio']:
+            with p.expect_download(timeout=20000) as dl:
+                p.get_by_role('button', name=re.compile(kind + '$')).click()
+            file = dl.value.path()
+            if kind == 'PNG':
+                with Image.open(file) as im:
+                    assert ImageChops.invert(im.convert('RGB')).getbbox(), name
+            else:
+                if kind == 'Visio':
+                    with ZipFile(file) as archive:
+                        data = archive.read('visio/pages/page1.xml')
+                else:
+                    data = file.read_bytes()
+                ET.fromstring(data)
+                assert b'NaN' not in data and b'Infinity' not in data, name
+        p.get_by_role('button', name='×', exact=True).last.click()
+        print('PASS browser PNG/SVG/draw.io/Visio', name)
+    assert not errors, errors
+    ctx.close()
+
+
+with sync_playwright() as pw:
+    chromium = pw.chromium.launch()
+    run(chromium)
+    check_downloads(chromium)
+    chromium.close()
+print({'total': len(checks), 'failed': len(failures)})
+raise SystemExit(1 if failures else 0)

@@ -331,14 +331,14 @@ export function makeEntityJson(preset: EntityPreset): string {
 
 /**
  * 员工管理系统 - 总体ER图默认示例
- * 12 个实体（含 1 个虚线分组模块）+ 8 个联系（菱形）
+ * 12 个实体（含 1 个虚线分组模块）+ 9 个联系（菱形）
  * 仅声明实体位置与联系关系，连线/菱形/基数全部由 erRouting 正交寻线引擎自动计算
  */
 export const erSystemJson: string = JSON.stringify({
   nodes: [
     // ===== 左区：管理员分支 =====
     {
-      id: 'ent_notice', type: 'erEntity', label: '通知公告表', x: 80, y: 40,
+      id: 'ent_notice', type: 'erEntity', label: '通知公告表', row: 0, col: 0,
       fields: [
         { name: 'notice_id', type: 'INT', pk: true, comment: '公告编号' },
         { name: 'title', type: 'VARCHAR(100)', comment: '标题' },
@@ -348,7 +348,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_admin', type: 'erEntity', label: '管理员表（users）', x: 80, y: 200,
+      id: 'ent_admin', type: 'erEntity', label: '管理员表（users）', row: 0, col: 1,
       fields: [
         { name: 'admin_id', type: 'INT', pk: true, comment: '管理员编号' },
         { name: 'username', type: 'VARCHAR(50)', comment: '登录账号' },
@@ -359,7 +359,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_meeting', type: 'erEntity', label: '会议记录表', x: 80, y: 360,
+      id: 'ent_meeting', type: 'erEntity', label: '会议记录表', row: 0, col: 2,
       fields: [
         { name: 'meeting_id', type: 'INT', pk: true, comment: '会议编号' },
         { name: 'topic', type: 'VARCHAR(100)', comment: '会议主题' },
@@ -370,7 +370,7 @@ export const erSystemJson: string = JSON.stringify({
     },
     // ===== 中区：部门 / 职位 → 员工主表 =====
     {
-      id: 'ent_dept', type: 'erEntity', label: '部门信息表', x: 440, y: 40,
+      id: 'ent_dept', type: 'erEntity', label: '部门信息表', row: 2, col: 1,
       fields: [
         { name: 'dept_id', type: 'INT', pk: true, comment: '部门编号' },
         { name: 'dept_name', type: 'VARCHAR(50)', comment: '部门名称' },
@@ -379,7 +379,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_position', type: 'erEntity', label: '职位信息表', x: 780, y: 40,
+      id: 'ent_position', type: 'erEntity', label: '职位信息表', row: 1, col: 2,
       fields: [
         { name: 'position_id', type: 'INT', pk: true, comment: '职位编号' },
         { name: 'position_name', type: 'VARCHAR(50)', comment: '职位名称' },
@@ -388,7 +388,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_employee', type: 'erEntity', label: '员工主表（yuangong）', x: 530, y: 250,
+      id: 'ent_employee', type: 'erEntity', label: '员工主表（yuangong）', row: 2, col: 2,
       fields: [
         { name: 'emp_id', type: 'INT', pk: true, comment: '员工编号' },
         { name: 'emp_name', type: 'VARCHAR(30)', comment: '姓名' },
@@ -401,7 +401,7 @@ export const erSystemJson: string = JSON.stringify({
     },
     // ===== 右区：员工主表分支 =====
     {
-      id: 'ent_salary', type: 'erEntity', label: '工资信息表', x: 1020, y: 40,
+      id: 'ent_salary', type: 'erEntity', label: '工资信息表', row: 1, col: 3,
       fields: [
         { name: 'salary_id', type: 'INT', pk: true, comment: '工资编号' },
         { name: 'emp_id', type: 'INT', fk: true, comment: '员工编号' },
@@ -412,7 +412,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_todo', type: 'erEntity', label: '待办事项表', x: 1020, y: 170,
+      id: 'ent_todo', type: 'erEntity', label: '待办事项表', row: 2, col: 3,
       fields: [
         { name: 'todo_id', type: 'INT', pk: true, comment: '待办编号' },
         { name: 'emp_id', type: 'INT', fk: true, comment: '负责人' },
@@ -422,7 +422,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_message', type: 'erEntity', label: '留言板表', x: 1020, y: 300,
+      id: 'ent_message', type: 'erEntity', label: '留言板表', row: 3, col: 3,
       fields: [
         { name: 'msg_id', type: 'INT', pk: true, comment: '留言编号' },
         { name: 'emp_id', type: 'INT', fk: true, comment: '发布人' },
@@ -431,7 +431,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_favorite', type: 'erEntity', label: '收藏记录表', x: 1020, y: 430,
+      id: 'ent_favorite', type: 'erEntity', label: '收藏记录表', row: 3, col: 2,
       fields: [
         { name: 'fav_id', type: 'INT', pk: true, comment: '收藏编号' },
         { name: 'emp_id', type: 'INT', fk: true, comment: '收藏人' },
@@ -442,7 +442,7 @@ export const erSystemJson: string = JSON.stringify({
     },
     // ===== 虚线分组模块 =====
     {
-      id: 'ent_sysconfig', type: 'erEntity', label: '系统配置表', x: 80, y: 560, group: 'Spring Boot 系统鉴权与配置模块',
+      id: 'ent_sysconfig', type: 'erEntity', label: '系统配置表', row: 1, col: 0, group: 'Spring Boot 系统鉴权与配置模块',
       fields: [
         { name: 'config_id', type: 'INT', pk: true, comment: '配置编号' },
         { name: 'config_key', type: 'VARCHAR(50)', comment: '配置项' },
@@ -451,7 +451,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     {
-      id: 'ent_token', type: 'erEntity', label: 'Token表', x: 440, y: 560, group: 'Spring Boot 系统鉴权与配置模块',
+      id: 'ent_token', type: 'erEntity', label: 'Token表', row: 1, col: 1, group: 'Spring Boot 系统鉴权与配置模块',
       fields: [
         { name: 'token_id', type: 'INT', pk: true, comment: '令牌编号' },
         { name: 'admin_id', type: 'INT', fk: true, comment: '所属管理员' },
@@ -461,6 +461,7 @@ export const erSystemJson: string = JSON.stringify({
       ],
     },
     // ===== 联系（仅声明，位置由引擎计算） =====
+    { id: 'dia_issue', type: 'erDiamond', label: '签发' },
     { id: 'dia_publish_notice', type: 'erDiamond', label: '发布' },
     { id: 'dia_organize', type: 'erDiamond', label: '组织' },
     { id: 'dia_belong', type: 'erDiamond', label: '归属' },
@@ -471,6 +472,8 @@ export const erSystemJson: string = JSON.stringify({
     { id: 'dia_favorite', type: 'erDiamond', label: '收藏' },
   ],
   edges: [
+    { id: 'e_ent_admin_dia_issue', source: 'ent_admin', target: 'dia_issue', data: { sourceCard: '1', targetCard: '' } },
+    { id: 'e_dia_issue_ent_token', source: 'dia_issue', target: 'ent_token', data: { sourceCard: '', targetCard: 'N' } },
     // 管理员表 1 —— 发布 —— N 通知公告表
     { id: 'e_ent_admin_dia_publish_notice', source: 'ent_admin', target: 'dia_publish_notice', data: { sourceCard: '1', targetCard: '' } },
     { id: 'e_dia_publish_notice_ent_notice', source: 'dia_publish_notice', target: 'ent_notice', data: { sourceCard: '', targetCard: 'N' } },

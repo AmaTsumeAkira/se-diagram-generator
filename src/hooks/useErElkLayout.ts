@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { compactChenLayout } from '../utils/erCompactLayout'
+import { useEffect, useMemo, useState } from 'react'
 import type { DiagramConfig } from '../types/diagram'
 import { needsErLayout } from '../utils/erPlacement'
 
@@ -7,7 +8,8 @@ type Result = { source: DiagramConfig; config: DiagramConfig; error?: string }
 
 export function useErElkLayout(source: DiagramConfig, enabled: boolean) {
   const [result, setResult] = useState<Result | null>(null)
-  const run = enabled && needsErLayout(source.nodes)
+  const compact = useMemo(() => enabled ? compactChenLayout(source) : undefined, [enabled, source])
+  const run = enabled && !compact && needsErLayout(source.nodes)
   useEffect(() => {
     if (!run || cache.has(source)) return
     let worker: Worker | undefined
@@ -36,5 +38,5 @@ export function useErElkLayout(source: DiagramConfig, enabled: boolean) {
   }, [source, run])
   const current = run && result?.source === source ? result : null
   const cached = run ? cache.get(source) : undefined
-  return { config: cached ?? current?.config ?? source, pending: run && !cached && !current, error: current?.error }
+  return { config: compact ?? cached ?? current?.config ?? source, pending: run && !cached && !current, error: current?.error }
 }

@@ -1,6 +1,7 @@
+import { diamondsByEdge } from './erRelationNormalize'
 import type { DiagramConfig } from '../types/diagram'
 import { estimateEntityWidth } from './erLayout'
-import { hasCenteredAnchors } from './erRouting'
+import { hasOrthogonalAnchors } from './erRouting'
 
 export interface ErLayoutQuality {
   violations: number
@@ -23,6 +24,7 @@ export function measureErLayout(config: DiagramConfig): ErLayoutQuality {
     const h = diamond ? 32 : 44
     return { id: node.id, x: Number(node.data.x) - (diamond ? w / 2 : 0), y: Number(node.data.y) - (diamond ? h / 2 : 0), w, h }
   })
+  const byEdge = diamondsByEdge(config.nodes)
   const byId = new Map(boxes.map((box) => [box.id, box]))
   let violations = 0, crossings = 0, sharedLength = 0, bends = 0, length = 0, shortSegments = 0, crowdedLength = 0
   const segments: { h: boolean; k: number; a: number; b: number; relation: number; step: number }[] = []
@@ -35,14 +37,14 @@ export function measureErLayout(config: DiagramConfig): ErLayoutQuality {
   config.edges.forEach((edge, relation) => {
     const source = byId.get(edge.source), target = byId.get(edge.target)
     const points = edge.data?.line as number[][] | undefined
-    if (!source || !target || !points || !hasCenteredAnchors(points, source, target)) { violations++; return }
+    if (!source || !target || !points || !hasOrthogonalAnchors(points, source, target)) { violations++; return }
     for (const [id, point] of [[edge.source, points[0]], [edge.target, points[points.length - 1]]] as const) {
       const key = `${id}:${point[0]}:${point[1]}`
       ports.set(key, (ports.get(key) || 0) + 1)
     }
     if (edge.source === edge.target && Math.hypot(points[0][0] - points[points.length - 1][0], points[0][1] - points[points.length - 1][1]) < 1) violations++
-    const ownDiamond = `dia_${edge.id.replace(/^e_/, '')}`
-    const diamondBox = byId.get(ownDiamond)
+    const ownDiamond = byEdge.get(edge.id)?.id
+    const diamondBox = ownDiamond ? byId.get(ownDiamond) : undefined
     let previousDirection = ''
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1], b = points[i]

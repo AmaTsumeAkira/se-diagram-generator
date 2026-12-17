@@ -10,12 +10,16 @@
     "preview": "vite preview",
     "api": "tsx api/server.ts",
     "api:selftest": "tsx api/selftest.ts",
-    "test:er-routing": "tsx api/er-routing-regression.ts && tsx api/er-sql-routing-selftest.ts && tsx api/er-elk-regression.ts",
-    "test": "npm run test:editor && npm run test:flowchart && npm run test:er-routing && npm run api:selftest && npm run api:smoke",
-    "test:editor": "tsx api/editor-regression.ts",
+    "test:er-routing": "tsx api/er-routing-regression.ts && tsx api/er-sql-routing-selftest.ts && tsx api/er-elk-regression.ts && tsx api/radial-regression.ts && tsx api/er-orthogonal-export.ts && tsx api/er-orthogonal-regression.ts",
+    "test": "npm run test:editor && npm run test:flowchart && npm run test:er-routing && npm run api:selftest && npm run api:smoke && npm run test:sql && npm run test:exports && npm run test:audit",
+    "test:editor": "tsx api/editor-regression.ts && tsx api/editor-protection-regression.ts",
     "test:flowchart": "tsx api/flowchart-regression.ts && tsx api/flow-steps-regression.ts",
     "api:smoke": "tsx api/smoke.ts",
-    "typecheck:api": "tsc -p tsconfig.api.json"
+    "typecheck:api": "tsc -p tsconfig.api.json",
+    "test:exports": "tsx api/layout-regression.ts && tsx api/unlinked-regression.ts && tsx api/visio-regression.ts",
+    "test:sql": "tsx api/sql-regression.ts",
+    "test:audit": "node --import tsx docs/audit-2026-12-17/engine.mjs",
+    "test:browser": "tsx api/browser-regression.ts"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
@@ -24,7 +28,6 @@
     "@xyflow/react": "^12.10.2",
     "dagre": "^0.8.5",
     "elkjs": "^0.12.0",
-    "html-to-image": "^1.11.13",
     "i18next": "^26.0.8",
     "jszip": "^3.10.1",
     "lucide-react": "^1.14.0",

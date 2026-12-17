@@ -4,6 +4,9 @@ import { parseMermaidActivity } from '../src/utils/mermaidActivity.ts'
 import { needsErLayout } from '../src/utils/erPlacement.ts'
 import { erSystemJson, flowchartSampleJson } from '../src/data/mockData.ts'
 import { erDrawio } from '../src/utils/drawioExport.ts'
+import zh from '../src/i18n/zh.ts'
+import { parseSql, sqlToERConfig } from '../src/utils/sqlParser.ts'
+import { layoutErWithElk } from '../src/utils/erElkLayout.ts'
 import { erScene } from '../src/utils/erScene.ts'
 
 import { parseMermaidClass, parseMermaidSequence, parseMermaidDeployment } from '../src/utils/mermaidUml.ts'
@@ -71,3 +74,27 @@ for (const notation of ['chen', 'entity', 'attribute', 'table'] as const) {
   assert.ok(!xml.includes('NaN'))
 }
 console.log('PASS four editable ER export variants')
+
+const sample = parseDiagram(JSON.stringify(sqlToERConfig(parseSql(zh.editor.sqlExample))))
+const chen = await layoutErWithElk(sample.nodes, sample.edges)
+for (const notation of ['chen', 'entity', 'attribute', 'table'] as const) {
+  const scene = erScene(notation === 'chen' ? chen : sample, notation)
+  const labels = scene.boxes.map(b => b.label)
+  for (const label of ['用户', '订单', '拥有', '1', 'N']) assert.ok(labels.includes(label), notation + label)
+  const [left, right] = scene.boxes.filter(b => b.kind === 'rectangle' && b.h > 30).sort((a,b) => a.x - b.x)
+  const links = scene.paths.filter(path => path.every(p => p.y === path[0].y) &&
+    path[0].x === left.x + left.w && path.at(-1)!.x === right.x)
+  assert.equal(links.length, 1, notation + ' straight relationship')
+  assert.equal(scene.boxes.filter(b => b.kind === 'ellipse').length, notation === 'attribute' ? 4 : 0)
+  if (notation === 'table') {
+    assert.equal(labels.filter(l => l === 'PK').length, 2)
+    assert.equal(labels.filter(l => l === 'FK').length, 1)
+  }
+  const { boxes } = erScene(original.er, notation)
+  assert.ok(boxes.some(b => b.label === '签发'))
+  const group = boxes.find(b => b.dashed && b.kind === 'rectangle')!
+  const inside = boxes.filter(b => b.kind === 'text' && b.x > group.x && b.x < group.x + group.w &&
+    b.y > group.y && b.y < group.y + group.h).map(b => b.label)
+  assert.ok(inside.includes('Token表') && inside.includes('系统配置表') && !inside.includes('会议记录表'), notation)
+}
+console.log('PASS sample SQL alignment, keys and employee groups in four ER views')

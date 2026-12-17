@@ -4,6 +4,9 @@ import JSZip from 'jszip'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
 import { rankOfFlow } from './layout'
+import { textWidth } from './diagramGeometry'
+import { caption, edgeLabel, sequenceScene, umlScene } from './visioScene'
+import type { NodeBox, EdgeLine, Point } from './visioScene'
 
 type VisioFile = { blob: Blob; name: string }
 type DNode = Node<DiagramNodeData>
@@ -126,14 +129,10 @@ function ellipseGeometry(segments = ELLIPSE_SEGMENTS): string {
   return section('Geometry', rows.join(''))
 }
 
-/** 直线：MoveTo/LineTo 用形状局部绝对坐标（原点在包围盒左下角，单位英寸）。 */
-function lineGeometry(x1: number, y1: number, x2: number, y2: number): string {
-  return section('Geometry', [
-    cell('NoFill', 1),
-    cell('NoLine', 0),
-    row('MoveTo', 1, cell('X', x1) + cell('Y', y1)),
-    row('LineTo', 2, cell('X', x2) + cell('Y', y2)),
-  ].join(''))
+// 一个连接器保留完整路径。箭头只在最后一个折点之后绘制。
+function lineGeometry(points: Point[]): string {
+  return section('Geometry', cell('NoFill', 1) + cell('NoLine', 0) +
+    points.map(({ x, y }, i) => row(i ? 'LineTo' : 'MoveTo', i + 1, cell('X', x) + cell('Y', y))).join(''))
 }
 
 /** 菱形（流程图的判断符号）：四点多边形，坐标全是 0~1 的纯数值。 */
@@ -298,23 +297,34 @@ function pageXml(shapes: string[]): string {
 
 // ====== 形状 ======
 
-const NODE_STYLE_CELLS =
-  cell('FillForegnd', '#FFFFFF') + cell('FillPattern', 1) +
-  cell('LineColor', '#000000') + cell('LineWeight', LINE_WEIGHT) + cell('LinePattern', 1) +
-  cell('Rounding', 0)
+const END_ARROW = { open: 3, filled: 4, hollow: 16 }
 
-const LINE_STYLE_CELLS =
-  cell('LineColor', '#000000') + cell('LineWeight', LINE_WEIGHT) + cell('LinePattern', 1)
+function lineStyle(line: EdgeLine): string {
+  return cell('LineColor', line.color || '#000000') + cell('LineWeight', LINE_WEIGHT) +
+    cell('LinePattern', line.dashed ? 2 : 1) + (line.arrow ? cell('EndArrow', END_ARROW[line.arrow]) : '')
+}
 
-const LINE_STYLE_CELLS_DASHED =
-  cell('LineColor', '#808080') + cell('LineWeight', LINE_WEIGHT) + cell('LinePattern', 2)
+function boxStyle(box: NodeBox): string {
+  if (box.kind === 'text') {
+    return cell('LinePattern', 0) + cell('FillPattern', box.halo ? 1 : 0) + cell('FillForegnd', '#FFFFFF') +
+      cell('LeftMargin', 0) + cell('RightMargin', 0) + cell('TopMargin', 0) + cell('BottomMargin', 0)
+  }
+  const fill = box.fill && /^#[a-f0-9]{6}$/i.test(box.fill) ? box.fill : '#FFFFFF'
+  return cell('FillForegnd', fill) + cell('FillPattern', box.fill === 'none' ? 0 : 1) +
+    cell('LineColor', '#000000') + cell('LineWeight', LINE_WEIGHT) + cell('LinePattern', box.dashed ? 2 : 1) +
+    cell('Rounding', (box.rounding || 0) / PX_PER_INCH) + (box.angle ? cell('Angle', box.angle) : '')
+}
 
-/** 文本块 + 字符段（Size 单位英寸：0.1667in = 12pt）。 */
-function textXml(label: string, fontSize = 16): string {
+/** Style 位 4 表示下划线，字段主键和外键虚线可以同时出现。 */
+function textXml({ label, fontSize = 16, underline, bold }: NodeBox): string {
   const t = clean(label)
   if (!t.trim()) return ''
-  return `<Text>${esc(t)}</Text>` +
-    section('Character', `<Row IX="0">${cell('Size', fontSize / PX_PER_INCH)}${cell('Color', '#000000')}${cell('Font', 0)}${cell('HorzAlign', 1)}${cell('VerticalAlign', 1)}</Row>`)
+  const style = (bold ? 1 : 0) | (underline ? 4 : 0)
+  const chars = cell('Size', fontSize / PX_PER_INCH) + cell('Color', '#000000') +
+    cell('Font', 0) + (style ? cell('Style', style) : '')
+  return section('Character', `<Row IX="0">${chars}</Row>`) +
+    section('Paragraph', `<Row IX="0">${cell('HorzAlign', 1)}</Row>`) +
+    `<Text>${esc(t)}</Text>`
 }
 
 function shapeXml(
@@ -325,121 +335,50 @@ function shapeXml(
   width: number,
   height: number,
   geometry: string,
-  text: string,
   styleCells: string,
-  fontSize?: number,
+  box?: NodeBox,
 ): string {
   return `<Shape ID="${id}" NameU="${esc(name)}" Name="${esc(name)}" Type="Shape">` +
     cell('PinX', pinX) + cell('PinY', pinY) + cell('Width', width) + cell('Height', height) +
-    styleCells + geometry + textXml(text, fontSize) +
+    // Pin 使用包围盒中心。显式声明局部原点，避免查看器默认取左下角导致半宽/半高偏移。
+    cell('LocPinX', width / 2) + cell('LocPinY', height / 2) + cell('VerticalAlign', 1) +
+    styleCells + geometry + (box ? textXml(box) : '') +
     `</Shape>`
 }
 
 // ====== 布局 ======
 
-interface NodeBox {
-  id: string
-  label: string
-  x: number
-  y: number
-  w: number
-  h: number
-  ellipse: boolean
-  /**
-   * 流程图专用几何（可选）：capsule=开始/结束胶囊、diamond=判断菱形。
-   * 缺省时沿用椭圆/矩形，既有 8 类图的导出行为完全不变。
-   */
-  kind?: 'capsule' | 'diamond' | 'text'
-  fontSize?: number
-  dashed?: boolean
-}
-
-interface EdgeLine {
-  id: string
-  label: string
-  x1: number
-  y1: number
-  x2: number
-  y2: number
-  dashed?: boolean
-  /** 终点画实心箭头（流程图用；缺省与既有 8 类图一致：无箭头） */
-  arrow?: boolean
-}
-
-const ELLIPSE_TYPES = new Set(['ellipse', 'usecase', 'erAttribute', 'start', 'end', 'decision', 'erDiamond'])
-
 const H_GAP = 60
 const V_GAP = 80
-
-/** 粗略按字符宽度估文本尺寸（CJK 按 1em，ASCII 按 0.6em），和 drawio 导出的口径一致。 */
-function textWidth(s: string, fs = 14): number {
-  let w = 0
-  for (const ch of s) w += ch.charCodeAt(0) > 127 ? fs : fs * 0.6
-  return w
-}
 
 /**
  * 配置里的节点没有 position（编辑器配置只存 id/type/label/业务字段），
  * 所以这里自己算尺寸并做分层布局，否则所有形状会叠在一个点上。
  */
-function measureNode(n: DNode): { w: number; h: number; ellipse: boolean } {
-  const data = (n.data ?? {}) as Record<string, unknown>
-  const type = String(n.type ?? '')
-  const lines = textOf(n).split('\n')
-  const tw = Math.max(0, ...lines.map((l) => textWidth(l)))
-  switch (type) {
-    case 'class':
-    case 'interface':
-    case 'enum': {
-      const attrs = (data.attributes as string[] | undefined) ?? []
-      const methods = (data.methods as string[] | undefined) ?? []
-      const w = Math.max(200, Math.min(420, tw + 40))
-      const h = 26 + Math.max(24, attrs.length * 18 + 8) + Math.max(24, methods.length * 18 + 8)
-      return { w, h: h + 8, ellipse: false }
-    }
+function measureNode(n: DNode) {
+  const tw = Math.max(0, ...textOf(n).split('\n').map(l => textWidth(l, 14)))
+  switch (n.type) {
     case 'actor':
-      return { w: 60, h: 96, ellipse: false }
+      return { w: 60, h: 96 }
     case 'usecase':
-      return { w: Math.max(120, tw + 40), h: 60, ellipse: true }
+      return { w: Math.max(120, tw + 40), h: 60, kind: 'ellipse' as const }
     case 'erEntity':
-      return { w: Math.max(110, Math.min(260, tw + 30)), h: 46, ellipse: false }
+      return { w: Math.max(110, Math.min(260, tw + 30)), h: 46 }
     case 'erDiamond':
-      return { w: Math.max(80, tw + 24), h: 50, ellipse: true }
+      return { w: Math.max(80, tw + 24), h: 50, kind: 'diamond' as const }
     case 'ellipse':
     case 'erAttribute':
-      return { w: Math.max(100, Math.min(240, tw + 30)), h: 48, ellipse: true }
-    case 'start':
-    case 'end':
-      return { w: 32, h: 32, ellipse: true }
-    case 'decision':
-      return { w: Math.max(120, tw + 40), h: 70, ellipse: true }
+      return { w: Math.max(100, Math.min(240, tw + 30)), h: 48, kind: 'ellipse' as const }
     case 'database':
-      return { w: 120, h: 80, ellipse: false }
-    case 'participant':
-      return { w: 130, h: 54, ellipse: false }
+      return { w: 120, h: 80 }
     default:
-      return { w: Math.max(110, Math.min(280, tw + 30)), h: 56, ellipse: false }
+      return { w: Math.max(110, Math.min(280, tw + 30)), h: 56 }
   }
 }
 
-/**
- * 形状显示文本：类/接口/枚举把成员也写进去（VSDX 的 <Text> 支持换行，
- * 实测 LibreOffice 会把换行渲染成多行），避免导出后成员信息丢失。
- */
 function textOf(n: DNode): string {
-  const data = (n.data ?? {}) as Record<string, unknown>
-  const type = String(n.type ?? '')
-  const label = String(data.label ?? '')
-  if (type === 'class' || type === 'interface' || type === 'enum') {
-    const stereotype =
-      (typeof data.stereotype === 'string' && data.stereotype) ||
-      (type === 'interface' ? 'interface' : type === 'enum' ? 'enumeration' : '')
-    const head = stereotype ? `\u00ab${stereotype}\u00bb\n${label}` : label
-    const attrs = ((data.attributes as string[] | undefined) ?? []).filter(Boolean)
-    const methods = ((data.methods as string[] | undefined) ?? []).filter(Boolean)
-    return [head, ...attrs, ...methods].join('\n')
-  }
-  const tech = typeof data.technology === 'string' ? data.technology : ''
+  const label = String(n.data?.label ?? '')
+  const tech = n.data?.technology
   return tech ? `${label}\n${tech}` : label
 }
 
@@ -503,7 +442,7 @@ function layoutNodes(nodes: DNode[], edges: Edge[]): NodeBox[] {
     else rows.set(r, [n])
   })
 
-  const sizes = new Map<string, { w: number; h: number; ellipse: boolean }>()
+  const sizes = new Map<string, ReturnType<typeof measureNode>>()
   nodes.forEach((n) => sizes.set(n.id, measureNode(n)))
 
   const rowIds = [...rows.keys()].sort((a, b) => a - b)
@@ -534,7 +473,7 @@ function layoutNodes(nodes: DNode[], edges: Edge[]): NodeBox[] {
     const rowH = Math.max(DEFAULT_NODE_H, ...list.map((n) => sizes.get(n.id)?.h ?? DEFAULT_NODE_H))
     let x = (maxRowW - rowWidth(list)) / 2
     list.forEach((n) => {
-      const s = sizes.get(n.id) ?? { w: DEFAULT_NODE_W, h: DEFAULT_NODE_H, ellipse: false }
+      const s = sizes.get(n.id) ?? { w: DEFAULT_NODE_W, h: DEFAULT_NODE_H }
       boxes.push({
         id: n.id,
         label: textOf(n),
@@ -542,7 +481,7 @@ function layoutNodes(nodes: DNode[], edges: Edge[]): NodeBox[] {
         y: y + (rowH - s.h) / 2,
         w: Math.max(20, s.w),
         h: Math.max(12, s.h),
-        ellipse: s.ellipse || ELLIPSE_TYPES.has(String(n.type ?? '')),
+        kind: s.kind,
       })
       x += s.w + H_GAP
     })
@@ -554,20 +493,7 @@ function layoutNodes(nodes: DNode[], edges: Edge[]): NodeBox[] {
   return nodes.map((n) => byId.get(n.id)!).filter(Boolean)
 }
 
-function edgeLabel(e: Edge): string {
-  const top = (e as { label?: string }).label
-  const inData = (e.data as { label?: string } | undefined)?.label
-  return String(top || inData || '')
-}
-
-// ====== 导出函数 ======
-
-/**
- * 画布像素盒子 + 连线 → .vsdx 并触发下载（页面尺寸、坐标换算、OPC 打包的唯一实现）。
- *
- * 从 exportToVisio 里原样抽出来，供流程图复用：流程图的节点几何多了胶囊/菱形两态，
- * 但页面尺寸、Y 轴翻转、部件清单这些必须是同一份，避免两处实现走偏。
- */
+// 所有布局共用相同的页面尺寸、坐标换算和 OPC 打包。
 async function emitVisio(
   boxes: NodeBox[],
   lines: EdgeLine[],
@@ -589,10 +515,7 @@ async function emitVisio(
     grow(b.x, b.y)
     grow(b.x + b.w, b.y + b.h)
   })
-  lines.forEach((l) => {
-    grow(l.x1, l.y1)
-    grow(l.x2, l.y2)
-  })
+  lines.forEach(l => l.points.forEach(p => grow(p.x, p.y)))
   if (!Number.isFinite(minX)) {
     minX = 0
     minY = 0
@@ -613,25 +536,20 @@ async function emitVisio(
 
   // 先画连线（后画的节点覆盖线头，避免线穿进框里）
   lines.forEach((l) => {
-    const x1 = vx(l.x1)
-    const y1 = vy(l.y1)
-    const x2 = vx(l.x2)
-    const y2 = vy(l.y2)
-    const left = Math.min(x1, x2)
-    const bottom = Math.min(y1, y2)
-    const w = Math.abs(x2 - x1)
-    const h = Math.abs(y2 - y1)
+    const points = l.points.map(p => ({ x: vx(p.x), y: vy(p.y) }))
+    const xs = points.map(p => p.x), ys = points.map(p => p.y)
+    const left = Math.min(...xs), bottom = Math.min(...ys)
+    const w = Math.max(...xs) - left, h = Math.max(...ys) - bottom
     shapes.push(
       shapeXml(
         shapeId++,
         `Connector${l.id}`,
-        (x1 + x2) / 2,
-        (y1 + y2) / 2,
+        left + w / 2,
+        bottom + h / 2,
         w,
         h,
-        lineGeometry(x1 - left, y1 - bottom, x2 - left, y2 - bottom),
-        l.label,
-        l.dashed ? LINE_STYLE_CELLS_DASHED : l.arrow ? LINE_STYLE_CELLS_ARROW : LINE_STYLE_CELLS,
+        lineGeometry(points.map(p => ({ x: p.x - left, y: p.y - bottom }))),
+        lineStyle(l),
       ),
     )
   })
@@ -650,14 +568,11 @@ async function emitVisio(
           ? capsuleGeometry(b.h / 2 / Math.max(1, b.w))
           : b.kind === 'diamond'
             ? diamondGeometry()
-            : b.ellipse
+            : b.kind === 'ellipse'
               ? ellipseGeometry()
               : rectGeometry(),
-        b.label,
-        b.kind === 'text' ? cell('LinePattern', 0) + cell('FillPattern', 0) +
-          cell('LeftMargin', 0) + cell('RightMargin', 0) + cell('TopMargin', 0) + cell('BottomMargin', 0)
-          : b.dashed ? LINE_STYLE_CELLS_DASHED + cell('FillPattern', 0) : NODE_STYLE_CELLS,
-        b.fontSize,
+        boxStyle(b),
+        b,
       ),
     )
   })
@@ -689,81 +604,36 @@ export async function exportToVisio(
   diagramName: string,
   filename: string,
 ): Promise<VisioFile> {
-  // 时序图不是层级图：参与者并排一行，消息按先后画成水平线，生命线用虚线垂下
-  const isSequence = nodes.length > 0 && nodes.every((n) => String(n.type ?? '') === 'participant')
-
-  let boxes: NodeBox[]
-  const lines: EdgeLine[] = []
-
-  if (isSequence) {
-    const sizes = nodes.map((n) => measureNode(n))
-    const colW = Math.max(140, ...sizes.map((s) => s.w)) + 80
-    boxes = nodes.map((n, i) => {
-      const s = sizes[i]
-      return {
-        id: n.id,
-        label: textOf(n),
-        x: i * colW + (colW - s.w) / 2,
-        y: 0,
-        w: Math.max(20, s.w),
-        h: Math.max(12, s.h),
-        ellipse: s.ellipse,
-      }
-    })
-    const byId = new Map(boxes.map((b) => [b.id, b]))
-    const headerH = Math.max(DEFAULT_NODE_H, ...sizes.map((s) => s.h))
-    const msgTop = headerH + 60
-    const msgGap = 60
-    const bottom = msgTop + Math.max(1, edges.length) * msgGap + 30
-    boxes.forEach((b) => {
-      lines.push({ id: `life-${b.id}`, label: '', x1: b.x + b.w / 2, y1: b.y + b.h, x2: b.x + b.w / 2, y2: bottom, dashed: true })
-    })
-    edges.forEach((e, i) => {
-      const src = byId.get(e.source)
-      const tgt = byId.get(e.target)
-      if (!src || !tgt) return
-      const y = msgTop + i * msgGap
-      const x = src.x + src.w / 2
-      if (src === tgt) {
-        lines.push({ id: `m${i}a`, label: edgeLabel(e), x1: x, y1: y, x2: x + 54, y2: y })
-        lines.push({ id: `m${i}b`, label: '', x1: x + 54, y1: y, x2: x + 54, y2: y + 26 })
-        lines.push({ id: `m${i}c`, label: '', x1: x + 54, y1: y + 26, x2: x, y2: y + 26, arrow: true })
-      } else {
-        lines.push({ id: `m${i}`, label: edgeLabel(e), x1: x, y1: y, x2: tgt.x + tgt.w / 2, y2: y, arrow: true })
-      }
-    })
-  } else {
-    boxes = layoutNodes(nodes, edges)
-    const byId = new Map(boxes.map((b) => [b.id, b]))
-    edges.forEach((e, i) => {
-      const src = byId.get(e.source)
-      const tgt = byId.get(e.target)
-      if (!src || !tgt) return
-      lines.push({
-        id: `e${i}`,
-        label: edgeLabel(e),
-        x1: src.x + src.w / 2,
-        y1: src.y + src.h / 2,
-        x2: tgt.x + tgt.w / 2,
-        y2: tgt.y + tgt.h / 2,
-      })
-    })
+  if (nodes.length && nodes.every(n => n.type === 'participant' || n.type === 'activation')) {
+    const { boxes, lines } = sequenceScene(nodes, edges)
+    return emitVisio(boxes, lines, diagramName, filename)
   }
-
-  return emitVisio(boxes, lines, diagramName || 'Page-1', filename)
+  if (nodes.length && nodes.every(n => ['class', 'interface', 'enum'].includes(n.type || ''))) {
+    const { boxes, lines } = umlScene('class', nodes, edges)
+    return emitVisio(boxes, lines, diagramName, filename)
+  }
+  if (nodes.length && nodes.every(n => ['start', 'end', 'action', 'decision', 'fork', 'join'].includes(n.type || ''))) {
+    const { boxes, lines } = umlScene('activity', nodes, edges)
+    return emitVisio(boxes, lines, diagramName, filename)
+  }
+  const boxes = layoutNodes(nodes, edges)
+  const lines: EdgeLine[] = []
+  const byId = new Map(boxes.map((b) => [b.id, b]))
+  edges.forEach((e, i) => {
+    const src = byId.get(e.source), tgt = byId.get(e.target)
+    if (!src || !tgt) return
+    const a = { x: src.x + src.w / 2, y: src.y + src.h / 2 }
+    const b = { x: tgt.x + tgt.w / 2, y: tgt.y + tgt.h / 2 }
+    lines.push({ id: `e${i}`, points: [a, b] })
+    const label = edgeLabel(e)
+    if (label) boxes.push(caption(`label${i}`, label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 14))
+  })
+  return emitVisio(boxes, lines, diagramName, filename)
 }
-
-// ====== 程序流程图 ======
-
-/** 流程图连线样式：在基础线样式上补一个实心终点箭头（仅流程图使用，不影响其它图）。 */
-const LINE_STYLE_CELLS_ARROW = LINE_STYLE_CELLS + cell('EndArrow', 4)
 
 /**
  * 程序流程图 → .vsdx。
  *
- * 不复用 exportToVisio 的默认形状表：那张表里 decision 走的是椭圆、start/end 是 32×32 的
- * 圆点（文字装不下），而流程图需要「判断=菱形、开始/结束=胶囊」。所以这里自己算盒子，
- * 再交给同一份 emitVisio 打包（页面尺寸 / Y 轴翻转 / OPC 部件清单完全共用）。
  * 布局用与 drawio 相同的 rankOfFlow：从 start 出发分层、自顶向下、层内居中。
  */
 export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
@@ -773,7 +643,7 @@ export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<Vis
 
   const sizeOf = (n: DNode) => {
     const label = String(n.data?.label ?? '')
-    const tw = textWidth(label)
+    const tw = textWidth(label, 14)
     switch (String(n.type ?? '')) {
       case 'start':
       case 'end':
@@ -825,17 +695,16 @@ export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<Vis
         y: info.y + (info.h - s.h) / 2,
         w: s.w,
         h: s.h,
-        ellipse: false,
         kind: s.kind,
       })
       x += s.w + H_GAP
     })
   }
 
-  // 正交折线：向下走时「底出 → 中间横线 → 顶入」，条件文字挂在中间横线上（不会被竖线压扁）；
-  // 回边 / 同层分支按左右侧出侧入。
+  // 正向连线先向下走，回边在节点外侧单独分配通道，避免反穿判断框。
   const boxById = new Map(boxes.map((b) => [b.id, b]))
   const lines: EdgeLine[] = []
+  let returnLane = maxRowW + 36
   edges.forEach((e, i) => {
     const s = boxById.get(e.source)
     const t = boxById.get(e.target)
@@ -845,21 +714,33 @@ export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<Vis
     const tcx = t.x + t.w / 2
     const scy = s.y + s.h / 2
     const tcy = t.y + t.h / 2
+    let points: Point[]
     if (tcy > scy + 1) {
-      const y1 = s.y + s.h
-      const y2 = t.y
-      if (Math.abs(tcx - scx) < 1) {
-        lines.push({ id: `e${i}`, arrow: true, label, x1: scx, y1, x2: scx, y2 })
+      const a = { x: scx, y: s.y + s.h }, b = { x: tcx, y: t.y }
+      const y = (a.y + b.y) / 2
+      points = Math.abs(tcx - scx) < 1 ? [a, b] : [a, { x: scx, y }, { x: tcx, y }, b]
+    } else if (tcy < scy - 1 || s === t) {
+      const x = returnLane
+      const start = { x: s.x + s.w, y: scy }
+      const end = { x: t.x + t.w, y: tcy }
+      if (s === t) {
+        const y = t.y - 28
+        points = [start, { x, y: scy }, { x, y }, { x: tcx, y }, { x: tcx, y: t.y }]
       } else {
-        const midY = (y1 + y2) / 2
-        lines.push({ id: `e${i}a`, label: '', x1: scx, y1, x2: scx, y2: midY })
-        lines.push({ id: `e${i}b`, label, x1: scx, y1: midY, x2: tcx, y2: midY })
-        lines.push({ id: `e${i}c`, label: '', arrow: true, x1: tcx, y1: midY, x2: tcx, y2 })
+        points = [start, { x, y: scy }, { x, y: tcy }, end]
       }
-    } else if (tcx >= scx) {
-      lines.push({ id: `e${i}`, arrow: true, label, x1: s.x + s.w, y1: scy, x2: t.x, y2: tcy })
+      if (label) boxes.push(caption(`branch${i}`, label, (start.x + x) / 2, scy - 14))
+      returnLane += 32
     } else {
-      lines.push({ id: `e${i}`, arrow: true, label, x1: s.x, y1: scy, x2: t.x + t.w, y2: tcy })
+      const right = tcx >= scx
+      points = [{ x: right ? s.x + s.w : s.x, y: scy }, { x: right ? t.x : t.x + t.w, y: tcy }]
+    }
+    lines.push({ id: `e${i}`, points, arrow: 'filled' })
+    if (label && tcy >= scy - 1 && s !== t) {
+      const a = points[0], b = points.at(-1)!
+      const text = caption(`branch${i}`, label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 14)
+      if (Math.abs(a.x - b.x) < 1) text.x = a.x + 5
+      boxes.push(text)
     }
   })
 
@@ -882,16 +763,8 @@ export async function entityVisio(nodes: DNode[], edges: Edge[]): Promise<VisioF
 
 export async function erVisio(nodes: DNode[], edges: Edge[], notation: ERNotation = 'chen'): Promise<VisioFile> {
   const scene = erScene({ nodes, edges }, notation)
-  const boxes: NodeBox[] = scene.boxes.map((box, i) => ({
-    ...box, id: String(i), ellipse: box.kind === 'ellipse',
-    kind: box.kind === 'diamond' || box.kind === 'text' ? box.kind : undefined,
-  }))
-  const lines: EdgeLine[] = []
-  for (const path of scene.paths) {
-    path.slice(1).forEach((point, i) => {
-      lines.push({ id: String(lines.length), label: '', x1: path[i].x, y1: path[i].y, x2: point.x, y2: point.y })
-    })
-  }
+  const boxes = scene.boxes.map((box, i) => ({ ...box, id: String(i) }))
+  const lines = scene.paths.map((points, i) => ({ id: String(i), points }))
   return emitVisio(boxes, lines, '总体ER图', '总体ER图')
 }
 

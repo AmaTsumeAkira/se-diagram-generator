@@ -18,7 +18,8 @@ export function getApiUrl(): string {
   try {
     return localStorage.getItem(API_URL_LS_KEY) || DEFAULT_API_URL
   } catch {
-    return DEFAULT_API_URL
+    // Never switch to the default provider if a custom setting cannot be read.
+    return ''
   }
 }
 
@@ -37,4 +38,21 @@ export function getAiThinking(): boolean {
   } catch {
     return true
   }
+}
+
+// A local-only choice must survive changing tabs and reloading the app.
+const LOCAL_SQL_KEY = 'diagram-sql-local-only'
+
+export function isAiSqlEnabled(): boolean {
+  try {
+    return !!getApiKey() && localStorage.getItem(LOCAL_SQL_KEY) !== 'true'
+  } catch {
+    return false
+  }
+}
+
+export function saveAiSqlEnabled(enabled: boolean) {
+  try {
+    localStorage.setItem(LOCAL_SQL_KEY, String(!enabled))
+  } catch { /* The in-memory preference still applies for this session. */ }
 }

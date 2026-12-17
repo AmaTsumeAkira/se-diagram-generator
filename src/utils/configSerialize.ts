@@ -70,6 +70,11 @@ export const TAB_KEYS: DiagramType[] = [
   'usecase', 'structure', 'flowchart', 'entity', 'er', 'sequence', 'class', 'activity', 'deployment',
 ]
 
+const EDGE_TEXT_FIELDS = [
+  'guard', 'sourceMultiplicity', 'targetMultiplicity', 'relationType', 'messageType',
+  'sourceRole', 'targetRole', 'sourceCard', 'targetCard',
+]
+
 /** 单张图的平面 JSON → 运行时配置 */
 export function parseDiagram(text: string): ConfigLike {
   const data = JSON.parse(text)
@@ -88,7 +93,7 @@ export function parseDiagram(text: string): ConfigLike {
     id: String(e.id ?? `edge_${i}`),
     source: String(e.source),
     target: String(e.target),
-    data: { ...Object.fromEntries(['sourceCard', 'targetCard', 'sourceRole', 'targetRole'].filter((key) => e[key] !== undefined).map((key) => [key, e[key]])), ...e.data },
+    data: { ...Object.fromEntries(EDGE_TEXT_FIELDS.filter((key) => e[key] !== undefined).map((key) => [key, e[key]])), ...e.data },
     ...(e.label ? { label: String(e.label) } : {}),
   }))
   return { nodes, edges }
@@ -134,11 +139,17 @@ function validDiagram(value: unknown, key: DiagramType) {
     if (edge.label !== undefined && typeof edge.label !== 'string') return false
     if (edge.data !== undefined && !record(edge.data)) return false
     for (const data of [edge, edge.data]) {
-      if (record(data) && ['label', 'guard', 'sourceRole', 'targetRole', 'sourceCard', 'targetCard']
+      if (record(data) && ['label', ...EDGE_TEXT_FIELDS]
         .some(k => data[k] !== undefined && typeof data[k] !== 'string')) return false
     }
     if (record(edge.data) && edge.data.line !== undefined && (!Array.isArray(edge.data.line) ||
         edge.data.line.some(p => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)))) return false
+    if (record(edge.data)) {
+      for (const key of ['sourceCardAt', 'targetCardAt']) {
+        const point = edge.data[key]
+        if (point !== undefined && (!record(point) || !Number.isFinite(point.x) || !Number.isFinite(point.y))) return false
+      }
+    }
     const id = edge.id ?? `edge_${index}`
     if (!validId(id) || edgeIds.has(String(id))) return false
     edgeIds.add(String(id))
