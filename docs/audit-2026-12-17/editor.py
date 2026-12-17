@@ -58,7 +58,7 @@ def png_width(p, name):
         p.get_by_role('button', name=re.compile('PNG$')).click()
     path = OUT / (name + '.png')
     dl.value.save_as(path)
-    p.get_by_role('button', name='×', exact=True).last.click()
+    p.get_by_role('dialog').get_by_role('button', name='关闭', exact=True).click()
     with Image.open(path) as im:
         box = ImageChops.invert(im.convert('RGB')).getbbox()
     return box[2] - box[0] if box else 0
@@ -174,6 +174,46 @@ def run(browser):
         ctx.close()
 
 
+def check_workspace(browser):
+    ctx = new_session(browser)
+    p = page(ctx)
+    p.locator('.react-flow__node').first.wait_for()
+    click(p, '折叠 管理员')
+    click(p, '展开 管理员')
+    draft = p.get_by_role('textbox', name='角色', exact=True).first
+    draft.fill('未提交角色')
+    click(p, '收起编辑面板')
+    click(p, '专注模式')
+    assert not p.get_by_role('tablist').is_visible()
+    p.keyboard.press('Escape')
+    click(p, '编辑图表')
+    assert draft.input_value() == '未提交角色'
+    click(p, '画布网格')
+    assert p.locator('.workspace-canvas').get_attribute('data-grid') == 'false'
+    click(p, '画布网格')
+    click(p, '联系作者')
+    p.get_by_role('dialog').get_by_role('img').wait_for()
+    p.keyboard.press('Escape')
+    p.set_viewport_size({'width': 390, 'height': 844})
+    click(p, '编辑图表')
+    click(p, '应用修改')
+    p.locator('.react-flow__node').filter(has_text='未提交角色').wait_for()
+    assert not p.locator('#editor').is_visible()
+    tab(p, '总体ER图')
+    click(p, '编辑图表')
+    p.locator('textarea').first.fill('CREATE TABLE t (id INT PRIMARY KEY);')
+    click(p, '查看图表')
+    click(p, '编辑图表')
+    assert p.locator('textarea').first.input_value().startswith('CREATE TABLE t')
+    assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
+    click(p, '查看图表')
+    tab(p, '部署图')
+    p.get_by_test_id('canvas-controls').wait_for()
+    check('workspace', p.get_by_role('tab', selected=True).inner_text() == '部署图',
+          'focus mode, grid, preserved drafts, mobile editor and tab navigation')
+    ctx.close()
+
+
 def check_downloads(browser):
     ctx = new_session(browser)
     p = page(ctx)
@@ -202,7 +242,7 @@ def check_downloads(browser):
                     data = file.read_bytes()
                 ET.fromstring(data)
                 assert b'NaN' not in data and b'Infinity' not in data, name
-        p.get_by_role('button', name='×', exact=True).last.click()
+        p.get_by_role('dialog').get_by_role('button', name='关闭', exact=True).click()
         print('PASS browser PNG/SVG/draw.io/Visio', name)
     assert not errors, errors
     ctx.close()
@@ -211,6 +251,7 @@ def check_downloads(browser):
 with sync_playwright() as pw:
     chromium = pw.chromium.launch()
     run(chromium)
+    check_workspace(chromium)
     check_downloads(chromium)
     chromium.close()
 print({'total': len(checks), 'failed': len(failures)})

@@ -1,33 +1,29 @@
 @import "tailwindcss";
+@import "./workspace.css";
+@import "./editor.css";
 
-body {
-  margin: 0;
-  font-family: system-ui, -apple-system, sans-serif;
+:root {
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eeefff;
+  --ink: #1b2338;
+  --muted: #657088;
+  --line: #e2e6ef;
+  --floating: 0 2px 5px #26356908, 0 4px 14px #24305508;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--ink);
+  background: white;
+  -webkit-font-smoothing: antialiased;
 }
 
-#root {
-  width: 100%;
-  height: 100vh;
+body { margin: 0; }
+#root { height: 100vh; height: 100dvh; }
+button:not(:disabled), summary { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+:where(button, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, summary {
+  transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s;
 }
-
-/* 右下角推广二维码弹窗的入场动画 */
-@keyframes promo-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.promo-pop {
-  animation: promo-pop-in 0.22s ease-out;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .promo-pop {
-    animation: none;
-  }
+  button, summary { transition: none; }
 }

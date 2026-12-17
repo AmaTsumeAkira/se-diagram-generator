@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AlertCircle, Boxes, Download, FileCode2, ImageDown, Images, LoaderCircle, MousePointer2, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
+import ModalFrame from './ModalFrame'
 import { svgToPng } from '../../utils/browserPng'
 import { buildExportGroups } from '../../utils/exportGroups'
 import { buildSvg, buildDrawio, buildVisio } from '../../utils/exportDiagram'
@@ -15,7 +17,12 @@ interface Props {
 }
 
 export default function ExportModal({ active, config, erNotation = 'chen', onClose }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const en = i18n.language.startsWith('en')
+  const [zoomed, setZoomed] = useState(false)
+  const [dimensions, setDimensions] = useState('')
+  const [exportError, setExportError] = useState(false)
+  const [makingVisio, setMakingVisio] = useState(false)
   // 仅用例图/实体属性图支持按角色/实体分图导出
   const splitSupported = active === 'usecase' || active === 'entity'
   const [fullUrl, setFullUrl] = useState('')
@@ -57,96 +64,121 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
     return () => controller.abort()
   }, [active, config.nodes, config.edges, erNotation, t])
 
-  const dl = (url: string, name: string, ext = 'png') => {
-    const a = document.createElement('a'); a.download = `${name}.${ext}`; a.href = url; a.click()
+  const download = (url: string, name: string, ext = 'png') => {
+    const anchor = document.createElement('a')
+    anchor.download = `${name}.${ext}`
+    anchor.href = url
+    anchor.click()
   }
 
-  const handleSvg = () => {
-    const svg = buildSvg(active, config.nodes, config.edges, erNotation)
-    if (!svg) return
-    const blob = new Blob([svg], { type: 'image/svg+xml' })
+  const downloadBlob = (blob: Blob, name: string, ext: string) => {
     const url = URL.createObjectURL(blob)
-    dl(url, `diagram-${active}`, 'svg')
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    download(url, name, ext)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  const handleDrawio = () => {
-    const xml = buildDrawio(active, config.nodes, config.edges, erNotation)
-    if (!xml) return
-    const blob = new Blob([xml], { type: 'application/xml' })
-    const url = URL.createObjectURL(blob)
-    dl(url, `diagram-${active}`, 'drawio')
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-
-  const handleVisio = async () => {
+  const downloadEditable = async (format: 'svg' | 'drawio' | 'vsdx') => {
+    setExportError(false)
     try {
-      const { blob, name } = await buildVisio(active, config.nodes, config.edges, erNotation)
-      const url = URL.createObjectURL(blob)
-      dl(url, name.slice(0, -5), 'vsdx')
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch (err) {
-      console.error('Visio export failed:', err)
+      if (format === 'vsdx') {
+        setMakingVisio(true)
+        const { blob, name } = await buildVisio(active, config.nodes, config.edges, erNotation)
+        downloadBlob(blob, name.slice(0, -5), format)
+      } else {
+        const render = format === 'svg' ? buildSvg : buildDrawio
+        const text = render(active, config.nodes, config.edges, erNotation)
+        if (!text) throw new Error('Empty diagram')
+        const type = format === 'svg' ? 'image/svg+xml' : 'application/xml'
+        downloadBlob(new Blob([text], { type }), `diagram-${active}`, format)
+      }
+    } catch {
+      setExportError(true)
+    } finally {
+      if (format === 'vsdx') setMakingVisio(false)
     }
   }
 
-  const splitCols = Math.ceil(Math.sqrt(splitUrls.length))
+  const splitName = (i: number) => splitLabels[i] || `${t('export.splitLabel')}${i + 1}`
+  const downloadSplit = () => {
+    splitUrls.forEach((url, i) => window.setTimeout(() => download(url, splitName(i)), i * 200))
+  }
+  const zoomLabel = zoomed ? (en ? 'Fit to view' : '适应窗口') : (en ? 'Actual size' : '实际大小')
+  const ZoomIcon = zoomed ? ZoomOut : ZoomIn
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
-      <div className="bg-white rounded-lg shadow-xl w-[96vw] max-w-[1400px] max-h-[94vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-200">
-          <div className="flex items-center gap-3">
-            <h3 className="text-sm font-semibold">{t('export.exportImage')}</h3>
-            <button onClick={() => dl(fullUrl, `${t('export.fullLabel')}-${active}`)} disabled={!fullUrl}
-              className="px-3 py-1 text-xs bg-black text-white rounded hover:bg-gray-800 disabled:opacity-30">{t('export.fullExport')} PNG</button>
-            <button onClick={handleSvg}
-              className="px-3 py-1 text-xs border border-black rounded hover:bg-gray-50">{t('export.fullExport')} SVG</button>
-            <button onClick={handleDrawio}
-              className="px-3 py-1 text-xs border border-black rounded hover:bg-gray-50">{t('export.fullExport')} Drawio</button>
-            <button onClick={handleVisio}
-              className="px-3 py-1 text-xs border border-black rounded hover:bg-gray-50">{t('export.fullExport')} Visio</button>
-            {splitSupported && <button onClick={() => splitUrls.forEach((url, i) => setTimeout(() => dl(url, `${splitLabels[i] || `${t('export.splitLabel')}${i + 1}`}`), i * 200))}
-              disabled={splitUrls.length === 0}
-              className="px-3 py-1 text-xs border border-black rounded hover:bg-gray-50 disabled:opacity-30">{t('export.splitExport')} ({splitUrls.length})</button>}
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4">
-          {previewFailed && <p role="alert">{t('export.previewFailed')}</p>}
-          {loading && <div className="text-center text-sm text-gray-400 py-8">{t('export.generating')}</div>}
-
-          {!loading && (
-            <div className="flex gap-4">
-              {/* 左：全图 */}
-              <div className={splitSupported ? 'flex-[2] min-w-0' : 'w-full'}>
-                <p className="text-xs text-gray-500 mb-2 text-center font-medium">{t('export.fullLabel')}</p>
-                {fullUrl && <img src={fullUrl} alt={t('export.fullLabel')} className="w-full border border-gray-200 rounded" />}
-              </div>
-
-              {splitSupported && <div className="w-px bg-gray-200 shrink-0" />}
-
-              {/* 右：分图网格 */}
-              {splitSupported && <div className="flex-[3] min-w-0">
-                <p className="text-xs text-gray-500 mb-2 text-center font-medium">{t('export.splitLabel')} ({splitUrls.length})</p>
-                <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${splitCols}, 1fr)` }}>
-                  {splitUrls.map((url, i) => (
-                    <div key={i}>
-                      <img src={url} alt={splitLabels[i]} className="w-full border border-gray-200 rounded" />
-                      <p className="text-[10px] text-gray-400 mt-0.5 text-center">{splitLabels[i]}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>}
+    <ModalFrame title={t('export.exportImage')} icon={ImageDown} subtitle={t(`app.${active}`)}
+      onClose={onClose} width={1120} className="dm-export" bodyClassName="dm-export-preview" footer={
+        <>
+          <button className="dm-button" onClick={() => downloadEditable('svg')} aria-label={`${t('export.fullExport')} SVG`}>
+            <FileCode2 size={16} aria-hidden />SVG
+          </button>
+          <button className="dm-button" onClick={() => downloadEditable('drawio')} aria-label={`${t('export.fullExport')} Drawio`}>
+            <Waypoints size={16} aria-hidden />Drawio
+          </button>
+          <button className="dm-button" onClick={() => downloadEditable('vsdx')} disabled={makingVisio}
+            aria-label={`${t('export.fullExport')} Visio`}>
+            {makingVisio ? <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden />
+              : <Boxes size={16} aria-hidden />}Visio
+          </button>
+          <button className="dm-button dm-primary" onClick={() => download(fullUrl, `${t('export.fullLabel')}-${active}`)}
+            disabled={!fullUrl} aria-label={`${t('export.fullExport')} PNG`}>
+            <Download size={16} aria-hidden /><span><span className="dm-download-label">{t('export.fullExport')} </span>PNG</span>
+          </button>
+        </>
+      }>
+      {exportError && <p role="alert" className="mb-3 text-sm text-red-700">
+        {en ? 'Export failed. Please try again.' : '导出失败，请重试。'}
+      </p>}
+      {loading && <div className="dm-preview-status" role="status">
+        <LoaderCircle size={20} className="motion-safe:animate-spin text-indigo-600" aria-hidden />
+        {t('export.generating')}
+      </div>}
+      {previewFailed && <div role="alert" className="dm-preview-status">
+        <AlertCircle size={18} className="text-amber-600" aria-hidden />{t('export.previewFailed')}
+      </div>}
+      {fullUrl && <>
+        <div className={splitSupported ? 'dm-preview-split' : undefined}>
+          <section className="min-w-0">
+            <div className="dm-preview-heading">
+              <h3 className="dm-label">{t('export.fullLabel')}</h3>
+              <span className="dm-caption">{dimensions}</span>
+              <button className="dm-text-button ml-auto" onClick={() => setZoomed(!zoomed)} aria-pressed={zoomed}>
+                <ZoomIcon size={15} aria-hidden />{zoomLabel}
+              </button>
             </div>
-          )}
-
-          <div className="bg-blue-50 border border-blue-200 text-blue-700 text-xs px-3 py-2 rounded mt-4 text-center">
-            {t('export.copyHint')}
-          </div>
+            <div className={`dm-preview-stage${zoomed ? ' is-zoomed' : ''}`}>
+              <img src={fullUrl} alt={t('export.fullLabel')} title={zoomLabel} onClick={() => setZoomed(!zoomed)}
+                onLoad={({ currentTarget }) => setDimensions(`${currentTarget.naturalWidth} × ${currentTarget.naturalHeight} px`)} />
+            </div>
+          </section>
+          {splitSupported && <section className="min-w-0">
+            <div className="dm-preview-heading">
+              <h3 className="dm-label">{t('export.splitLabel')} ({splitUrls.length})</h3>
+              <button className="dm-text-button ml-auto" onClick={downloadSplit} disabled={!splitUrls.length}>
+                <Images size={15} aria-hidden />{t('export.splitExport')} ({splitUrls.length})
+              </button>
+            </div>
+            <div className="dm-preview-parts">
+              {splitUrls.map((url, i) => (
+                <figure key={i}>
+                  <img src={url} alt={splitName(i)} />
+                  <figcaption>
+                    <span className="truncate" title={splitName(i)}>{splitName(i)}</span>
+                    <button className="dm-icon-button" onClick={() => download(url, splitName(i))}
+                      title={`${t('export.splitExport')} · ${splitName(i)}`}>
+                      <Download size={15} aria-hidden />
+                    </button>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>}
         </div>
-      </div>
-    </div>
+        <p className="dm-caption mt-4 flex items-start gap-2">
+          <MousePointer2 size={14} className="mt-0.5 shrink-0" aria-hidden />
+          {t('export.copyHint')}
+        </p>
+      </>}
+    </ModalFrame>
   )
 }

@@ -1,107 +1,121 @@
-import { API_KEY_LS_KEY, API_URL_LS_KEY, MODEL_LS_KEY, THINKING_LS_KEY, DEFAULT_API_URL, DEFAULT_MODEL, getApiKey, getApiUrl, getAiModel, getAiThinking } from '../../utils/aiSettings'
-import { useState } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Check, ChevronDown, Eye, EyeOff, KeyRound, Save, Settings2 } from 'lucide-react'
+import {
+  API_KEY_LS_KEY, API_URL_LS_KEY, MODEL_LS_KEY, THINKING_LS_KEY, DEFAULT_API_URL, DEFAULT_MODEL,
+  getApiKey, getApiUrl, getAiModel, getAiThinking,
+} from '../../utils/aiSettings'
+import ModalFrame from './ModalFrame'
 
 interface Props {
   onClose: () => void
 }
 
 export default function SettingsModal({ onClose }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const en = i18n.language.startsWith('en')
+  const formId = useId()
   const [apiKey, setApiKey] = useState(getApiKey)
   const [apiUrl, setApiUrl] = useState(getApiUrl)
   const [model, setModel] = useState(getAiModel)
   const [thinking, setThinking] = useState(getAiThinking)
-  const [showSaved, setShowSaved] = useState(false)
+  const [showKey, setShowKey] = useState(false)
+  const [result, setResult] = useState<'saved' | 'failed' | null>(null)
 
-  const handleSave = () => {
+  const handleSave = (event: FormEvent) => {
+    event.preventDefault()
+    const next = [
+      [API_URL_LS_KEY, apiUrl.trim() || DEFAULT_API_URL],
+      [API_KEY_LS_KEY, apiKey.trim()],
+      [MODEL_LS_KEY, model || DEFAULT_MODEL],
+      [THINKING_LS_KEY, String(thinking)],
+    ]
     try {
-      localStorage.setItem(API_KEY_LS_KEY, apiKey.trim())
-      localStorage.setItem(API_URL_LS_KEY, apiUrl.trim() || DEFAULT_API_URL)
-      localStorage.setItem(MODEL_LS_KEY, model || DEFAULT_MODEL)
-      localStorage.setItem(THINKING_LS_KEY, String(thinking))
-      setShowSaved(true)
-      setTimeout(() => setShowSaved(false), 2000)
-    } catch (e) {
-      console.error('Failed to save settings', e)
+      // Keep the previous endpoint and key together if a storage write fails.
+      const previous = next.map(([key]) => localStorage.getItem(key))
+      let written = 0
+      try {
+        for (const [key, value] of next) {
+          localStorage.setItem(key, value)
+          written++
+        }
+      } catch (error) {
+        while (written > 0) {
+          const key = next[--written][0]
+          const value = previous[written]
+          if (value === null) localStorage.removeItem(key)
+          else localStorage.setItem(key, value)
+        }
+        throw error
+      }
+      setApiUrl(apiUrl.trim() || DEFAULT_API_URL)
+      setShowKey(false)
+      setResult('saved')
+    } catch {
+      setResult('failed')
     }
   }
 
+  const visibilityLabel = showKey
+    ? en ? 'Hide API key' : '隐藏 API Key'
+    : en ? 'Show API key' : '显示 API Key'
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
-      <div className="bg-white rounded-lg shadow-xl w-[520px] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-200">
-          <h3 className="text-sm font-semibold">{t('settings.title')}</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-        </div>
-
-        <div className="p-5 space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              {t('settings.apiKey')}
-            </label>
-            <input
-              type="password"
-              className="w-full text-sm border border-gray-300 rounded px-3 py-2 focus:outline-none focus:ring-1 focus:ring-black"
-              placeholder={t('settings.apiKeyPlaceholder')}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-            <p className="text-xs text-gray-500 mt-1.5">
-              {t('settings.apiKeyHint')}
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              {t('settings.model')}
-            </label>
-            <select
-              className="w-full text-sm border border-gray-300 rounded px-3 py-2 focus:outline-none focus:ring-1 focus:ring-black bg-white mb-2"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            >
-              <option value="deepseek-v4-pro">deepseek-v4-pro (推荐, 支持思考模式)</option>
-              <option value="deepseek-v4-flash">deepseek-v4-flash (较快)</option>
-            </select>
-            <label className="flex items-center gap-2 mt-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={thinking}
-                onChange={(e) => setThinking(e.target.checked)}
-                className="rounded border-gray-300 text-black focus:ring-black"
-              />
-              <span className="text-sm text-gray-700">{t('settings.thinkingMode')}</span>
-            </label>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              {t('settings.apiUrl')}
-            </label>
-            <input
-              type="text"
-              className="w-full text-sm font-mono border border-gray-300 rounded px-3 py-2 focus:outline-none focus:ring-1 focus:ring-black"
-              placeholder={DEFAULT_API_URL}
-              value={apiUrl}
-              onChange={(e) => setApiUrl(e.target.value)}
-            />
-            <p className="text-xs text-gray-500 mt-1.5">
-              {t('settings.apiUrlHint')}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3 pt-2">
-            <button
-              onClick={handleSave}
-              className="px-4 py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800"
-            >
-              {t('settings.save')}
+    <ModalFrame icon={Settings2} title={t('settings.title')} onClose={onClose} footer={
+      <>
+        {result === 'saved' && <span role="status" className="mr-auto inline-flex items-center gap-1 text-xs text-emerald-700">
+          <Check size={15} aria-hidden />{t('settings.saved')}
+        </span>}
+        {result === 'failed' && <p role="alert" className="mr-auto text-xs text-red-700">
+          {en ? 'Could not save settings. Check browser storage.' : '保存失败，请检查浏览器的本地存储权限。'}
+        </p>}
+        <button type="button" className="dm-button" onClick={onClose}>{t('editor.cancel')}</button>
+        <button type="submit" form={formId} className="dm-button dm-primary">
+          <Save size={15} aria-hidden />{t('settings.save')}
+        </button>
+      </>
+    }>
+      <form id={formId} onSubmit={handleSave} onChange={() => setResult(null)} className="space-y-5">
+        <div>
+          <label className="dm-label" htmlFor={`${formId}-key`}>{t('settings.apiKey')}</label>
+          <div className="dm-key-field">
+            <KeyRound size={16} aria-hidden />
+            <input id={`${formId}-key`} className="dm-input" type={showKey ? 'text' : 'password'}
+              value={apiKey} onChange={event => setApiKey(event.target.value)}
+              autoComplete="off" spellCheck={false} placeholder={t('settings.apiKeyPlaceholder')}
+              aria-describedby={`${formId}-key-hint`} />
+            <button type="button" className="dm-icon-button" title={visibilityLabel} aria-label={visibilityLabel}
+              onClick={() => setShowKey(!showKey)}>
+              {showKey ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
             </button>
-            {showSaved && <span className="text-xs text-green-600 font-medium">{t('settings.saved')}</span>}
           </div>
+          <p id={`${formId}-key-hint`} className="dm-caption mt-1.5">{t('settings.apiKeyHint')}</p>
         </div>
-      </div>
-    </div>
+
+        <div>
+          <label className="dm-label" htmlFor={`${formId}-model`}>{t('settings.model')}</label>
+          <div className="dm-model-field">
+            <select id={`${formId}-model`} className="dm-input" value={model} onChange={event => setModel(event.target.value)}>
+              <option value="deepseek-v4-pro">deepseek-v4-pro {en ? '(Recommended, supports reasoning)' : '（推荐，支持思考模式）'}</option>
+              <option value="deepseek-v4-flash">deepseek-v4-flash {en ? '(Faster)' : '（较快）'}</option>
+            </select>
+            <ChevronDown size={15} aria-hidden />
+          </div>
+          <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 text-[13px]">
+            {t('settings.thinkingMode')}
+            <input className="dm-toggle" type="checkbox" checked={thinking}
+              onChange={event => setThinking(event.target.checked)} />
+          </label>
+        </div>
+
+        <div className="border-t border-[#e2e6ef] pt-5">
+          <label className="dm-label" htmlFor={`${formId}-url`}>{t('settings.apiUrl')}</label>
+          <input id={`${formId}-url`} type="url" inputMode="url" className="dm-input mt-2" spellCheck={false}
+            value={apiUrl} onChange={event => setApiUrl(event.target.value)}
+            placeholder={DEFAULT_API_URL} aria-describedby={`${formId}-url-hint`} />
+          <p id={`${formId}-url-hint`} className="dm-caption mt-1.5">{t('settings.apiUrlHint')}</p>
+        </div>
+      </form>
+    </ModalFrame>
   )
 }

@@ -1,5 +1,12 @@
+import ApplyBar from './ApplyBar'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import {
+  AlertCircle, CheckCircle2, ChevronDown, Database, Diamond, FileCode2,
+  FileInput, Focus, GitMerge, Info, LoaderCircle, Network, Plus, ShieldCheck,
+  Sparkles, Table2, Trash2, WandSparkles,
+} from 'lucide-react'
+import './er-editor.css'
 import { uid } from '../../utils/uid'
 import { erSystemJson } from '../../data/mockData'
 import { getApiKey, isAiSqlEnabled, saveAiSqlEnabled } from '../../utils/aiSettings'
@@ -16,7 +23,9 @@ interface Props {
 }
 
 export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnChange }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const [showEntities, setShowEntities] = useState(true)
+  const [showRelations, setShowRelations] = useState(true)
   const [state, setState] = useState<ERState>(initial || { entities: [], relationships: [] })
   const [sqlText, setSqlText] = useState('')
   const [parseError, setParseError] = useState('')
@@ -179,44 +188,16 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
     }))
   }
 
+  const dropHint = i18n.resolvedLanguage === 'en' ? 'Or drop a .sql file here' : '或拖入 .sql 文件'
+  const example = t('editor.sqlExample').split('\n').slice(1, 5).join('\n')
+  const parseHint = t(useAi ? 'editor.aiLayoutHint' : 'editor.localSqlHint')
+  const mergeLabel = t(mergeMn ? 'editor.mergeMnOn' : 'editor.mergeMnOff')
+
   return (
-    <div className="space-y-4">
-      {/* SQL Input */}
-      <div className="border border-gray-200 rounded-lg bg-white p-3">
-        <div className="flex items-center gap-3 mb-2 text-xs text-gray-600">
-          <h3 className="mr-auto font-semibold">{t('editor.importSql')}</h3>
-          <button disabled={isParsing || !!sqlText.trim()} className="hover:underline disabled:opacity-40"
-            onClick={() => setSqlText(t('editor.sqlExample'))}>{t('editor.fillSql')}</button>
-          <button disabled={isParsing} className="hover:underline" onClick={() => {
-            if (!window.confirm(t('editor.loadErConfirm'))) return
-            setCenterId('auto')
-            setParsePreview(null)
-            setParseError('')
-            onApply(erSystemJson)
-          }}>{t('editor.loadEr')}</button>
-        </div>
-        <textarea
-          className="w-full h-40 text-xs font-mono border border-gray-300 rounded p-2 mb-2 focus:outline-none focus:ring-1 focus:ring-black resize-y"
-          placeholder={t('editor.sqlExample').replace(/\\n/g, '\n') + '\n\n(支持将 .sql 文件拖拽到此处)'}
-          value={sqlText}
-          onChange={(e) => setSqlText(e.target.value)}
-          onDrop={handleDrop}
-          onDragOver={handleDragOver}
-        />
-        {parseError && (
-          <div role="alert" className="text-xs text-red-500 mb-2 bg-red-50 rounded p-2 whitespace-pre-wrap">{parseError}</div>
-        )}
-        {parsePreview && (
-          <div className="text-xs text-green-600 mb-2 bg-green-50 rounded p-2">
-            {t('editor.sqlPreview')} ({parsePreview.source}): {parsePreview.tables} {t('editor.sqlTables')}, {parsePreview.relations} {t('editor.sqlRelations')}
-          </div>
-        )}
-        {!!parsePreview?.warnings.length && (
-          <div role="status" className="text-xs text-amber-800 mb-2 bg-amber-50 rounded p-2 whitespace-pre-wrap">
-            {parsePreview.warnings.join('\n')}
-          </div>
-        )}
-        <div className="flex items-center gap-2 mb-2">
+    <div className="er-editor">
+      <section className="er-card er-import">
+        <div className="er-row">
+          <h3><FileCode2 size={16} />{t('editor.importSql')}</h3>
           <button
             disabled={!hasKey}
             aria-pressed={useAi}
@@ -224,205 +205,204 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
               setAiEnabled(!useAi)
               saveAiSqlEnabled(!useAi)
             }}
-            className={`px-3 py-1 text-xs rounded border font-medium transition-colors ${useAi ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-300 hover:border-gray-500'}`}
-            title={t('editor.aiLayoutHint')}
+            className="er-mode"
+            title={parseHint}
           >
-            {useAi ? t('editor.aiLayoutOn') : t('editor.aiLayoutOff')}
-          </button>
-          {onMergeMnChange && <button
-            aria-pressed={mergeMn}
-            onClick={() => onMergeMnChange(!mergeMn)}
-            className={`px-3 py-1 text-xs rounded border font-medium transition-colors ${mergeMn ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-300 hover:border-gray-500'}`}
-            title={t('editor.mergeMnHint')}
-          >
-            {mergeMn ? t('editor.mergeMnOn') : t('editor.mergeMnOff')}
-          </button>}
-        </div>
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-[10px] text-gray-400 flex-1">
-            {useAi ? t('editor.aiLayoutHint') : t('editor.localSqlHint')} · {t('editor.mergeMnHint')}
-          </span>
-        </div>
-        <div className="flex items-center gap-2 mb-2">
-          <label className="flex min-w-0 flex-1 items-center gap-2 text-xs text-gray-600">
-            <span className="shrink-0">{t('editor.layoutCenter')}</span>
-            <select
-              className="min-w-0 flex-1 px-1 py-1 border border-gray-300 rounded bg-white disabled:opacity-50"
-              disabled={state.entities.length < 2}
-              value={centerId}
-              onChange={(e) => {
-                const center = e.target.value
-                setCenterId(center)
-                setState(s => layoutErState(s, center))
-              }}
-            >
-              <option value="auto">
-                {t('editor.layoutCenterAuto', {
-                  name: autoCenter?.label ?? t('editor.layoutCenterAutoFallback'),
-                })}
-              </option>
-              {state.entities.map((e) => (
-                <option key={e.id} value={e.id}>{e.label}</option>
-              ))}
-            </select>
-          </label>
-          <button
-            onClick={handleAutoArrange}
-            disabled={!state.entities.length || isParsing}
-            title={t('editor.autoArrangeHint')}
-            className="shrink-0 px-2 py-1 text-xs font-medium rounded border border-gray-300 bg-white hover:border-gray-500 disabled:opacity-40"
-          >
-            {t('editor.autoArrange')}
+            {useAi ? <Sparkles size={13} /> : <ShieldCheck size={13} />}
+            {t(useAi ? 'editor.aiLayoutOn' : 'editor.aiLayoutOff')}
+            {hasKey && <span aria-hidden="true" className="er-switch" />}
           </button>
         </div>
+        <textarea
+          className="er-code"
+          aria-label={t('editor.importSql')}
+          placeholder={`${t('editor.sqlImportPlaceholder')}\n${dropHint}\n\n${example}`}
+          spellCheck={false}
+          value={sqlText}
+          onChange={(e) => setSqlText(e.target.value)}
+          onDrop={handleDrop}
+          onDragOver={handleDragOver}
+        />
+        <div className="er-examples">
+          <button disabled={isParsing || !!sqlText.trim()} onClick={() => setSqlText(t('editor.sqlExample'))}>
+            <FileInput size={14} />{t('editor.fillSql')}
+          </button>
+          <button disabled={isParsing} onClick={() => {
+            if (!window.confirm(t('editor.loadErConfirm'))) return
+            setCenterId('auto')
+            setParsePreview(null)
+            setParseError('')
+            onApply(erSystemJson)
+          }}>
+            <Database size={14} />{t('editor.loadEr')}
+          </button>
+        </div>
+        {useAi && <p className="er-message er-warning"><Info size={14} />{parseHint}</p>}
         <button
           onClick={handleParseSql}
           disabled={!sqlText.trim() || isParsing}
-          className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800 disabled:opacity-30"
+          className="er-generate bg-black text-white"
         >
+          {isParsing ? <LoaderCircle size={15} className="motion-safe:animate-spin" /> : <Network size={15} />}
           {isParsing ? t(useAi ? 'editor.sqlAiParsing' : 'editor.sqlLocalParsing') : t('editor.sqlGenerate')}
         </button>
-      </div>
+        {parseError && (
+          <div role="alert" className="er-message er-error"><AlertCircle size={15} />{parseError}</div>
+        )}
+        {parsePreview && (
+          <div role="status" className="er-message er-success" title={parsePreview.source}>
+            <CheckCircle2 size={15} />
+            {t('editor.sqlPreview')} · {parsePreview.tables} {t('editor.sqlTables')} · {parsePreview.relations} {t('editor.sqlRelations')}
+          </div>
+        )}
+        {!!parsePreview?.warnings.length && (
+          <div role="status" className="er-message er-warning"><AlertCircle size={15} />{parsePreview.warnings.join('\n')}</div>
+        )}
+      </section>
 
-      {/* Entity List */}
-      <div>
-        <button onClick={addEntity} className="w-full py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500 mb-3">
-          {t('editor.addErEntity')}
-        </button>
-        <div className="space-y-2">
-          {state.entities.map((ent) => (
-            <div key={ent.id} className="px-3 py-2 border border-gray-200 rounded-lg bg-white">
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-gray-400 shrink-0">▪</span>
+      <section className="er-card er-options">
+        <div className="er-row">
+          <label className="er-label" htmlFor="er-layout-center"><Focus size={15} />{t('editor.layoutCenter')}</label>
+          <button onClick={handleAutoArrange} disabled={!state.entities.length || isParsing}
+            title={t('editor.autoArrangeHint')} className="er-action">
+            <WandSparkles size={14} />{t('editor.autoArrange')}
+          </button>
+        </div>
+        <select
+          id="er-layout-center"
+          disabled={state.entities.length < 2}
+          value={centerId}
+          onChange={(e) => {
+            const center = e.target.value
+            setCenterId(center)
+            setState(s => layoutErState(s, center))
+          }}
+        >
+          <option value="auto">
+            {t('editor.layoutCenterAuto', { name: autoCenter?.label ?? t('editor.layoutCenterAutoFallback') })}
+          </option>
+          {state.entities.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
+        </select>
+        {onMergeMnChange && <button
+          aria-pressed={mergeMn}
+          aria-label={mergeLabel}
+          onClick={() => onMergeMnChange(!mergeMn)}
+          className="er-merge"
+          title={t('editor.mergeMnHint')}
+        >
+          <GitMerge size={15} />
+          {mergeLabel.replace(/:\s+[^:]+$/, '')}
+          <Info size={13} className="text-slate-400" />
+          <span aria-hidden="true" className="er-switch" />
+        </button>}
+      </section>
+
+      <section>
+        <div className="er-row er-section-heading">
+          <button aria-expanded={showEntities} aria-controls="er-entity-list" onClick={() => setShowEntities(!showEntities)}>
+            <ChevronDown size={15} />{t('editor.erEntityLabel')}<span>{state.entities.length}</span>
+          </button>
+          <button className="er-action" aria-label={t('editor.addErEntity')} onClick={() => { setShowEntities(true); addEntity() }}>
+            <Plus size={14} />{t('editor.addErEntity').replace(/^\+\s*/, '')}
+          </button>
+        </div>
+        <div id="er-entity-list" hidden={!showEntities} className="er-card-list">
+          {state.entities.map(ent => (
+            <div key={ent.id} className="er-card">
+              <div className="er-row er-name">
+                <Table2 size={15} />
                 <input
-                  className="flex-1 text-sm bg-transparent focus:outline-none font-medium"
+                  aria-label={t('editor.erEntityLabel')}
                   value={ent.label}
                   onChange={(e) => renameEntity(ent.id, e.target.value)}
                 />
-                <button
-                  onClick={() => removeEntity(ent.id)}
-                  className="text-gray-400 hover:text-red-500 text-sm"
-                  title={t('editor.deleteErEntity')}
-                >×</button>
+                <button onClick={() => removeEntity(ent.id)} className="er-delete" title={t('editor.deleteErEntity')}>
+                  <Trash2 size={14} />
+                </button>
               </div>
               <input
-                className="w-full mt-1 px-1 py-0.5 text-xs border border-gray-300 rounded"
+                aria-label={t('editor.erGroupPlaceholder')}
                 placeholder={t('editor.erGroupPlaceholder')}
                 value={ent.group || ''}
                 onChange={(e) => updateEntity(ent.id, { group: e.target.value || undefined })}
               />
               <textarea
-                className="w-full mt-1 px-1 py-1 text-xs border border-gray-300 rounded font-mono resize-y"
+                aria-label={t('editor.erFieldsPlaceholder')}
                 rows={Math.min(7, Math.max(2, (ent.fieldsText?.split('\n').length ?? ent.fields?.length ?? 0) + 1))}
                 placeholder={t('editor.erFieldsPlaceholder')}
                 value={ent.fieldsText ?? fieldsToText(ent.fields)}
+                spellCheck={false}
                 onChange={(e) => updateEntity(ent.id, { fieldsText: e.target.value })}
               />
             </div>
           ))}
         </div>
-      </div>
+      </section>
 
-      {/* Relationship List */}
       {state.entities.length > 0 && (
-        <div>
-          <button onClick={addRelation} className="w-full py-2 text-sm border-2 border-dashed border-gray-300 rounded hover:border-gray-500 hover:bg-gray-100 text-gray-500 mb-3">
-            {t('editor.addErRelation')}
-          </button>
-          <div className="space-y-2">
-            {state.relationships.map((rel) => (
-              <div key={rel.id} className="border border-gray-200 rounded-lg bg-white p-3">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="text-xs text-gray-400 shrink-0">◇</span>
+        <section>
+          <div className="er-row er-section-heading">
+            <button aria-expanded={showRelations} aria-controls="er-relation-list" onClick={() => setShowRelations(!showRelations)}>
+              <ChevronDown size={15} />{t('editor.erRelationLabel')}<span>{state.relationships.length}</span>
+            </button>
+            <button className="er-action" aria-label={t('editor.addErRelation')} onClick={() => { setShowRelations(true); addRelation() }}>
+              <Plus size={14} />{t('editor.addErRelation').replace(/^\+\s*/, '')}
+            </button>
+          </div>
+          <div id="er-relation-list" hidden={!showRelations} className="er-card-list">
+            {state.relationships.map(rel => (
+              <div key={rel.id} className="er-card">
+                <div className="er-row er-name">
+                  <Diamond size={15} />
                   <input
-                    className="flex-1 text-sm bg-transparent focus:outline-none font-medium"
+                    aria-label={t('editor.erRelationName')}
                     value={rel.label}
                     placeholder={t('editor.erRelationName')}
                     onChange={(e) => updateRelation(rel.id, { label: e.target.value })}
                   />
-                  <button
-                    onClick={() => removeRelation(rel.id)}
-                    className="text-gray-400 hover:text-red-500 text-sm"
-                    title={t('editor.deleteErRelation')}
-                  >×</button>
+                  <button onClick={() => removeRelation(rel.id)} className="er-delete" title={t('editor.deleteErRelation')}>
+                    <Trash2 size={14} />
+                  </button>
                 </div>
-                {(rel.source === rel.target || rel.sourceRole || rel.targetRole) && (
-                  <div className="grid grid-cols-2 gap-2 text-xs mb-2">
-                    <label className="text-gray-500">{t('editor.erSourceRole')}
-                      <input className="w-full px-2 py-1 border border-gray-300 rounded mt-1" value={rel.sourceRole || ''} onChange={(e) => updateRelation(rel.id, { sourceRole: e.target.value })} />
-                    </label>
-                    <label className="text-gray-500">{t('editor.erTargetRole')}
-                      <input className="w-full px-2 py-1 border border-gray-300 rounded mt-1" value={rel.targetRole || ''} onChange={(e) => updateRelation(rel.id, { targetRole: e.target.value })} />
-                    </label>
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erSource')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.source}
-                      onChange={(e) => updateRelation(rel.id, { source: e.target.value })}
-                    >
-                      {state.entities.map(e => (
-                        <option key={e.id} value={e.id}>{e.label}</option>
-                      ))}
+                <div className="er-relation-grid">
+                  {(rel.source === rel.target || rel.sourceRole || rel.targetRole) && (
+                    <>
+                      <label>{t('editor.erSourceRole')}
+                        <input value={rel.sourceRole || ''} onChange={(e) => updateRelation(rel.id, { sourceRole: e.target.value })} />
+                      </label>
+                      <label>{t('editor.erTargetRole')}
+                        <input value={rel.targetRole || ''} onChange={(e) => updateRelation(rel.id, { targetRole: e.target.value })} />
+                      </label>
+                    </>
+                  )}
+                  <label>{t('editor.erSource')}
+                    <select value={rel.source} onChange={(e) => updateRelation(rel.id, { source: e.target.value })}>
+                      {state.entities.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
                     </select>
-                  </div>
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erTarget')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.target}
-                      onChange={(e) => updateRelation(rel.id, { target: e.target.value })}
-                    >
-                      {state.entities.map(e => (
-                        <option key={e.id} value={e.id}>{e.label}</option>
-                      ))}
+                  </label>
+                  <label>{t('editor.erTarget')}
+                    <select value={rel.target} onChange={(e) => updateRelation(rel.id, { target: e.target.value })}>
+                      {state.entities.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
                     </select>
-                  </div>
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erSourceCard')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.sourceCard}
-                      onChange={(e) => updateRelation(rel.id, { sourceCard: e.target.value })}
-                    >
-                      <option value="1">1</option>
-                      <option value="N">N</option>
-                      <option value="M">M</option>
-                      <option value="0..1">0..1</option>
-                      <option value="0..N">0..N</option>
+                  </label>
+                  <label>{t('editor.erSourceCard')}
+                    <select value={rel.sourceCard} onChange={(e) => updateRelation(rel.id, { sourceCard: e.target.value })}>
+                      {['1', 'N', 'M', '0..1', '0..N'].map(v => <option key={v} value={v}>{v}</option>)}
                     </select>
-                  </div>
-                  <div>
-                    <label className="text-gray-400 block mb-1">{t('editor.erTargetCard')}</label>
-                    <select
-                      className="w-full px-1 py-1 border border-gray-300 rounded text-xs bg-white"
-                      value={rel.targetCard}
-                      onChange={(e) => updateRelation(rel.id, { targetCard: e.target.value })}
-                    >
-                      <option value="1">1</option>
-                      <option value="N">N</option>
-                      <option value="M">M</option>
-                      <option value="0..1">0..1</option>
-                      <option value="0..N">0..N</option>
+                  </label>
+                  <label>{t('editor.erTargetCard')}
+                    <select value={rel.targetCard} onChange={(e) => updateRelation(rel.id, { targetCard: e.target.value })}>
+                      {['1', 'N', 'M', '0..1', '0..N'].map(v => <option key={v} value={v}>{v}</option>)}
                     </select>
-                  </div>
+                  </label>
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Apply Button：不再受 entities.length > 0 门禁，空实体（全删）也要能提交 */}
-      <button
-        onClick={() => onApply(erToJson(state))}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800"
-      >
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={() => onApply(erToJson(state))} />
     </div>
   )
 }

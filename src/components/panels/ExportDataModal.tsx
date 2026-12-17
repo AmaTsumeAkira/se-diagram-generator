@@ -1,4 +1,7 @@
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Check, Copy, Database, FileJson, FileText } from 'lucide-react'
+import ModalFrame from './ModalFrame'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../../types/diagram'
 import { configsToJson } from '../../utils/configSerialize'
@@ -41,58 +44,81 @@ function configToQuickText(nodes: Node<DiagramNodeData>[], edges: Edge[], type: 
   }).join('\n')
 }
 
-export default function ExportDataModal({ configs, onClose }: Props) {
-  const { t } = useTranslation()
-  const ucText = configToQuickText(configs.usecase?.nodes ?? [], configs.usecase?.edges ?? [], 'usecase')
-  const stText = configToQuickText(configs.structure?.nodes ?? [], configs.structure?.edges ?? [], 'structure')
-  const enText = configToQuickText(configs.entity?.nodes ?? [], configs.entity?.edges ?? [], 'entity')
+function QuickFormat({ label, text }: { label: string; text: string }) {
+  const { t, i18n } = useTranslation()
+  const en = i18n.language.startsWith('en')
+  const id = useId()
+  const field = useRef<HTMLTextAreaElement>(null)
+  const [result, setResult] = useState<'copied' | 'manual' | null>(null)
 
-  const mdText = `# ${t('app.usecase')}\n${ucText}\n\n# ${t('app.structure')}\n${stText}\n\n# ${t('app.entity')}\n${enText}\n`
-
-  const dl = (content: string, name: string, type: string) => {
-    const blob = new Blob([content], { type })
-    const a = document.createElement('a')
-    a.download = name; a.href = URL.createObjectURL(blob); a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setResult('copied')
+    } catch {
+      field.current?.focus()
+      field.current?.select()
+      setResult('manual')
+    }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
-      <div className="bg-white rounded-lg shadow-xl w-[700px] max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-200">
-          <div className="flex items-center gap-3">
-            <h3 className="text-sm font-semibold">{t('dataExport.title')}</h3>
-            <button onClick={() => {
-              dl(configsToJson(configs), 'diagram-configs.json', 'application/json')
-            }}
-              className="px-3 py-1 text-xs bg-black text-white rounded hover:bg-gray-800">{t('dataExport.downloadJson')}</button>
-            <button onClick={() => dl(mdText, 'diagram-quick-format.md', 'text/markdown')}
-              className="px-3 py-1 text-xs border border-black rounded hover:bg-gray-50">{t('dataExport.downloadMd')}</button>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {[
-            { label: t('app.usecase'), text: ucText, placeholder: t('quickImport.hint') },
-            { label: t('app.structure'), text: stText, placeholder: t('quickImport.hint') },
-            { label: t('app.entity'), text: enText, placeholder: t('quickImport.hint') },
-          ].map(({ label, text, placeholder }) => (
-            <div key={label}>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-medium text-gray-600">{label}</span>
-                <button onClick={() => navigator.clipboard.writeText(text)}
-                  className="text-[10px] text-gray-400 hover:text-gray-600">{t('dataExport.copy')}</button>
-              </div>
-              <textarea readOnly className="w-full h-24 text-xs font-mono border border-gray-200 rounded p-2 bg-gray-50 resize-none focus:outline-none"
-                value={text} placeholder={placeholder} />
-            </div>
-          ))}
-          <p className="text-[10px] text-gray-400 text-center">
-            {t('dataExport.hint')}
-          </p>
-        </div>
+    <section>
+      <div className="mb-1.5 flex items-center justify-between gap-3">
+        <label className="dm-label" htmlFor={id}>{label}</label>
+        <button type="button" className="dm-text-button" onClick={copy} onBlur={() => setResult(null)}
+          disabled={!text} aria-live="polite">
+          {result === 'copied' ? (
+            <><Check size={14} aria-hidden />{en ? 'Copied' : '已复制'}</>
+          ) : (
+            <><Copy size={14} aria-hidden />{t('dataExport.copy')}</>
+          )}
+        </button>
       </div>
-    </div>
+      <textarea ref={field} id={id} rows={Math.min(5, Math.max(2, text.split('\n').length))} readOnly className="dm-input dm-quick-text"
+        placeholder={t('quickImport.hint')} value={text} spellCheck={false} />
+      {result === 'manual' && <p role="status" className="dm-caption mt-1.5">
+        {en ? 'Text selected. Use your device’s Copy command.' : '已选中文本，请使用设备的复制功能。'}
+      </p>}
+    </section>
+  )
+}
+
+export default function ExportDataModal({ configs, onClose }: Props) {
+  const { t } = useTranslation()
+  const sections = (['usecase', 'structure', 'entity'] as const).map(type => ({
+    label: t(`app.${type}`),
+    text: configToQuickText(configs[type]?.nodes ?? [], configs[type]?.edges ?? [], type),
+  }))
+
+  const download = (content: string, filename: string, type: string) => {
+    const anchor = document.createElement('a')
+    anchor.download = filename
+    anchor.href = URL.createObjectURL(new Blob([content], { type }))
+    anchor.click()
+    window.setTimeout(() => URL.revokeObjectURL(anchor.href), 1000)
+  }
+
+  const downloadMarkdown = () => {
+    const markdown = sections.map(({ label, text }) => `# ${label}\n${text}\n`).join('\n')
+    download(markdown, 'diagram-quick-format.md', 'text/markdown')
+  }
+
+  return (
+    <ModalFrame icon={Database} title={t('dataExport.title')} width={680} className="dm-data" onClose={onClose}
+      bodyClassName="space-y-4" footer={
+        <>
+          <button type="button" className="dm-button" onClick={downloadMarkdown}>
+            <FileText size={16} aria-hidden />{t('dataExport.downloadMd')}
+          </button>
+          <button type="button" className="dm-button dm-primary"
+            onClick={() => download(configsToJson(configs), 'diagram-configs.json', 'application/json')}>
+            <FileJson size={16} aria-hidden />{t('dataExport.downloadJson')}
+          </button>
+        </>
+      }>
+      {sections.map(section => <QuickFormat key={section.label} {...section} />)}
+      <p className="dm-caption">{t('dataExport.hint')}</p>
+    </ModalFrame>
   )
 }

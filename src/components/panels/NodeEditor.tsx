@@ -1,3 +1,6 @@
+import ApplyBar from './ApplyBar'
+import { ChevronDown, ClipboardPaste, Database, GripVertical, Trash2, UserRound, X } from 'lucide-react'
+import ModalFrame from './ModalFrame'
 import { getApiKey } from '../../utils/aiSettings'
 import { parseMermaidSequence, parseMermaidClass, parseMermaidDeployment, type SequenceState, type DeploymentState } from '../../utils/mermaidUml'
 export type { SequenceState, DeploymentState } from '../../utils/mermaidUml'
@@ -79,7 +82,7 @@ function FontSettings({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="flex items-center gap-2 mb-3 px-1 text-xs text-gray-500 flex-wrap">
+    <div className="font-settings">
       <label className="flex items-center gap-1">
         {t('editor.fontFamily')}
         <select value={fontFamily}
@@ -113,25 +116,15 @@ function FontSettings({
 export default function NodeEditor({ type, useCase, tree, entity, er, mergeMn, onMergeMnChange, sequence, classState, activity, deployment, flow, selectedFlowStep, onSelectFlowStep, onApply }: Props) {
   const { t } = useTranslation()
   const { sitePv, pagePv, siteUv } = useVercount()
-  const titleKeys: Record<DiagramType, string> = {
-    usecase: 'editor.usecaseTitle',
-    structure: 'editor.structureTitle',
-    entity: 'editor.entityTitle',
-    er: 'editor.erTitle',
-    sequence: 'editor.sequenceTitle',
-    class: 'editor.classTitle',
-    activity: 'editor.activityTitle',
-    deployment: 'editor.deploymentTitle',
-    flowchart: 'editor.flowchartTitle',
-  }
-  const titleKey = titleKeys[type] || 'editor.usecaseTitle'
+  const title = type === 'flowchart' ? 'flowSteps.title' : type === 'er' ? 'toolbar.sqlEditor' : 'toolbar.nodeEditor'
+  const hint = type === 'flowchart' ? 'flowSteps.live' : type === 'er' ? 'editor.sqlImportHint' : 'editor.hint'
   return (
-    <div className="w-[420px] shrink-0 border-r border-gray-200 bg-gray-50 flex flex-col h-full">
-      <div className="px-4 py-3 border-b border-gray-200 bg-white">
-        <h2 className="text-sm font-semibold">{type === 'flowchart' ? t('flowSteps.title') : t(titleKey)}</h2>
-        <p className="text-xs text-gray-500 mt-0.5">{type === 'flowchart' ? t('flowSteps.live') : type === 'er' ? t('editor.sqlImportHint') : t('editor.hint')}</p>
+    <div className="editor-panel" data-diagram={type}>
+      <div className="editor-title">
+        <h2>{t(title)}</h2>
+        <p>{t(hint)}</p>
       </div>
-      <div className="flex-1 overflow-y-auto px-4 py-3">
+      <div className="editor-scroll">
         {type === 'usecase' && useCase && <UseCaseEditor state={useCase} onApply={onApply} />}
         {type === 'structure' && tree && <TreeEditor roots={tree.roots} onApply={onApply} />}
         {type === 'entity' && entity && <EntityEditor state={entity} onApply={onApply} />}
@@ -142,8 +135,8 @@ export default function NodeEditor({ type, useCase, tree, entity, er, mergeMn, o
         {type === 'deployment' && <DeploymentEditor state={deployment} onApply={onApply} />}
         {type === 'flowchart' && <FlowchartEditor state={flow} onApply={onApply} selected={selectedFlowStep} onSelect={onSelectFlowStep} />}
       </div>
-      <div className="px-3 py-2 border-t border-gray-200 bg-white text-[10px] text-gray-400 text-center">
-        <div className="mb-1">{t('stats.sitePv')}: {sitePv} &nbsp; {t('stats.pagePv')}: {pagePv} &nbsp; {t('stats.siteUv')}: {siteUv}</div>
+      <div className="editor-footer">
+        {Number(sitePv) > 0 && <div>{t('stats.sitePv')} {sitePv} &nbsp; {t('stats.pagePv')} {pagePv} &nbsp; {t('stats.siteUv')} {siteUv}</div>}
         {t('footer.copyright')} &nbsp;|&nbsp;
         <a href="https://beian.miit.gov.cn" target="_blank" rel="noopener noreferrer" className="hover:text-gray-600">{t('footer.icp')}</a>
       </div>
@@ -172,6 +165,7 @@ function InlineEdit({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter') { e.preventDefault(); commit() }
     if (e.key === 'Tab') { e.preventDefault(); commit(); onTab?.() }
     if (e.key === 'Escape') { onSave(value) }
@@ -181,6 +175,40 @@ function InlineEdit({
     <input ref={ref} value={text} onChange={(e) => setText(e.target.value)}
       onKeyDown={handleKeyDown} onBlur={commit}
       className={`text-sm border border-black rounded px-1 py-0.5 bg-white focus:outline-none ${className}`} />
+  )
+}
+
+interface NodeCardProps {
+  type: 'actor' | 'entity'
+  label: string
+  count: number
+  onRename: (label: string) => void
+  onRemove: () => void
+  children: ReactNode
+}
+
+function NodeCard({ type, label, count, onRename, onRemove, children }: NodeCardProps) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(true)
+  const Icon = type === 'actor' ? UserRound : Database
+  const remove = t(type === 'actor' ? 'editor.deleteRole' : 'editor.deleteEntity')
+  const toggle = t(open ? 'toolbar.collapse' : 'toolbar.expand')
+  return (
+    <section className="node-card">
+      <div className="node-card-head">
+        <span className="node-symbol"><Icon size={15} strokeWidth={2} /></span>
+        <input aria-label={t(type === 'actor' ? 'editor.actorLabel' : 'editor.entityLabel')}
+          value={label} onChange={e => onRename(e.target.value)} />
+        <span className="item-count">{count}</span>
+        <button className="row-delete" onClick={onRemove} title={remove} aria-label={remove + ' ' + label}>
+          <Trash2 size={15} />
+        </button>
+        <button onClick={() => setOpen(!open)} title={toggle} aria-expanded={open} aria-label={toggle + ' ' + label}>
+          <ChevronDown size={16} className={open ? '' : '-rotate-90'} />
+        </button>
+      </div>
+      <div className="node-card-body" hidden={!open}>{children}</div>
+    </section>
   )
 }
 
@@ -245,7 +273,7 @@ function UseCaseEditor({ state: initial, onApply }: { state: UseCaseState; onApp
           {t('editor.addActor')}
         </button>
         <button onClick={() => setShowImport(true)} className="px-3 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100 text-gray-500">
-          {t('editor.quickImport')}
+          <ClipboardPaste size={15} aria-hidden />{t('editor.quickImport')}
         </button>
       </div>
 
@@ -293,10 +321,7 @@ function UseCaseEditor({ state: initial, onApply }: { state: UseCaseState; onApp
         </section>
       )}
 
-      <button onClick={() => onApply(serializeUseCase(state))}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={() => onApply(serializeUseCase(state))} />
 
       {showImport && (
         <QuickImport title={t('quickImport.usecaseTitle')} example={`管理员 业主管理 维修人员管理 公寓设施管理
@@ -338,54 +363,46 @@ function ActorSection({ actor, editingId, setEditingId, onRename, onRemove, onAd
   }
 
   return (
-    <div className="border border-gray-200 rounded-lg bg-white">
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-100">
-        <span className="text-xs text-gray-400 mr-1">{t('editor.actorLabel')}</span>
-        <input className="flex-1 text-sm bg-transparent focus:outline-none font-medium"
-          value={actor.label} onChange={(e) => onRename(e.target.value)} />
-        <span className="text-xs text-gray-400">({actor.useCases.length})</span>
-        <button onClick={onRemove} className="text-gray-400 hover:text-red-500 text-sm ml-1" title={t('editor.deleteRole')}>×</button>
+    <NodeCard type="actor" label={actor.label} count={actor.useCases.length} onRename={onRename} onRemove={onRemove}>
+      <div className="flex gap-1 mb-2">
+        <input className="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-black"
+          placeholder={t('editor.addUseCase')} value={newLabel}
+          onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add() }} />
+        <button onClick={add} className="px-2 py-1 text-xs bg-black text-white rounded hover:bg-gray-800">{t('editor.add')}</button>
       </div>
-      <div className="px-3 py-2">
-        <div className="flex gap-1 mb-2">
-          <input className="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-black"
-            placeholder={t('editor.addUseCase')} value={newLabel}
-            onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
-          <button onClick={add} className="px-2 py-1 text-xs bg-black text-white rounded hover:bg-gray-800">{t('editor.add')}</button>
-        </div>
-        <div className="space-y-1">
-          {actor.useCases.map((uc, i) => (
-            <div key={uc.id} draggable={editingId !== uc.id} tabIndex={0}
-              className={`flex items-center justify-between px-2 py-1 bg-gray-50 border rounded text-sm cursor-default transition-colors ${focusedIdx === i ? 'border-black ring-1 ring-black' : 'border-gray-200'} ${dragIdx === i ? 'opacity-40' : ''}`}
-              onDoubleClick={() => setEditingId(uc.id)}
-              onDragStart={() => { if (editingId === uc.id) return; setDragIdx(i) }} onDragOver={(e) => e.preventDefault()}
-              onDrop={() => { if (dragIdx !== null && dragIdx !== i) onMoveUc(dragIdx, i); setDragIdx(null) }}
-              onDragEnd={() => setDragIdx(null)}
-              onFocus={() => setFocusedIdx(i)} onBlur={() => setFocusedIdx(null)}
-              onKeyDown={(e) => {
-                if ((e.key === 'Delete' || e.key === 'Backspace') && editingId !== uc.id) onRemoveUc(uc.id)
-                // 编辑框里的 Enter 由 InlineEdit 自己提交并关闭，这里不能再重新打开编辑态
-                if (e.key === 'Enter' && editingId !== uc.id) setEditingId(uc.id)
-              }}>
-              <span className="text-xs text-gray-300 mr-1 cursor-grab select-none">⋮⋮</span>
-              {editingId === uc.id ? (
-                <InlineEdit value={uc.label} className="flex-1"
-                  onSave={(v) => { onRenameUc(uc.id, v); setEditingId(null) }}
-                  onDelete={() => { onRemoveUc(uc.id); setEditingId(null) }}
-                  onTab={() => {
-                    if (i + 1 < actor.useCases.length) { setEditingId(actor.useCases[i + 1].id) }
-                    else { const id = uid(); onAddUc(id, ''); setTimeout(() => setEditingId(id), 0) }
-                  }} />
-              ) : (<span className="flex-1">{uc.label}</span>)}
-              <button onClick={() => onRemoveUc(uc.id)} className="text-gray-400 hover:text-red-500 text-sm ml-1 shrink-0" title={t('editor.delete')}>×</button>
-            </div>
-          ))}
-          {actor.useCases.length === 0 && (
-            <div className="text-xs text-gray-400 text-center py-2">{t('editor.noUc')}</div>
-          )}
-        </div>
+      <div className="space-y-1">
+        {actor.useCases.map((uc, i) => (
+          <div key={uc.id} draggable={editingId !== uc.id} tabIndex={0}
+            className={`item-row flex items-center justify-between px-2 py-1 bg-gray-50 border rounded text-sm cursor-default transition-colors ${focusedIdx === i ? 'border-black ring-1 ring-black' : 'border-gray-200'} ${dragIdx === i ? 'opacity-40' : ''}`}
+            onDoubleClick={() => setEditingId(uc.id)}
+            onDragStart={() => { if (editingId === uc.id) return; setDragIdx(i) }} onDragOver={(e) => e.preventDefault()}
+            onDrop={() => { if (dragIdx !== null && dragIdx !== i) onMoveUc(dragIdx, i); setDragIdx(null) }}
+            onDragEnd={() => setDragIdx(null)}
+            onFocus={() => setFocusedIdx(i)} onBlur={() => setFocusedIdx(null)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return
+              if ((e.key === 'Delete' || e.key === 'Backspace') && editingId !== uc.id) onRemoveUc(uc.id)
+              // 编辑框里的 Enter 由 InlineEdit 自己提交并关闭，这里不能再重新打开编辑态
+              if (e.key === 'Enter' && editingId !== uc.id) setEditingId(uc.id)
+            }}>
+            <GripVertical size={14} className="drag-icon" aria-hidden />
+            {editingId === uc.id ? (
+              <InlineEdit value={uc.label} className="flex-1"
+                onSave={(v) => { onRenameUc(uc.id, v); setEditingId(null) }}
+                onDelete={() => { onRemoveUc(uc.id); setEditingId(null) }}
+                onTab={() => {
+                  if (i + 1 < actor.useCases.length) { setEditingId(actor.useCases[i + 1].id) }
+                  else { const id = uid(); onAddUc(id, ''); setTimeout(() => setEditingId(id), 0) }
+                }} />
+            ) : (<span className="flex-1">{uc.label}</span>)}
+            <button onClick={() => onRemoveUc(uc.id)} className="row-delete" title={t('editor.delete')} aria-label={t('editor.delete')}><X size={14} /></button>
+          </div>
+        ))}
+        {actor.useCases.length === 0 && (
+          <div className="text-xs text-gray-400 text-center py-2">{t('editor.noUc')}</div>
+        )}
       </div>
-    </div>
+    </NodeCard>
   )
 }
 
@@ -523,7 +540,7 @@ function TreeEditor({ roots: rootsProp, onApply }: { roots: TreeNode[]; onApply:
     <div>
       <button onClick={() => setShowImport(true)}
         className="w-full py-2 text-sm border border-gray-300 rounded hover:bg-gray-100 text-gray-500 mb-3">
-        {t('editor.quickImport')}
+        <ClipboardPaste size={15} aria-hidden />{t('editor.quickImport')}
       </button>
 
       <FontSettings
@@ -556,10 +573,7 @@ function TreeEditor({ roots: rootsProp, onApply }: { roots: TreeNode[]; onApply:
         </div>
       )}
 
-      <button onClick={() => onApply(treeToJson(roots, fontSize, spacing, fontFamily))}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800 mt-4">
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={() => onApply(treeToJson(roots, fontSize, spacing, fontFamily))} />
 
       {showImport && (
         <QuickImport title={t('quickImport.structureTitle')} example={`公寓报修管理系统
@@ -749,7 +763,7 @@ function EntityEditor({ state: initial, onApply }: { state: EntityState; onApply
           {t('editor.addEntity')}
         </button>
         <button onClick={() => setShowImport(true)} className="px-3 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100 text-gray-500">
-          {t('editor.quickImport')}
+          <ClipboardPaste size={15} aria-hidden />{t('editor.quickImport')}
         </button>
       </div>
 
@@ -761,20 +775,12 @@ function EntityEditor({ state: initial, onApply }: { state: EntityState; onApply
       />
 
       {state.entities.map((ent) => (
-        <div key={ent.id} className="border border-gray-200 rounded-lg bg-white">
-          <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-100">
-            <span className="text-xs text-gray-400 mr-1">{t('editor.entityLabel')}</span>
-            <input className="flex-1 text-sm bg-transparent focus:outline-none font-medium"
-              value={ent.label} onChange={(e) => renameEntity(ent.id, e.target.value)} />
-            <span className="text-xs text-gray-400">({ent.attributes.length})</span>
-            <button onClick={() => removeEntity(ent.id)} className="text-gray-400 hover:text-red-500 text-sm ml-1" title={t('editor.deleteEntity')}>×</button>
-          </div>
-          <div className="px-3 py-2">
+        <NodeCard key={ent.id} type="entity" label={ent.label} count={ent.attributes.length}
+          onRename={label => renameEntity(ent.id, label)} onRemove={() => removeEntity(ent.id)}>
             <AttrList scope={ent.id} attributes={ent.attributes} editingKey={editingKey} setEditingKey={setEditingKey}
               onAdd={(id, l) => addAttr(ent.id, id, l)} onRemove={(id) => removeAttr(ent.id, id)}
               onRename={(id, l) => renameAttr(ent.id, id, l)} onMove={(f, t) => moveAttr(ent.id, f, t)} />
-          </div>
-        </div>
+        </NodeCard>
       ))}
 
       {unlinked.length > 0 && (
@@ -799,17 +805,14 @@ function EntityEditor({ state: initial, onApply }: { state: EntityState; onApply
                 ) : (
                   <span className="flex-1">{a.label}</span>
                 )}
-                <button onClick={() => removeUnlinked(a.id)} className="text-gray-400 hover:text-red-500 text-sm ml-1 shrink-0" title={t('editor.delete')}>×</button>
+                <button onClick={() => removeUnlinked(a.id)} className="row-delete" title={t('editor.delete')} aria-label={t('editor.delete')}><X size={14} /></button>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      <button onClick={() => onApply(entityToJson(state))}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={() => onApply(entityToJson(state))} />
 
       {showImport && (
         <QuickImport title={t('quickImport.entityTitle')} example={`用户 用户ID 用户名 密码 手机号 角色
@@ -832,6 +835,24 @@ function EntityEditor({ state: initial, onApply }: { state: EntityState; onApply
 
 // ====== Quick Import ======
 
+function MermaidImport({ title, hint, placeholder, text, onChange, onImport, onClose }: {
+  title: string; hint: string; placeholder: string; text: string
+  onChange: (text: string) => void; onImport: () => void; onClose: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <ModalFrame title={title} icon={ClipboardPaste} onClose={onClose}
+      footer={<>
+        <button className="dm-button" onClick={() => { onChange(''); onClose() }}>{t('quickImport.cancel')}</button>
+        <button className="dm-button dm-primary" onClick={onImport} disabled={!text.trim()}>{t('quickImport.import')}</button>
+      </>}>
+      <textarea className="dm-input min-h-40 font-mono text-sm" placeholder={placeholder}
+        aria-label={title} value={text} onChange={e => onChange(e.target.value)} />
+      <pre className="mt-3 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">{hint}</pre>
+    </ModalFrame>
+  )
+}
+
 function QuickImport({ title, example, onClose, onImport }: {
   title: string; example: string; onClose: () => void
   onImport: (lines: string[][]) => void
@@ -845,25 +866,17 @@ function QuickImport({ title, example, onClose, onImport }: {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
-      <div className="bg-white rounded-lg shadow-xl p-5 w-[420px]" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold">{title}</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-        </div>
-        <p className="text-xs text-gray-500 mb-2">{t('quickImport.hint')}</p>
-        <textarea className="w-full h-28 text-xs font-mono border border-gray-300 rounded p-2 mb-2 focus:outline-none focus:ring-1 focus:ring-black"
-          placeholder={`示例:\n${example}`} value={text}
-          onChange={(e) => setText(e.target.value)} />
-        <div className="text-[10px] text-gray-400 mb-3 bg-gray-50 rounded p-2">
-          {t('quickImport.formatExample')}{example.split('\n').map((line, i) => <span key={i}>{i > 0 && <br />}{line}</span>)}
-        </div>
-        <div className="flex gap-2">
-          <button onClick={handleImport} className="flex-1 py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">{t('quickImport.import')}</button>
-          <button onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100">{t('quickImport.cancel')}</button>
-        </div>
-      </div>
-    </div>
+    <ModalFrame title={title} icon={ClipboardPaste} onClose={onClose} subtitle={t('quickImport.hint')}
+      footer={<>
+        <button className="dm-button" onClick={onClose}>{t('editor.cancel')}</button>
+        <button className="dm-button dm-primary" onClick={handleImport} disabled={!text.trim()}>{t('quickImport.import')}</button>
+      </>}>
+      <textarea className="dm-input min-h-36 font-mono text-sm" aria-label={title}
+        placeholder={example} value={text} onChange={e => setText(e.target.value)} />
+      <p className="mt-3 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
+        {t('quickImport.formatExample')}{example}
+      </p>
+    </ModalFrame>
   )
 }
 
@@ -893,16 +906,17 @@ function AttrList({ scope, attributes, editingKey, setEditingKey, onAdd, onRemov
       <div className="flex gap-1 mb-2">
         <input className="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-black"
           placeholder={t('editor.addAttribute')} value={newLabel}
-          onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
+          onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add() }} />
         <button onClick={add} className="px-2 py-1 text-xs bg-black text-white rounded hover:bg-gray-800">{t('editor.add')}</button>
       </div>
       <div className="space-y-1">
         {attributes.map((a, i) => (
           <div key={`${a.id}:${i}`} draggable={editingKey !== keyOf(a.id)} tabIndex={0}
-            className={`flex items-center justify-between px-2 py-1 bg-gray-50 border rounded text-sm cursor-default transition-colors ${focusedIdx === i ? 'border-black ring-1 ring-black' : 'border-gray-200'} ${dragIdx === i ? 'opacity-40' : ''}`}
+            className={`item-row flex items-center justify-between px-2 py-1 bg-gray-50 border rounded text-sm cursor-default transition-colors ${focusedIdx === i ? 'border-black ring-1 ring-black' : 'border-gray-200'} ${dragIdx === i ? 'opacity-40' : ''}`}
             onDoubleClick={() => setEditingKey(keyOf(a.id))}
             onFocus={() => setFocusedIdx(i)} onBlur={() => setFocusedIdx(null)}
             onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return
               if ((e.key === 'Delete' || e.key === 'Backspace') && editingKey !== keyOf(a.id)) onRemove(a.id)
               // 同上：编辑框里的 Enter 不应重新打开编辑态
               if (e.key === 'Enter' && editingKey !== keyOf(a.id)) setEditingKey(keyOf(a.id))
@@ -910,7 +924,7 @@ function AttrList({ scope, attributes, editingKey, setEditingKey, onAdd, onRemov
             onDragStart={() => { if (editingKey === keyOf(a.id)) return; setDragIdx(i) }} onDragOver={(e) => e.preventDefault()}
             onDrop={() => { if (dragIdx !== null && dragIdx !== i) onMove(dragIdx, i); setDragIdx(null) }}
             onDragEnd={() => setDragIdx(null)}>
-            <span className="text-xs text-gray-300 mr-1 cursor-grab select-none">⋮⋮</span>
+            <GripVertical size={14} className="drag-icon" aria-hidden />
             {editingKey === keyOf(a.id) ? (
               <InlineEdit value={a.label} className="flex-1"
                 onSave={(v) => { onRename(a.id, v); setEditingKey(null) }}
@@ -920,7 +934,7 @@ function AttrList({ scope, attributes, editingKey, setEditingKey, onAdd, onRemov
                   else { const id = uid(); onAdd(id, ''); setEditingKey(keyOf(id)) }
                 }} />
             ) : (<span className="flex-1">{a.label}</span>)}
-            <button onClick={() => onRemove(a.id)} className="text-gray-400 hover:text-red-500 text-sm ml-1 shrink-0" title={t('editor.delete')}>×</button>
+            <button onClick={() => onRemove(a.id)} className="row-delete" title={t('editor.delete')} aria-label={t('editor.delete')}><X size={14} /></button>
           </div>
         ))}
         {attributes.length === 0 && (
@@ -1049,7 +1063,7 @@ function SequenceEditor({ state: initial, onApply }: { state?: SequenceState; on
       <div className="space-y-2">
         {participants.map((p, i) => (
           <div key={`${p.id}:${i}`} draggable={editingKey !== `p:${i}:${p.id}`} tabIndex={0}
-            className={`bg-white border border-gray-200 rounded p-2 transition-opacity ${dragPartIdx === i ? 'opacity-40' : ''}`}
+            className={`uml-node bg-white border border-gray-200 transition-opacity ${dragPartIdx === i ? 'opacity-40' : ''}`}
             onDragStart={() => { if (editingKey === `p:${i}:${p.id}`) return; setDragPartIdx(i) }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={() => { if (dragPartIdx !== null && dragPartIdx !== i) moveParticipant(dragPartIdx, i); setDragPartIdx(null) }}
@@ -1062,8 +1076,8 @@ function SequenceEditor({ state: initial, onApply }: { state?: SequenceState; on
               }
             }}>
             <div className="flex items-center justify-between mb-1">
-              <span className="text-xs text-gray-400 cursor-grab select-none">⋮⋮ {t('editor.participantLabel')}</span>
-              <button onClick={() => removeParticipant(p.id)} className="text-gray-400 hover:text-red-500 text-sm" title={t('editor.deleteParticipant')}>×</button>
+              <span className="uml-node-type"><GripVertical size={14} className="drag-icon" aria-hidden />{t('editor.participantLabel')}</span>
+              <button onClick={() => removeParticipant(p.id)} className="row-delete" title={t('editor.deleteParticipant')} aria-label={t('editor.deleteParticipant')}><Trash2 size={14} /></button>
             </div>
             {editingKey === `p:${i}:${p.id}` ? (
               <InlineEdit value={p.label}
@@ -1079,8 +1093,9 @@ function SequenceEditor({ state: initial, onApply }: { state?: SequenceState; on
             <div className="flex gap-1 mt-2">
               {(['actor', 'system', 'database'] as const).map((type) => (
                 <button key={type} onClick={() => setType(p.id, type)}
-                  className={`px-2 py-0.5 text-xs rounded ${p.participantType === type ? 'bg-black text-white' : 'bg-gray-100 hover:bg-gray-200'}`}>
-                  {type}
+                  aria-pressed={p.participantType === type}
+                  className={`uml-choice ${p.participantType === type ? 'bg-black text-white' : 'bg-gray-100 hover:bg-gray-200'}`}>
+                  {t('editor.participant.' + type)}
                 </button>
               ))}
             </div>
@@ -1129,7 +1144,7 @@ function SequenceEditor({ state: initial, onApply }: { state?: SequenceState; on
                     removeMessage(msg.id)
                   }
                 }}>
-                <span className="text-xs text-gray-300 mr-1 cursor-grab select-none">⋮⋮</span>
+                <GripVertical size={14} className="drag-icon" aria-hidden />
                 <span className="text-gray-500 truncate">{getLabel(msg.source)}</span>
                 <span className="text-gray-400">→</span>
                 <span className="text-gray-500 truncate">{getLabel(msg.target)}</span>
@@ -1161,39 +1176,12 @@ function SequenceEditor({ state: initial, onApply }: { state?: SequenceState; on
           </div>
         </div>
 
-      <button onClick={handleApply}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={handleApply} />
 
       {/* Mermaid Import Modal */}
-      {showMermaid && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setShowMermaid(false)}>
-          <div className="bg-white rounded-lg shadow-xl p-5 w-[460px]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold">{t('editor.mermaidTitle')}</h3>
-              <button onClick={() => setShowMermaid(false)} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-            </div>
-            <pre className="text-[10px] text-gray-400 mb-2 whitespace-pre-wrap">{t('editor.mermaidHint')}</pre>
-            <textarea
-              className="w-full h-40 text-xs font-mono border border-gray-300 rounded p-2 mb-3 focus:outline-none focus:ring-1 focus:ring-black"
-              placeholder={t('editor.mermaidPlaceholder')}
-              value={mermaidText}
-              onChange={(e) => setMermaidText(e.target.value)}
-            />
-            <div className="flex gap-2">
-              <button onClick={handleMermaidImport}
-                className="flex-1 py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-                {t('quickImport.import')}
-              </button>
-              <button onClick={() => { setShowMermaid(false); setMermaidText('') }}
-                className="px-4 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100">
-                {t('quickImport.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showMermaid && <MermaidImport title={t('editor.mermaidTitle')} hint={t('editor.mermaidHint')}
+        placeholder={t('editor.mermaidPlaceholder')} text={mermaidText} onChange={setMermaidText}
+        onImport={handleMermaidImport} onClose={() => setShowMermaid(false)} />}
     </div>
   )
 }
@@ -1379,7 +1367,7 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
       <div className="space-y-2">
         {classes.map((cls, ci) => (
           <div key={`${cls.id}:${ci}`} draggable={editingKey !== `class:${ci}:${cls.id}`} tabIndex={0}
-            className={`bg-white border border-gray-200 rounded p-2 transition-opacity ${dragClassIdx === ci ? 'opacity-40' : ''}`}
+            className={`uml-node bg-white border border-gray-200 transition-opacity ${dragClassIdx === ci ? 'opacity-40' : ''}`}
             onDragStart={() => { if (editingKey === `class:${ci}:${cls.id}`) return; setDragClassIdx(ci) }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={() => { if (dragClassIdx !== null && dragClassIdx !== ci) moveClass(dragClassIdx, ci); setDragClassIdx(null) }}
@@ -1392,14 +1380,15 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
               }
             }}>
             <div className="flex items-center justify-between mb-1">
-              <span className="text-xs text-gray-400 cursor-grab select-none">⋮⋮ {t('editor.classLabel')}</span>
-              <button onClick={() => removeClass(cls.id)} className="text-gray-400 hover:text-red-500 text-sm" title={t('editor.deleteClass')}>×</button>
+              <span className="uml-node-type"><GripVertical size={14} className="drag-icon" aria-hidden />{t('editor.classLabel')}</span>
+              <button onClick={() => removeClass(cls.id)} className="row-delete" title={t('editor.deleteClass')} aria-label={t('editor.deleteClass')}><Trash2 size={14} /></button>
             </div>
             {/* 类型切换：类 / 接口 / 枚举 */}
             <div className="flex gap-1 mb-1">
               {(['class', 'interface', 'enum'] as const).map((tp) => (
                 <button key={tp} onClick={() => setClassType(cls.id, tp)}
-                  className={`px-2 py-0.5 text-[10px] rounded ${(cls.type ?? 'class') === tp ? 'bg-black text-white' : 'bg-gray-100 hover:bg-gray-200'}`}>
+                  aria-pressed={(cls.type ?? 'class') === tp}
+                  className={`uml-choice ${(cls.type ?? 'class') === tp ? 'bg-black text-white' : 'bg-gray-100 hover:bg-gray-200'}`}>
                   {t(`editor.classType${tp.charAt(0).toUpperCase()}${tp.slice(1)}`)}
                 </button>
               ))}
@@ -1455,39 +1444,12 @@ function ClassEditor({ state: initial, onApply }: { state?: ClassState; onApply:
         ))}
       </div>
 
-      <button onClick={handleApply}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={handleApply} />
 
       {/* Mermaid Import Modal */}
-      {showMermaid && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setShowMermaid(false)}>
-          <div className="bg-white rounded-lg shadow-xl p-5 w-[460px]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold">{t('editor.mermaidClassTitle')}</h3>
-              <button onClick={() => setShowMermaid(false)} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-            </div>
-            <pre className="text-[10px] text-gray-400 mb-2 whitespace-pre-wrap">{t('editor.mermaidClassHint')}</pre>
-            <textarea
-              className="w-full h-40 text-xs font-mono border border-gray-300 rounded p-2 mb-3 focus:outline-none focus:ring-1 focus:ring-black"
-              placeholder={t('editor.mermaidClassPlaceholder')}
-              value={mermaidText}
-              onChange={(e) => setMermaidText(e.target.value)}
-            />
-            <div className="flex gap-2">
-              <button onClick={handleMermaidImport}
-                className="flex-1 py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-                {t('quickImport.import')}
-              </button>
-              <button onClick={() => { setShowMermaid(false); setMermaidText('') }}
-                className="px-4 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100">
-                {t('quickImport.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showMermaid && <MermaidImport title={t('editor.mermaidClassTitle')} hint={t('editor.mermaidClassHint')}
+        placeholder={t('editor.mermaidClassPlaceholder')} text={mermaidText} onChange={setMermaidText}
+        onImport={handleMermaidImport} onClose={() => setShowMermaid(false)} />}
     </div>
   )
 }
@@ -1607,7 +1569,7 @@ function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; on
       <div className="space-y-2">
         {nodes.map((node, i) => (
           <div key={`${node.id}:${i}`} draggable={editingKey !== `a:${i}:${node.id}`} tabIndex={0}
-            className={`bg-white border border-gray-200 rounded p-2 transition-opacity ${dragNodeIdx === i ? 'opacity-40' : ''}`}
+            className={`uml-node bg-white border border-gray-200 transition-opacity ${dragNodeIdx === i ? 'opacity-40' : ''}`}
             onDragStart={() => { if (editingKey === `a:${i}:${node.id}`) return; setDragNodeIdx(i) }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={() => { if (dragNodeIdx !== null && dragNodeIdx !== i) moveNode(dragNodeIdx, i); setDragNodeIdx(null) }}
@@ -1620,10 +1582,10 @@ function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; on
               }
             }}>
             <div className="flex items-center justify-between mb-1">
-              <span className="text-xs text-gray-400 cursor-grab select-none">
-                ⋮⋮ {t(`editor.${node.nodeType}Node`)}
+              <span className="uml-node-type">
+                <GripVertical size={14} className="drag-icon" aria-hidden />{t(`editor.${node.nodeType}Node`)}
               </span>
-              <button onClick={() => requestRemoveNode(node.id, node.nodeType)} className="text-gray-400 hover:text-red-500 text-sm" title={t('editor.deleteAction')}>×</button>
+              <button onClick={() => requestRemoveNode(node.id, node.nodeType)} className="row-delete" title={t('editor.deleteAction')} aria-label={t('editor.deleteAction')}><Trash2 size={14} /></button>
             </div>
             {node.nodeType === 'start' || node.nodeType === 'end' ? (
               <div className="text-sm text-gray-500">{node.nodeType === 'start' ? t('editor.startNode') : t('editor.endNode')}</div>
@@ -1674,39 +1636,12 @@ function ActivityEditor({ state: initial, onApply }: { state?: ActivityState; on
         </div>
       </div>
 
-      <button onClick={handleApply}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={handleApply} />
 
       {/* Mermaid Import Modal */}
-      {showMermaid && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setShowMermaid(false)}>
-          <div className="bg-white rounded-lg shadow-xl p-5 w-[460px]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold">{t('editor.mermaidActivityTitle')}</h3>
-              <button onClick={() => setShowMermaid(false)} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-            </div>
-            <pre className="text-[10px] text-gray-400 mb-2 whitespace-pre-wrap">{t('editor.mermaidActivityHint')}</pre>
-            <textarea
-              className="w-full h-40 text-xs font-mono border border-gray-300 rounded p-2 mb-3 focus:outline-none focus:ring-1 focus:ring-black"
-              placeholder={t('editor.mermaidActivityPlaceholder')}
-              value={mermaidText}
-              onChange={(e) => setMermaidText(e.target.value)}
-            />
-            <div className="flex gap-2">
-              <button onClick={handleMermaidImport}
-                className="flex-1 py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-                {t('quickImport.import')}
-              </button>
-              <button onClick={() => { setShowMermaid(false); setMermaidText('') }}
-                className="px-4 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100">
-                {t('quickImport.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showMermaid && <MermaidImport title={t('editor.mermaidActivityTitle')} hint={t('editor.mermaidActivityHint')}
+        placeholder={t('editor.mermaidActivityPlaceholder')} text={mermaidText} onChange={setMermaidText}
+        onImport={handleMermaidImport} onClose={() => setShowMermaid(false)} />}
     </div>
   )
 }
@@ -1822,7 +1757,7 @@ function DeploymentEditor({ state: initial, onApply }: { state?: DeploymentState
       <div className="space-y-2">
         {nodes.map((node, i) => (
           <div key={`${node.id}:${i}`} draggable={editingKey !== `d:${i}:${node.id}`} tabIndex={0}
-            className={`bg-white border border-gray-200 rounded p-2 transition-opacity ${dragNodeIdx === i ? 'opacity-40' : ''}`}
+            className={`uml-node bg-white border border-gray-200 transition-opacity ${dragNodeIdx === i ? 'opacity-40' : ''}`}
             onDragStart={() => { if (editingKey === `d:${i}:${node.id}`) return; setDragNodeIdx(i) }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={() => { if (dragNodeIdx !== null && dragNodeIdx !== i) moveNode(dragNodeIdx, i); setDragNodeIdx(null) }}
@@ -1835,8 +1770,8 @@ function DeploymentEditor({ state: initial, onApply }: { state?: DeploymentState
               }
             }}>
             <div className="flex items-center justify-between mb-1">
-              <span className="text-xs text-gray-400 cursor-grab select-none">⋮⋮ {depLabel(node.nodeType)}</span>
-              <button onClick={() => removeNode(node.id)} className="text-gray-400 hover:text-red-500 text-sm" title={t('editor.deleteServer')}>×</button>
+              <span className="uml-node-type"><GripVertical size={14} className="drag-icon" aria-hidden />{depLabel(node.nodeType)}</span>
+              <button onClick={() => removeNode(node.id)} className="row-delete" title={t('editor.deleteServer')} aria-label={t('editor.deleteServer')}><Trash2 size={14} /></button>
             </div>
             {editingKey === `d:${i}:${node.id}` ? (
               <InlineEdit value={node.label}
@@ -1886,39 +1821,12 @@ function DeploymentEditor({ state: initial, onApply }: { state?: DeploymentState
         </div>
       </div>
 
-      <button onClick={handleApply}
-        className="w-full py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-        {t('editor.apply')}
-      </button>
+      <ApplyBar onApply={handleApply} />
 
       {/* Mermaid Import Modal */}
-      {showMermaid && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setShowMermaid(false)}>
-          <div className="bg-white rounded-lg shadow-xl p-5 w-[460px]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold">{t('editor.mermaidDeploymentTitle')}</h3>
-              <button onClick={() => setShowMermaid(false)} className="text-gray-400 hover:text-black text-lg leading-none">×</button>
-            </div>
-            <pre className="text-[10px] text-gray-400 mb-2 whitespace-pre-wrap">{t('editor.mermaidDeploymentHint')}</pre>
-            <textarea
-              className="w-full h-40 text-xs font-mono border border-gray-300 rounded p-2 mb-3 focus:outline-none focus:ring-1 focus:ring-black"
-              placeholder={t('editor.mermaidDeploymentPlaceholder')}
-              value={mermaidText}
-              onChange={(e) => setMermaidText(e.target.value)}
-            />
-            <div className="flex gap-2">
-              <button onClick={handleMermaidImport}
-                className="flex-1 py-2 bg-black text-white text-sm font-medium rounded hover:bg-gray-800">
-                {t('quickImport.import')}
-              </button>
-              <button onClick={() => { setShowMermaid(false); setMermaidText('') }}
-                className="px-4 py-2 text-sm border border-gray-300 rounded hover:bg-gray-100">
-                {t('quickImport.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showMermaid && <MermaidImport title={t('editor.mermaidDeploymentTitle')} hint={t('editor.mermaidDeploymentHint')}
+        placeholder={t('editor.mermaidDeploymentPlaceholder')} text={mermaidText} onChange={setMermaidText}
+        onImport={handleMermaidImport} onClose={() => setShowMermaid(false)} />}
     </div>
   )
 }

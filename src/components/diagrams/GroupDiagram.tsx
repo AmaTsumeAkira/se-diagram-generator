@@ -1,6 +1,8 @@
-import { useMemo } from 'react'
-import { ReactFlow, Background, MarkerType } from '@xyflow/react'
+import { useEffect, useMemo } from 'react'
+import { ReactFlow, MarkerType, useReactFlow, useStore } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import CanvasControls from './CanvasControls'
+import { sidePad, TOOLBAR_PAD, ZOOM_MAX, ZOOM_MIN } from './canvasViewport'
 import ActorNode from '../nodes/ActorNode'
 import UseCaseEllipseNode from '../nodes/UseCaseEllipseNode'
 import EntityNode from '../nodes/EntityNode'
@@ -11,10 +13,28 @@ import { groupLayout, type GroupType } from '../../utils/groupLayout'
 const nodeTypes = { actor: ActorNode, usecase: UseCaseEllipseNode, rectangle: EntityNode, ellipse: AttributeEllipseNode }
 interface Props {
   config: DiagramConfig
-  showGrid?: boolean
 }
 
-function GroupDiagram({ config, showGrid = true, type }: Props & { type: GroupType }) {
+const fitOptions = (width: number) => ({
+  padding: { x: `${sidePad(width)}px`, top: `${TOOLBAR_PAD}px`, bottom: `${TOOLBAR_PAD}px` },
+} as const)
+
+function GroupControls({ nodes }: Pick<DiagramConfig, 'nodes'>) {
+  const { fitView, zoomTo } = useReactFlow()
+  const width = useStore(state => state.width)
+  const height = useStore(state => state.height)
+  const zoom = useStore(state => state.transform[2])
+
+  // React Flow 已监听容器尺寸。侧栏宽度、内容或窗口改变后重新适配。
+  useEffect(() => {
+    if (width && height) void fitView(fitOptions(width))
+  }, [fitView, width, height, nodes])
+
+  return <CanvasControls zoom={zoom} onZoom={zoomTo} onFit={() => fitView(fitOptions(width))} />
+}
+
+function GroupDiagram({ config, type }: Props & { type: GroupType }) {
+  const width = useStore(state => state.width)
   const graph = useMemo(() => {
     const { nodes, edges } = groupLayout(type, config)
     const useCase = type === 'usecase'
@@ -29,9 +49,10 @@ function GroupDiagram({ config, showGrid = true, type }: Props & { type: GroupTy
   }, [config, type])
   return (
     <ReactFlow {...graph} nodeTypes={nodeTypes}
-      fitView fitViewOptions={{ padding: 0.3 }}
+      fitView fitViewOptions={fitOptions(width)}
+      minZoom={ZOOM_MIN} maxZoom={ZOOM_MAX} attributionPosition="bottom-left"
       nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}>
-      {showGrid && <Background color="#e5e5e5" gap={20} />}
+      <GroupControls nodes={graph.nodes} />
     </ReactFlow>
   )
 }

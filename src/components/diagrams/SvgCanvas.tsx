@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import CanvasControls from './CanvasControls'
+import { sidePad, TOOLBAR_PAD, ZOOM_MAX, ZOOM_MIN } from './canvasViewport'
 
 /** 取出自绘 SVG 的固有尺寸 */
 function svgSize(svg: string): { w: number; h: number } {
@@ -7,10 +8,6 @@ function svgSize(svg: string): { w: number; h: number } {
   return m ? { w: Number(m[1]), h: Number(m[2]) } : { w: 0, h: 0 }
 }
 
-const ZOOM_MIN = 0.1
-const ZOOM_MAX = 3
-const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
-const FIT_PAD = 40
 const DBLCLICK_FACTOR = 1.2
 /** 滚轮灵敏度，对齐 React Flow(d3-zoom) 默认手感：scale *= 2^(-deltaY * 0.002) */
 const WHEEL_K = 0.002
@@ -22,16 +19,15 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 /**
  * 自绘 SVG 画布：与用例图/实体属性图（React Flow）**同一套交互**
  * —— 空白处拖动平移、滚轮缩放（以光标为中心）、触控板双指捏合、双击放大、
- * 右上角 −／百分比／＋／适应画布。
+ * 右下角 −／百分比／＋／适应画布。
  *
  * 实现方式与 React Flow 一致：不用容器滚动，而是对内容做 `translate + scale` 变换，
  * 因此不会出现「SVG 固有宽度把父级 flex item 撑破」的问题（旧 ERDiagram 注释记的就是这个坑）。
  *
  * 初始视图 = 自适应（`fitView` 语义：整张图放进视口，最多放大到 3×）；
- * 用户一旦拖动/缩放即切到自己的视图，点「适应画布」或百分比按钮回到自适应。
+ * 用户一旦拖动/缩放即切到自己的视图，点「适应画布」回到自适应，点百分比恢复 100%。
  */
 export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: string; selectedNodeId?: string | null; onNodeSelect?: (id: string) => void }) {
-  const { t } = useTranslation()
   const markup = useMemo(() => ({ __html: svg }), [svg])
   const { w: svgW, h: svgH } = useMemo(() => svgSize(svg), [svg])
 
@@ -39,7 +35,7 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
   useEffect(() => {
     wrapRef.current?.querySelectorAll<SVGElement>('.flow-shape').forEach((shape) => {
       const selected = shape.dataset.nodeId === selectedNodeId
-      shape.setAttribute('stroke', selected ? '#2563eb' : '#000')
+      shape.setAttribute('stroke', selected ? '#4f46e5' : '#000')
       shape.setAttribute('stroke-width', selected ? '2.5' : '1.5')
       if (onNodeSelect) {
         shape.setAttribute('tabindex', '0')
@@ -65,7 +61,10 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
   useLayoutEffect(() => {
     const el = wrapRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }))
+    const ro = new ResizeObserver(() => {
+      setBox({ w: el.clientWidth, h: el.clientHeight })
+      setUserView(null)
+    })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -73,7 +72,7 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
   const fitView = useCallback((): View => {
     if (!box.w || !box.h || !svgW || !svgH) return { x: 0, y: 0, zoom: 1 }
     const zoom = clamp(
-      Math.min((box.w - FIT_PAD * 2) / svgW, (box.h - FIT_PAD * 2) / svgH),
+      Math.min((box.w - sidePad(box.w) * 2) / svgW, (box.h - TOOLBAR_PAD * 2) / svgH),
       ZOOM_MIN,
       ZOOM_MAX,
     )
@@ -117,16 +116,6 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
   }, [zoomBy])
-
-  const step = (dir: 1 | -1) => {
-    const z = view.zoom
-    const idx = ZOOM_STEPS.findIndex((s) => Math.abs(s - z) < 0.001)
-    const next = idx === -1
-      ? ((dir === 1 ? ZOOM_STEPS.find((s) => s > z) : [...ZOOM_STEPS].reverse().find((s) => s < z)) ?? z)
-      : ZOOM_STEPS[clamp(idx + dir, 0, ZOOM_STEPS.length - 1)]
-    const el = wrapRef.current
-    if (el) zoomTo(el.clientWidth / 2, el.clientHeight / 2, next)
-  }
 
   // 指针拖动平移 + 双指捏合（对齐 React Flow 的 panOnDrag / zoomOnPinch）
   const pointers = useRef(new Map<number, { x: number; y: number }>())
@@ -195,10 +184,8 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
     }
   }
 
-  const btn = 'px-1.5 py-0.5 rounded border border-gray-300 bg-white text-[11px] leading-4 hover:bg-gray-100 disabled:opacity-30'
-
   return (
-    <div className="w-full h-full relative bg-white overflow-hidden">
+    <div className="w-full h-full relative overflow-hidden">
       <div
         ref={wrapRef}
         className={`absolute inset-0 touch-none select-none ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
@@ -228,22 +215,11 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
           dangerouslySetInnerHTML={markup}
         />
       </div>
-      <div
-        className="absolute top-2 right-3 flex items-center gap-1 rounded-md border border-gray-200 bg-white/95 px-1 py-0.5 shadow-sm"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <button type="button" className={btn} onClick={() => step(-1)} disabled={view.zoom <= ZOOM_MIN} title={t('diagram.zoomOut')}>−</button>
-        <button
-          type="button"
-          className={`${btn} min-w-[3.2rem]`}
-          onClick={() => { const el = wrapRef.current; if (el) zoomTo(el.clientWidth / 2, el.clientHeight / 2, 1) }}
-          title={t('diagram.zoomReset')}
-        >{Math.round(view.zoom * 100)}%</button>
-        <button type="button" className={btn} onClick={() => step(1)} disabled={view.zoom >= ZOOM_MAX} title={t('diagram.zoomIn')}>＋</button>
-        <button type="button" className={`${btn} ml-0.5`} onClick={() => setUserView(null)} title={t('diagram.fitView')}>
-          <span aria-hidden="true">⤢</span>
-        </button>
-      </div>
+      <CanvasControls
+        zoom={view.zoom}
+        onZoom={zoom => zoomTo(box.w / 2, box.h / 2, zoom)}
+        onFit={() => setUserView(null)}
+      />
     </div>
   )
 }
