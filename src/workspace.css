@@ -1,6 +1,6 @@
 .diagram-app {
   display: flex;
-  height: 100%;
+  height: 100vh; height: 100dvh;
   flex-direction: column;
   overflow: hidden;
 }
@@ -23,7 +23,7 @@
   color: #161e32;
   white-space: nowrap;
 }
-.brand img { border-radius: 10px; box-shadow: 0 2px 4px #4f46e526; }
+.brand img { flex: none; border-radius: 10px; box-shadow: 0 2px 4px #4f46e526; }
 .history-actions { gap: 3px; }
 .history-actions::before, .divider {
   content: "";
@@ -81,7 +81,7 @@
   scrollbar-color: #d9ddec transparent;
   padding: 14px 8px;
 }
-.diagram-rail button {
+.diagram-rail :is(a, button) {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -96,8 +96,8 @@
   font-weight: 500;
   line-height: 1.25;
 }
-.diagram-rail button:hover { color: var(--accent); background: #f2f4fb; }
-.diagram-rail button[aria-selected="true"] { color: var(--accent); font-weight: 650; background: #ebebff; }
+.diagram-rail :is(a, button):hover { color: var(--accent); background: #f2f4fb; }
+.diagram-rail :is(a, button)[aria-selected="true"] { color: var(--accent); font-weight: 650; background: #ebebff; }
 .diagram-rail .rail-settings { margin: 6px 8px 14px; }
 .diagram-rail .rail-settings:hover { color: var(--accent); }
 #editor {
@@ -167,7 +167,7 @@
 }
 @media (max-width: 960px) {
   .diagram-rail { width: 82px; }
-  .diagram-rail button { font-size: 11px; }
+  .diagram-rail :is(a, button) { font-size: 11px; }
   .app-actions { gap: 8px; }
 }
 @media (max-width: 820px) {
@@ -181,7 +181,7 @@
   .workbench { flex-direction: column; }
   .diagram-rail { width: 100%; border: 0; border-bottom: 1px solid var(--line); }
   .diagram-rail nav { flex-direction: row; padding: 6px 8px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .diagram-rail button { min-height: 38px; flex-direction: row; font-size: 13px; gap: 6px; padding: 0 11px; border-radius: 8px; }
+  .diagram-rail :is(a, button) { min-height: 38px; flex-direction: row; font-size: 13px; gap: 6px; padding: 0 11px; border-radius: 8px; }
   .diagram-rail svg { width: 17px; height: 17px; }
   #editor { position: absolute; inset: 0; z-index: 6; width: 100%; border: 0; }
   .editor-hide { width: auto; padding: 0 10px; background: var(--accent-soft); color: var(--accent); }
@@ -198,7 +198,7 @@
   .brand { min-width: 0; }
   .brand span { text-overflow: ellipsis; overflow: hidden; font-size: 14px; }
 }
-@media (max-width: 360px) {
+@media (max-width: 410px) {
   .brand span { display: none; }
   .brand { flex: 1; }
 }

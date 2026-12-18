@@ -20,7 +20,8 @@
     "test:sql": "tsx api/sql-regression.ts && tsx api/sql-ddl-regression.ts && tsx api/sql-inference-regression.ts && tsx api/sql-integration-regression.ts",
     "audit:sql": "python3 api/sql-sqlite-oracle.py && tsx api/sql-layout-benchmark.ts && tsx api/sql-audit.ts",
     "test:audit": "node --import tsx docs/audit-2026-12-17/engine.mjs",
-    "test:browser": "tsx api/browser-regression.ts"
+    "test:browser": "tsx api/browser-regression.ts",
+    "test:seo": "python3 docs/audit-2026-12-17/seo.py"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",

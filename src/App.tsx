@@ -1,5 +1,5 @@
 import { useErElkLayout } from './hooks/useErElkLayout'
-import { Undo2, Redo2, Download, Settings2, Keyboard, Grid2X2, Languages, RotateCcw, Check, Ellipsis, Upload, Eye, PanelLeftClose } from 'lucide-react'
+import { Undo2, Redo2, Download, Settings2, Keyboard, Grid2X2, Languages, RotateCcw, Check, Ellipsis, Upload, Eye, PanelLeftClose, BookOpen } from 'lucide-react'
 import { lazy, Suspense, useState, useCallback, useMemo, useEffect, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ReactFlowProvider } from '@xyflow/react'
@@ -8,6 +8,8 @@ import NodeEditor from './components/panels/NodeEditor'
 import ExportDataModal from './components/panels/ExportDataModal'
 import SettingsModal from './components/panels/SettingsModal'
 import DiagramNav from './components/DiagramNav'
+import Guide from './seo/Guide'
+import { useDiagramPage } from './seo/useDiagramPage'
 import CanvasToolbar from './components/CanvasToolbar'
 import ModalFrame from './components/panels/ModalFrame'
 import PromoPopup from './components/PromoPopup'
@@ -61,7 +63,7 @@ function App() {
   const [focused, setFocused] = useState(false)
   const editorOpen = !focused && (mobile ? mobileEditor : desktopEditor)
   const setEditor = mobile ? setMobileEditor : setDesktopEditor
-  const [active, setActive] = useState<DiagramType>('usecase')
+  const { page, base, active, navigate } = useDiagramPage()
   const [selectedFlowStep, setSelectedFlowStep] = useState<string | null>(null)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const toggleLang = () => { const next = i18n.language === 'zh' ? 'en' : 'zh'; i18n.changeLanguage(next); safeSetItem('lang', next) }
@@ -225,7 +227,8 @@ function App() {
   }
 
   return (
-    <div className="diagram-app" data-focus={focused} data-mobile={mobile} lang={i18n.language}>
+    <>
+    <div className="diagram-app" id="workspace" tabIndex={-1} data-focus={focused} data-mobile={mobile} lang={i18n.language}>
       {session.unreadable && <div role="alert" className="bg-amber-50 p-2 text-sm text-amber-900">
         {t('import.recovery')}
         <button className="ml-2 underline" onClick={() => downloadJson(session.unreadable, 'diagram-recovery.json')}>
@@ -238,10 +241,14 @@ function App() {
           <button className="ml-2 underline" onClick={() => downloadConflict(conflictKey)}>{t('import.downloadConflict')}</button>}
       </div>}
       <header className="app-bar">
-        <h1 className="brand">
-          <img src={import.meta.env.BASE_URL + 'favicon.svg'} width="34" height="34" alt="" />
+        <a className="brand" href={base} aria-label={t('app.title')} onClick={e => {
+          if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+          e.preventDefault()
+          navigate('home')
+        }}>
+          <img src={base + 'favicon.svg'} width="34" height="34" alt="" />
           <span>{t('app.title')}</span>
-        </h1>
+        </a>
         <div className="history-actions">
           <button className="toolbar-icon" onClick={undo} disabled={!canUndo}
             title={t('toolbar.undo') + ' (Ctrl+Z)'} aria-label={t('toolbar.undo')}><Undo2 size={18} /></button>
@@ -249,6 +256,16 @@ function App() {
             title={t('toolbar.redo') + ' (Ctrl+Y)'} aria-label={t('toolbar.redo')}><Redo2 size={18} /></button>
         </div>
         <div className="app-actions">
+          <a className="toolbar-action contact-action" href="#guide" title={t('toolbar.guide')} aria-label={t('toolbar.guide')}
+            onClick={e => {
+              if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+              e.preventDefault()
+              const guide = document.getElementById('guide')
+              guide?.focus({ preventScroll: true })
+              guide?.scrollIntoView({ block: 'start' })
+            }}>
+            <BookOpen size={17} aria-hidden /><span>{t('toolbar.guide')}</span>
+          </a>
           <PromoPopup />
           <span className="divider" />
           <button onClick={handleImport} className="toolbar-action import-action" title={t('toolbar.import')} aria-label={t('toolbar.import')}>
@@ -288,7 +305,7 @@ function App() {
       </header>
 
       <div className="workbench">
-        <DiagramNav active={active} mobile={mobile} onChange={setActive} onSettings={() => setShowSettings(true)} />
+        <DiagramNav active={active} mobile={mobile} base={base} onChange={navigate} onSettings={() => setShowSettings(true)} />
         <main id="diagram-workspace" role="tabpanel" aria-labelledby={'diagram-' + active}>
           <aside id="editor" hidden={!editorOpen}>
             <button className="editor-hide" onClick={() => setEditor(false)}
@@ -413,6 +430,8 @@ function App() {
         </ModalFrame>
       )}
     </div>
+    <Guide key={page} page={page} base={base} navigate={navigate} />
+    </>
   )
 }
 

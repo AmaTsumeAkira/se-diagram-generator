@@ -12,6 +12,7 @@ export default {
     flowchart: 'Flowchart',
   },
   toolbar: {
+    guide: 'Guides (中文)',
     loading: 'Loading diagram',
     openEditor: 'Edit diagram',
     closeEditor: 'Hide editor',

@@ -12,6 +12,7 @@ export default {
     flowchart: '程序流程图',
   },
   toolbar: {
+    guide: '绘图指南',
     loading: '正在载入图表',
     openEditor: '编辑图表',
     closeEditor: '收起编辑面板',

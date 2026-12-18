@@ -1,0 +1,81 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { Plugin } from 'vite'
+import Guide from '../src/seo/Guide'
+import { diagramGuides } from '../src/data/diagramGuides'
+import { brand, pageMeta, pages, pagePath, readPage, site, type Page } from '../src/seo/pages'
+import { TAB_KEYS } from '../src/utils/configSerialize'
+import { buildDiagramExamples } from './diagramExamples'
+
+function renderPage(template: string, page: Page) {
+  const base = page === 'home' ? './' : '../'
+  const { title, names, properties, image, canonical, json } = pageMeta(page)
+  const head = [
+    createElement('title', null, title),
+    createElement('link', { rel: 'canonical', href: canonical }),
+    ...Object.entries({ ...names, 'twitter:card': 'summary_large_image', 'twitter:image': image })
+      .map(([name, content]) => createElement('meta', { name, content })),
+    ...Object.entries({
+      ...properties, 'og:site_name': brand, 'og:locale': 'zh_CN', 'og:type': 'website',
+      'og:image': image, 'og:image:width': '1200', 'og:image:height': '630',
+      'og:image:alt': '软件工程图生成器与程序流程图示例',
+    }).map(([property, content]) => createElement('meta', { property, content })),
+  ].map(tag => renderToStaticMarkup(tag)).join('\n    ')
+  const guide = renderToStaticMarkup(createElement(Guide, { page, base }))
+  return template
+    .replace('</head>', () => head + '\n    <script type="application/ld+json" id="page-schema">' + json + '</script>\n  </head>')
+    .replace('<!--diagram-guide-->', () => guide)
+}
+
+function buildAssets() {
+  const sitemap = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...pages.map(page => '  <url><loc>' + site + pagePath(page) + '</loc></url>'),
+    '</urlset>\n',
+  ].join('\n')
+  const files = new Map([['sitemap.xml', sitemap]])
+  const examples = buildDiagramExamples()
+  for (const key of TAB_KEYS) files.set('examples/' + diagramGuides[key].slug + '.svg', examples[key])
+  return files
+}
+
+/** Keep one hashed application bundle. Every route also works on a plain static file host. */
+export function staticPages(): Plugin {
+  return {
+    name: 'diagram-static-pages',
+    configureServer(server) {
+      const assets = buildAssets()
+      server.middlewares.use((req, res, next) => {
+        const path = req.url?.split('?')[0].slice(1) ?? ''
+        const asset = assets.get(path)
+        if (!asset) return next()
+        res.setHeader('Content-Type', path.endsWith('.svg') ? 'image/svg+xml' : 'application/xml; charset=utf-8')
+        res.end(asset)
+      })
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (!ctx.server) return
+        const path = (ctx.originalUrl ?? ctx.path).split('?')[0]
+        return renderPage(html, readPage(path).page)
+      },
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_, bundle) {
+        const root = bundle['index.html']
+        if (root?.type !== 'asset' || typeof root.source !== 'string' || !root.source.includes('<!--diagram-guide-->'))
+          throw new Error('Missing Vite HTML entry for static diagram pages')
+        // Only rewrite Vite asset URLs, before inserting page-specific internal links.
+        const nested = root.source.replace(/\b(src|href)="\.\//g, '$1="../')
+        root.source = renderPage(root.source, 'home')
+        for (const key of TAB_KEYS) {
+          this.emitFile({ type: 'asset', fileName: pagePath(key) + 'index.html', source: renderPage(nested, key) })
+        }
+        for (const [fileName, source] of buildAssets()) this.emitFile({ type: 'asset', fileName, source })
+      },
+    },
+  }
+}

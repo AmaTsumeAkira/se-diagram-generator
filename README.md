@@ -67,7 +67,14 @@ npm run build
 python3 -m pip install playwright pillow
 python3 -m playwright install chromium
 npm run test:browser
+npm run test:seo
 ```
+
+### 静态页面与搜索引擎抓取
+
+`npm run build` 会在 `dist/` 生成首页、九种图表的独立 HTML、示例 SVG 和 [站点地图](https://lct.fromakira.cn/sitemap.xml)。[SQL 转 ER 图](https://lct.fromakira.cn/er-diagram/)和[程序流程图](https://lct.fromakira.cn/flowchart/)等页面无需运行 JavaScript 即可阅读指南和查看示例。启用 JavaScript 后会打开对应的编辑器。
+
+发布时保留整个 `dist/` 目录结构，优先返回各子目录的 `index.html`。GitHub Pages 备用站的规范链接统一指向主站。修改指南内容和示例时编辑 `src/data/diagramGuides.ts`，重新构建后运行 `npm run test:seo` 检查两个部署路径、抓取规则、结构化数据、内部链接和编辑器导航。
 
 ### SQL 适配诊断
 
