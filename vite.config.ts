@@ -8,6 +8,8 @@ export default defineConfig({
   base: './',
   build: {
     rolldownOptions: {
+      // EdgeOne detects an SPA from a single HTML entry and serves / on every miss.
+      input: ['index.html', 'src/diagram.html'],
       output: {
         codeSplitting: {
           groups: [

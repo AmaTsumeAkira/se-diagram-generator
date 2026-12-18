@@ -21,7 +21,8 @@
     "audit:sql": "python3 api/sql-sqlite-oracle.py && tsx api/sql-layout-benchmark.ts && tsx api/sql-audit.ts",
     "test:audit": "node --import tsx docs/audit-2026-12-17/engine.mjs",
     "test:browser": "tsx api/browser-regression.ts",
-    "test:seo": "python3 docs/audit-2026-12-17/seo.py"
+    "test:seo": "python3 docs/audit-2026-12-17/seo.py",
+    "test:404": "python3 docs/audit-2026-12-17/check_http_404.py"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",

@@ -65,14 +65,19 @@ export function staticPages(): Plugin {
     generateBundle: {
       order: 'post',
       handler(_, bundle) {
-        const root = bundle['index.html']
-        if (root?.type !== 'asset' || typeof root.source !== 'string' || !root.source.includes('<!--diagram-guide-->'))
-          throw new Error('Missing Vite HTML entry for static diagram pages')
-        // Only rewrite Vite asset URLs, before inserting page-specific internal links.
-        const nested = root.source.replace(/\b(src|href)="\.\//g, '$1="../')
-        root.source = renderPage(root.source, 'home')
+        function template(name: string) {
+          const entry = bundle[name]
+          if (entry?.type !== 'asset' || typeof entry.source !== 'string' || !entry.source.includes('<!--diagram-guide-->'))
+            throw new Error('Missing diagram template in ' + name)
+          return { entry, html: entry.source }
+        }
+        // Vite resolves relative assets at each depth. Publish the nested template only at real URLs.
+        const root = template('index.html')
+        const nested = template('src/diagram.html')
+        root.entry.source = renderPage(root.html, 'home')
+        delete bundle['src/diagram.html']
         for (const key of TAB_KEYS) {
-          this.emitFile({ type: 'asset', fileName: pagePath(key) + 'index.html', source: renderPage(nested, key) })
+          this.emitFile({ type: 'asset', fileName: pagePath(key) + 'index.html', source: renderPage(nested.html, key) })
         }
         for (const [fileName, source] of buildAssets()) this.emitFile({ type: 'asset', fileName, source })
       },

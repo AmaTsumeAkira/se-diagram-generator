@@ -76,6 +76,8 @@ npm run test:seo
 
 发布时保留整个 `dist/` 目录结构，优先返回各子目录的 `index.html`。GitHub Pages 备用站的规范链接统一指向主站。修改指南内容和示例时编辑 `src/data/diagramGuides.ts`，重新构建后运行 `npm run test:seo` 检查两个部署路径、抓取规则、结构化数据、内部链接和编辑器导航。
 
+首页使用 `index.html`，图表页共用 `src/diagram.html` 作为第二个 Vite 入口。保留这两个入口，让 EdgeOne 按多页站点处理未匹配的请求，并用 `public/404.html` 返回 HTTP 404。部署后运行 `npm run test:404` 核对主站的正常页面、无效地址和缺失资源。可在命令后追加 `-- https://amatsumeakira.github.io/se-diagram-generator/` 检查备用站。
+
 ### SQL 适配诊断
 
 执行 `npm run audit:sql`，用浏览器打开 `.tmp-sql-audit/report.html`。需要 Python 3 自带的 SQLite 3.37 或更高版本。测试只在内存数据库执行内置样例，图表 API 使用临时本机端口，运行时不需要 AI 密钥或外部数据库。

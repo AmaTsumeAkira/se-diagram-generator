@@ -31,6 +31,10 @@ class StaticBuild(SimpleHTTPRequestHandler):
 
 
 def check_discovery(root):
+    expected = {path + 'index.html' for path in PAGES} | {'404.html'}
+    assert {file.relative_to(root).as_posix() for file in root.rglob('*.html')} == expected
+    error_page = (root / '404.html').read_text(encoding='utf-8')
+    assert 'noindex' in error_page and '页面不存在' in error_page
     with Image.open(root / 'share.png') as image:
         assert image.format == 'PNG' and image.size == (1200, 630)
         image.verify()
