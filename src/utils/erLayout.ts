@@ -20,7 +20,8 @@
  *      （与手工布局同一套坐标系，可继续微调，刷新也不会丢）。
  */
 
-import { routeRelations, type ERBoxInput, type ERRelationInput, type ERRoutedRelation } from './erRouting'
+import { routeRelations, type ERRelationInput, type ERRoutedRelation } from './erRouting'
+import { erGroupRegions } from './diagramGeometry'
 
 /** 真实代价的权重，按"视觉显眼程度"排序：
  *   交叉点（最刺眼）> 最长的那条线（画布上最显眼的杂乱来源）> 总墨量。
@@ -37,7 +38,6 @@ export const ER_ENTITY_FONT = 14
 const H_GAP = 150
 const V_GAP = 180
 const MIN_W = 120
-const MAX_W = 220
 const START_X = 80
 const START_Y = 60
 
@@ -88,6 +88,7 @@ const POLISH_TIERS = [
 export interface ErLayoutEntity {
   id: string
   label: string
+  group?: string
 }
 
 export interface ErLayoutEdge {
@@ -108,11 +109,19 @@ export interface ErPlacement {
   y: number
 }
 
-/** 与 erSvg.entWOf 同一套估算，保证布局与渲染的框宽一致 */
-export function estimateEntityWidth(label: string, fontSize = ER_ENTITY_FONT): number {
+/** Keep browser and headless exports deterministic, including wide SQL identifiers. */
+export function erTextWidth(label: string, fontSize = ER_ENTITY_FONT) {
   let w = 0
-  for (const ch of label) w += ch.charCodeAt(0) > 127 ? fontSize : fontSize * 0.6
-  return Math.max(MIN_W, Math.min(MAX_W, Math.round(w) + 36))
+  for (const ch of label) {
+    if (ch.charCodeAt(0) > 127 || 'MWm@%'.includes(ch)) w += fontSize
+    else w += fontSize * ((ch >= 'A' && ch <= 'Z') || ch === 'w' ? 0.8 : 0.6)
+  }
+  return Math.round(w)
+}
+
+/** The router, SVG, draw.io and Visio must use the same uncapped entity width. */
+export function estimateEntityWidth(label: string, fontSize = ER_ENTITY_FONT): number {
+  return Math.max(MIN_W, erTextWidth(label, fontSize) + 36)
 }
 
 const oddAtLeast = (v: number) => (v % 2 === 1 ? v : v + 1)
@@ -349,10 +358,11 @@ function routeGeometry(routed: ERRoutedRelation[]): RouteGeometry {
   return { wire, maxSeg, crossings, offline, aligned }
 }
 
-function toBoxes(placed: ErPlacement[], entities: ErLayoutEntity[]): ERBoxInput[] {
+function toBoxes(placed: ErPlacement[], entities: ErLayoutEntity[]) {
   const pos = new Map(placed.map((p) => [p.id, p]))
   return entities.map((e) => ({
     id: e.id,
+    group: e.group,
     x: pos.get(e.id)!.x,
     y: pos.get(e.id)!.y,
     w: estimateEntityWidth(e.label || e.id),
@@ -365,9 +375,24 @@ function toBoxes(placed: ErPlacement[], entities: ErLayoutEntity[]): ERBoxInput[
  * （交叉点、最长段、连线总长，外加"菱形离线距离"与"直线奖励"）。
  */
 function pixelCost(placed: ErPlacement[], entities: ErLayoutEntity[], rels: ERRelationInput[]): number {
+  const boxes = toBoxes(placed, entities)
   // skipCards：布局代价只关心路径与菱形落点，标注放置留到最终渲染
-  const geo = routeGeometry(routeRelations(toBoxes(placed, entities), rels, { skipCards: true }))
+  const routes = routeRelations(boxes, rels, { skipCards: true })
+  const geo = routeGeometry(routes)
+  // Isolated tables have no wire cost. Keep them with their group even when the
+  // requested center is a leaf and a compact hub layout cannot be used.
+  let groupCost = 0
+  for (const { frame, members, intruders } of erGroupRegions(boxes)) {
+    groupCost += frame.w + frame.h + intruders.length * 10000
+    for (const { id, diamond } of routes) {
+      if (diamond.x + 28 <= frame.x || diamond.x - 28 >= frame.x + frame.w ||
+          diamond.y + 16 <= frame.y || diamond.y - 16 >= frame.y + frame.h) continue
+      const rel = rels.find(r => r.id === id)
+      if (!members.some(m => m.id === rel?.srcId) || !members.some(m => m.id === rel?.tgtId)) groupCost += 1000
+    }
+  }
   return (
+    groupCost +
     geo.crossings * 1000 +
     geo.maxSeg * MAXSEG_W +
     geo.wire * WIRE_W +

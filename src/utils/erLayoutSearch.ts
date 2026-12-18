@@ -1,5 +1,6 @@
 import { diamondsByEdge, indexErDiamonds } from './erRelationNormalize'
 import { measureErLayout } from './erLayoutQuality'
+import { gridChenLayout } from './erCompactLayout'
 import type { ELK, ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
@@ -26,12 +27,33 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
   const directions: Direction[] = preferredDirection ? [preferredDirection] : ['RIGHT', 'DOWN']
   let best: Placement | undefined
   let bestCost = Infinity
+  let separatePorts = false
   function consider(candidate: Placement) {
     const packed = packComponents(candidate)
     const quality = measureErLayout(packed)
+    // A cheaper drawing can hide multiple links behind one port. Once a
+    // complete drawing with distinct exits exists, keep that property.
+    if (separatePorts && (quality.portCongestion || quality.sharedLength)) return
     if (!quality.violations && quality.cost < bestCost) {
       best = packed
       bestCost = quality.cost
+      separatePorts = !quality.portCongestion && !quality.sharedLength
+      return quality
+    }
+  }
+  if (!preferredDirection) {
+    const grid = gridChenLayout({ nodes, edges })
+    if (grid) {
+      const quality = consider(grid)
+      if (quality && best) {
+        if (!quality.crossings) return best
+        // ELK is constrained to four side midpoints. With higher degree it
+        // cannot improve the crossing count without reusing those ports.
+        const degree = new Map<string, number>()
+        for (const edge of grid.edges) for (const id of [edge.source, edge.target])
+          degree.set(id, (degree.get(id) ?? 0) + 1)
+        if (separatePorts && [...degree.values()].some(d => d > 4)) return best
+      }
     }
   }
   for (const direction of directions) {

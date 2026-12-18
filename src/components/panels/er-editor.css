@@ -122,6 +122,34 @@
 .er-editor .er-success { background: #ecfdf5; color: #047857; }
 .er-editor .er-warning { background: #fffbeb; color: #92400e; }
 .er-editor .er-error { background: #fff1f2; color: #be123c; }
+.er-editor .er-suggestions {
+  min-width: 0;
+  border: 1px solid #c7d2fe;
+  border-radius: 10px;
+  padding: 3px 9px 10px;
+  background: #f8faff;
+}
+.er-suggestions legend { padding: 0 4px; font-weight: 600; color: #4338ca; }
+.er-suggestions .er-action { flex: none; }
+.er-suggestions-list { max-height: 260px; overflow-y: auto; margin: 4px 0 10px; }
+.er-suggestions-list label {
+  display: flex;
+  gap: 8px;
+  border-top: 1px solid #e2e8f0;
+  padding: 8px 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.er-suggestions-list label:hover { background: #eef2ff; }
+.er-editor .er-suggestions-list input[type=checkbox] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  accent-color: var(--er-accent);
+}
+.er-suggestions-list code { display: block; color: var(--er-ink); }
+.er-suggestions-list small { display: block; font-size: 11px; color: #64748b; }
 
 .er-editor .er-options { gap: 7px; padding-block: 9px 11px; }
 .er-editor button.er-merge {

@@ -53,3 +53,21 @@ export function erGroupBox(items: { x: number; y: number; w: number; h: number }
   const w = Math.max(b.w + 52, Math.ceil(textWidth(title, 12)) + 40)
   return { x: b.x + (b.w - w) / 2, y: b.y - 52, w, h: b.h + 78 }
 }
+
+/** Score new placements and check saved diagrams against the same visible frames. */
+export function erGroupRegions<T extends { group?: string; x: number; y: number; w: number; h: number }>(boxes: T[]) {
+  const groups = new Map<string, T[]>()
+  for (const box of boxes) {
+    if (!box.group) continue
+    const members = groups.get(box.group) ?? []
+    members.push(box)
+    groups.set(box.group, members)
+  }
+  return Array.from(groups, ([name, members]) => {
+    const frame = erGroupBox(members, name)
+    const intruders = boxes.filter(b => b.group !== name &&
+      b.x < frame.x + frame.w && b.x + b.w > frame.x &&
+      b.y < frame.y + frame.h && b.y + b.h > frame.y)
+    return { frame, members, intruders }
+  })
+}

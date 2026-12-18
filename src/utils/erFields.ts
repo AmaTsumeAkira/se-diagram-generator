@@ -57,7 +57,7 @@ export function hasFieldType(fields?: ERField[]): boolean {
  */
 export function fieldsFromTable(table: SqlTable): ERField[] | undefined {
   if (!table.columns.length) return undefined
-  const fkCols = new Set(table.foreignKeys.flatMap((f) => f.column.split(',').map((c) => c.trim())))
+  const fkCols = new Set(table.foreignKeys.flatMap((f) => f.columns ?? f.column.split(',').map((c) => c.trim())))
   return table.columns.map((c) => {
     const field: ERField = { name: c.name }
     if (c.type) field.type = c.type

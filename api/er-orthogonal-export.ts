@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import JSZip from 'jszip'
 import { erSystemJson } from '../src/data/mockData.ts'
-import { parseConfigPatch, serializeDiagram } from '../src/utils/configSerialize.ts'
+import { parseConfigPatch, serializeDiagram, type SerializedDiagram } from '../src/utils/configSerialize.ts'
 import type { ErBox, Point } from '../src/utils/erPrimitives.ts'
 import { collectERRelations } from '../src/utils/erRouting.ts'
 import { erScene } from '../src/utils/erScene.ts'
-import { legacyPreset } from './er-fixtures.ts'
+import { legacyPreset, staleEmployeeLayout } from './er-fixtures.ts'
 import { render } from './engine.ts'
 
 function svgPaths(xml: string): Point[][] {
@@ -107,6 +107,29 @@ async function check(name: string, input: object, count: number) {
 
 await check('employee', { type: 'er', ...JSON.parse(erSystemJson) }, 9)
 await check('legacy employee', { type: 'er', ...serializeDiagram(legacyPreset()) }, 8)
+// Read JSON before re-import, so a later layout pass cannot mask stale exported coordinates.
+const fixture = staleEmployeeLayout()
+const stale = { type: 'er', ...serializeDiagram(fixture) }
+const result = await render({ ...stale, format: 'json' })
+const repaired: SerializedDiagram = JSON.parse(result.data.toString()).er
+const expected = erScene(fixture, 'chen')
+assert.equal(repaired.nodes.length, 20)
+assert.ok(repaired.nodes.some(n => {
+  const before = stale.nodes.find(b => b.id === n.id)!
+  return n.x !== before.x || n.y !== before.y
+}), 'Automatic JSON layout must replace the stale employee coordinates')
+for (const { id, type, x, y } of repaired.nodes) {
+  const box = expected.boxes.find(b => b.nodeId === id)!
+  const center = type === 'erDiamond'
+  assert.deepEqual([x, y], center ? [box.x + box.w / 2, box.y + box.h / 2] : [box.x, box.y],
+    `${id}: exported JSON must use the repaired coordinates`)
+}
+const raw = await render({ ...stale, format: 'json', layout: false })
+assert.deepEqual(JSON.parse(raw.data.toString()).er.nodes, stale.nodes, 'Data-only export must not overwrite saved coordinates')
+const repairedPaths = await check('employee with stale coordinates', stale, 8)
+assert.deepEqual(repairedPaths, expected.paths)
+assert.ok(repairedPaths.every(line => line.length === 2), 'Employee relationships must be direct after reflow')
+
 for (const n of [4, 7, 10]) {
   const sql = 'CREATE TABLE hub(id INT PRIMARY KEY);\n' + Array.from({ length: n }, (_, i) =>
     `CREATE TABLE branch_${i}(id INT PRIMARY KEY, hub_id INT REFERENCES hub(id));`).join('\n')

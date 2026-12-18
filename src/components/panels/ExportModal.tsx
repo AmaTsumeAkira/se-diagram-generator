@@ -21,6 +21,7 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
   const en = i18n.language.startsWith('en')
   const [zoomed, setZoomed] = useState(false)
   const [dimensions, setDimensions] = useState('')
+  const [pngScale, setPngScale] = useState(2)
   const [exportError, setExportError] = useState(false)
   const [makingVisio, setMakingVisio] = useState(false)
   // 仅用例图/实体属性图支持按角色/实体分图导出
@@ -47,10 +48,11 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
       for (const group of groups) {
         const part = groups.length === 1 ? full :
           await svgToPng(buildSvg(active, group.nodes, group.edges, erNotation), signal)
-        urls.push(part)
+        urls.push(part.url)
       }
       if (signal.aborted) return
-      setFullUrl(full)
+      setFullUrl(full.url)
+      setPngScale(full.scale)
       setSplitLabels(groups.map(g => g.owner?.data.label ?? t(active === 'usecase' ? 'editor.unlinkedUseCases' : 'editor.unlinkedAttributes')))
       setSplitUrls(urls)
       setLoading(false)
@@ -137,6 +139,9 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
         <AlertCircle size={18} className="text-amber-600" aria-hidden />{t('export.previewFailed')}
       </div>}
       {fullUrl && <>
+        {pngScale < 2 && <p role="status" className="mb-3 text-xs text-amber-800">
+          {t('export.pngScaled', { scale: Number(pngScale.toPrecision(3)) })}
+        </p>}
         <div className={splitSupported ? 'dm-preview-split' : undefined}>
           <section className="min-w-0">
             <div className="dm-preview-heading">

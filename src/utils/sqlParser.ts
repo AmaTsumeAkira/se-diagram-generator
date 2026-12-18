@@ -32,6 +32,9 @@ export interface SqlForeignKey {
   column: string
   refTable: string
   refColumn: string
+  /** 引号内的列名本身可能包含逗号，字符串字段仅供兼容和显示。 */
+  columns?: string[]
+  refColumns?: string[]
   /** 显式引用未命中，不能用画图时生成的实体别名代替。 */
   unresolved?: boolean
   /** 该外键列被主键或唯一约束覆盖 → 1:1 而非 1:N */
@@ -60,6 +63,17 @@ export interface SqlParseResult {
   warnings: string[]
 }
 
+// 旧调用方可只传列名字符串。解析期间始终保留有序数组，避免后续按逗号误拆列名。
+interface ParsedForeignKey extends SqlForeignKey {
+  columns: string[]
+  refColumns: string[]
+}
+
+interface ParsedTable extends SqlTable {
+  foreignKeys: ParsedForeignKey[]
+  uniqueSets: string[][]
+}
+
 // ====== Relationship derivation ======
 
 export interface ERRelationship {
@@ -75,30 +89,27 @@ export interface ERRelationship {
 
 // ====== 低层扫描工具 ======
 
-function cleanName(name: string): string {
-  return name.replace(/[`"[\]]/g, '').trim()
+/** 只解码最外层引号，保留标识符里的句点、方括号和转义引号。 */
+function cleanName(token: string): string {
+  const name = token.trim()
+  const close = name[0] === '[' ? ']' : name[0]
+  if (!['[', '"', '`'].includes(name[0]) || !name.endsWith(close)) return name
+  return name.slice(1, -1).replaceAll(close + close, close)
 }
 
-/** 归一整定名（去掉引号/方括号与 `.` 两侧空白）：`` `shop` . `users` `` → `shop.users` */
-function normalizeName(name: string): string {
-  return cleanName(name)
-    .split('.')
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .join('.')
+function nameParts(token: string): string[] {
+  const parts: string[] = []
+  const { syntax } = scanSql(token, [])
+  let start = 0
+  for (let i = 0; i <= syntax.length; i++) {
+    if (i !== syntax.length && syntax[i] !== '.') continue
+    parts.push(cleanName(token.slice(start, i)))
+    start = i + 1
+  }
+  return parts
 }
 
-/** 取 schema 限定部分：`shop.users` → `shop`；无 schema 前缀 → '' */
-function qualifierOf(name: string): string {
-  const n = normalizeName(name)
-  return n.includes('.') ? n.slice(0, n.lastIndexOf('.')) : ''
-}
-
-/** 去掉 schema 前缀，`shop.order_item` → `order_item`（让跨 schema 引用也能对上） */
-function baseName(name: string): string {
-  const cleaned = normalizeName(name)
-  return cleaned.includes('.') ? cleaned.split('.').pop()!.trim() : cleaned
-}
+const pathKey = (parts: string[]) => JSON.stringify(parts.map(p => p.toLowerCase()))
 
 /**
  * 标识符字符类：支持裸标识符 / `` `x` `` / "x" / [x]，并支持 CJK（PHP/MySQL 中文表名很常见）。
@@ -111,20 +122,30 @@ const QUALIFIED_IDENT = IDENT + '(?:\\s*\\.\\s*' + IDENT + ')*'
 /** 可选的 `CONSTRAINT <name> ` 前缀 */
 const CONSTRAINT_PREFIX = '(?:CONSTRAINT\\s+' + IDENT + '\\s+)?'
 
-const PK_RE = new RegExp('^' + CONSTRAINT_PREFIX + 'PRIMARY\\s+KEY\\s*\\(([^)]+)\\)', 'id')
-const FK_RE = new RegExp(
-  '^' + CONSTRAINT_PREFIX + 'FOREIGN\\s+KEY\\s*\\(([^)]+)\\)\\s*REFERENCES\\s+(' + QUALIFIED_IDENT + ')\\s*\\(([^)]+)\\)',
-  'id',
-)
-const UQ_RE = new RegExp(
-  '^' + CONSTRAINT_PREFIX + 'UNIQUE(?:\\s+(?:KEY|INDEX))?(?:\\s+' + IDENT + ')?\\s*\\(([^)]+)\\)',
-  'id',
-)
-const COL_RE = new RegExp('^(' + IDENT + ')\\s+([\\s\\S]+)$', 'd')
-const COL_REF_RE = new RegExp(
-  '\\bREFERENCES\\s+(' + QUALIFIED_IDENT + ')\\s*\\(([^)]+)\\)',
-  'id',
-)
+// SQL Server 的 CLUSTERED / NONCLUSTERED、MySQL 的索引名均不属于键列。
+const INDEX_OPTIONS = '(?:\\s+(?:CLUSTERED|NONCLUSTERED))?(?:\\s+USING\\s+' + IDENT + ')?\\s*\\('
+const PK_RE = new RegExp('^' + CONSTRAINT_PREFIX + 'PRIMARY\\s+KEY' + INDEX_OPTIONS, 'i')
+const UQ_RE = new RegExp('^' + CONSTRAINT_PREFIX +
+  'UNIQUE(?:\\s+NULLS\\s+(?:NOT\\s+)?DISTINCT)?(?:\\s+(?:KEY|INDEX))?(?:\\s+' + IDENT + ')?' + INDEX_OPTIONS, 'i')
+const FK_RE = new RegExp('^' + CONSTRAINT_PREFIX +
+  'FOREIGN\\s+KEY(?:\\s+' + IDENT + ')?\\s*\\(([^()]*)\\)\\s*', 'id')
+const REFERENCE = '\\bREFERENCES\\s+(' + QUALIFIED_IDENT + ')(?:\\s*\\(([^()]*)\\))?'
+const COL_RE = new RegExp('^(' + IDENT + ')(?:\\s+([\\s\\S]+))?$', 'd')
+const KEY_COLUMN_RE = new RegExp('^(' + IDENT + ')(?:\\s*\\(\\s*\\d+\\s*\\))?' +
+  '(?:\\s+COLLATE\\s+' + QUALIFIED_IDENT + ')?(?:\\s+(?:ASC|DESC))?(?:\\s+NULLS\\s+(?:FIRST|LAST))?$', 'id')
+
+/** 表达式索引不能当成底层普通列的唯一约束。整组识别成功后才使用。 */
+function keyColumns(source: string): string[] | undefined {
+  const view = scanSql(source, [])
+  if (/(?:^|,)\s*(?:,|$)/.test(view.syntax)) return
+  const columns: string[] = []
+  for (const { text, syntax } of splitTopLevel(view)) {
+    const part = KEY_COLUMN_RE.exec(syntax)
+    if (!part) return
+    columns.push(cleanName(capture(text, part, 1)))
+  }
+  return columns.length ? columns : undefined
+}
 
 /** 多词类型里允许的「续接词」：前一个词 → 可跟随的词 */
 const TYPE_CONTINUATIONS: Record<string, string[]> = {
@@ -164,6 +185,8 @@ function continuesType(lastWord: string, next: string): boolean {
  * 约束关键字（PRIMARY KEY / NOT NULL / DEFAULT / COMMENT…）不是续接词，因此不会被吞进类型。
  */
 function readColumnType(rest: string, syntax: string): string {
+  // SQLite 允许无类型列，约束不能被误识别成类型。
+  if (!syntax || /^(?:CONSTRAINT|PRIMARY|NOT|UNIQUE|CHECK|DEFAULT|COLLATE|REFERENCES|GENERATED|AS)\b/i.test(syntax)) return ''
   const head = /^[A-Za-z][A-Za-z0-9_]*/.exec(rest)
   if (!head) return 'TEXT'
 
@@ -220,122 +243,175 @@ function leadingComment(sql: string, end: number): string | undefined {
 
 // ====== 列与约束解析 ======
 
-const TABLE_CONSTRAINT_SKIP = /^(?:UNIQUE\s+)?(?:FULLTEXT\s+|SPATIAL\s+)?(?:INDEX|KEY)\s/i
+const TABLE_CONSTRAINT_SKIP = /^(?:FULLTEXT\s+|SPATIAL\s+)?(?:INDEX|KEY)(?:\s|\()/i
 const CHECK_CONSTRAINT_RE = new RegExp('^' + CONSTRAINT_PREFIX + 'CHECK\\s*\\(', 'i')
 
-function parseTableBody(
-  body: SqlView,
-  tableName: string,
-  tableComment: string | undefined,
-  lineComment: string | undefined,
-  errors: string[],
-): SqlTable {
-  const columns: SqlColumn[] = []
-  const primaryKeys: string[] = []
-  const foreignKeys: SqlForeignKey[] = []
-  const uniqueSets: string[][] = []
+const UNSUPPORTED_KEY = /^(?:CONSTRAINT|PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY)\b/i
 
-  for (const { text, syntax } of splitTopLevel(body)) {
-    // 表级 PRIMARY KEY
-    const pkMatch = PK_RE.exec(syntax)
-    if (pkMatch) {
-      primaryKeys.push(...capture(text, pkMatch, 1).split(',').map((c) => cleanName(c.trim())))
-      continue
-    }
-
-    // 表级 FOREIGN KEY（可带 CONSTRAINT 名，支持复合列）
-    const fkMatch = FK_RE.exec(syntax)
-    if (fkMatch) {
-      const cols = capture(text, fkMatch, 1).split(',').map((c) => cleanName(c.trim()))
-      const refCols = capture(text, fkMatch, 3).split(',').map((c) => cleanName(c.trim()))
-      // 先按原样保留 schema 前缀，全部表解析完后再统一解析成真实表名
-      const refTable = normalizeName(capture(text, fkMatch, 2))
-      if (cols.length > 1) {
-        // 复合外键：合成一条联系（列为逗号串），避免同一约束裂成多条
-        foreignKeys.push({
-          column: cols.join(','),
-          refTable,
-          refColumn: refCols.join(','),
-        })
-      } else {
-        foreignKeys.push({
-          column: cols[0],
-          refTable,
-          refColumn: refCols[0] ?? '',
-        })
-      }
-      continue
-    }
-
-    // 表级 UNIQUE
-    const uqMatch = UQ_RE.exec(syntax)
-    if (uqMatch) {
-      uniqueSets.push(capture(text, uqMatch, 1).split(',').map((c) => cleanName(c.trim())))
-      continue
-    }
-
-    // INDEX / KEY / CHECK 等跳过
-    if (TABLE_CONSTRAINT_SKIP.test(syntax) || CHECK_CONSTRAINT_RE.test(syntax)) continue
-
-    // 列定义
-    const colMatch = COL_RE.exec(syntax)
-    if (!colMatch) {
-      // 不要静默丢弃：无法识别的定义至少落到 errors（例如中文列名解析失败）
-      errors.push(`表 "${tableName}" 中的定义无法解析：${text.slice(0, 60)}`)
-      continue
-    }
-    const colName = cleanName(capture(text, colMatch, 1))
-    const rest = capture(text, colMatch, 2)
-    const constraints = colMatch[2]
-
-    const colType = readColumnType(rest, constraints)
-
-    const isPK = /\bPRIMARY\s+KEY\b/i.test(constraints)
-    const isNotNull = /\bNOT\s+NULL\b/i.test(constraints)
-    const isUnique = /\bUNIQUE\b/i.test(constraints)
-    const comment = inlineComment({ text: rest, syntax: constraints })
-    const refMatch = COL_REF_RE.exec(constraints)
-    const references = refMatch
-      ? { table: normalizeName(capture(rest, refMatch, 1)), column: cleanName(capture(rest, refMatch, 2)) }
-      : undefined
-
-    if (isPK) primaryKeys.push(colName)
-    if (isUnique) uniqueSets.push([colName])
-
-    columns.push({ name: colName, type: colType, isPrimaryKey: isPK, isNotNull, isUnique, comment, references })
-
-    // 列级外键：并入统一的外键列表
-    if (references) {
-      foreignKeys.push({ column: colName, refTable: references.table, refColumn: references.column })
-    }
+function collectKey(
+  table: ParsedTable, { text, syntax }: SqlView, open: number, primary: boolean, warnings: string[],
+) {
+  const close = matchParen(syntax, open)
+  const columns = close < 0 ? undefined : keyColumns(text.slice(open + 1, close))
+  if (!columns) {
+    warnings.push(`表 "${table.name}" 的键表达式未能转换为列名，已跳过该约束`)
+  } else if (primary) {
+    table.primaryKeys.push(...columns)
+  } else {
+    table.uniqueSets.push(columns)
   }
-
-  // 补齐表级主键标记
-  for (const pk of primaryKeys) {
-    const col = columns.find((c) => c.name === pk)
-    if (col) col.isPrimaryKey = true
-  }
-  if (primaryKeys.length) uniqueSets.push([...primaryKeys])
-
-  return { name: tableName, label: tableName, columns, primaryKeys, foreignKeys, comment: tableComment, lineComment, uniqueSets }
 }
 
-/** 外键列是否被主键 / 唯一约束覆盖 → 1:1 */
-function isUniqueFk(table: SqlTable, fk: SqlForeignKey): boolean {
-  const set = new Set(fk.column.split(',').map((c) => c.trim()))
-  const covered = (group: string[]) => group.length === set.size && group.every((c) => set.has(c))
-  return (table.uniqueSets || []).some(covered)
+function collectReference(columns: string[], text: string, match: RegExpExecArray): ParsedForeignKey | undefined {
+  // PostgreSQL / SQLite 中省略目标列意味着引用目标表的有序主键，留到所有 ALTER 处理完再补齐。
+  if (match[2] === undefined && /^\s*\(/.test(text.slice(match.index + match[0].length))) return
+  const refColumns = match[2] === undefined ? [] : keyColumns(capture(text, match, 2))
+  if (!refColumns) return
+  return { column: columns.join(','), columns, refTable: capture(text, match, 1), refColumn: refColumns.join(','), refColumns }
+}
+
+/** CREATE 列表与 ALTER ADD 共用约束解析，防止两条导入路径得出不同的基数。 */
+function parseDefinition(table: ParsedTable, view: SqlView, errors: string[], warnings: string[]) {
+  const { text, syntax } = view
+  const pk = PK_RE.exec(syntax)
+  const key = pk || UQ_RE.exec(syntax)
+  if (key) {
+    collectKey(table, view, key[0].length - 1, !!pk, warnings)
+    return
+  }
+  const fk = FK_RE.exec(syntax)
+  if (fk) {
+    const columns = keyColumns(capture(text, fk, 1))
+    const start = fk[0].length
+    const ref = new RegExp('^' + REFERENCE, 'id').exec(syntax.slice(start))
+    const link = columns && ref && collectReference(columns, text.slice(start), ref)
+    if (link) table.foreignKeys.push(link)
+    else warnings.push(`表 "${table.name}" 的外键定义无法解析：${text.slice(0, 100)}`)
+    return
+  }
+  if (CHECK_CONSTRAINT_RE.test(syntax)) return
+  if (UNSUPPORTED_KEY.test(syntax)) {
+    warnings.push(`表 "${table.name}" 的约束未识别：${text.slice(0, 100)}`)
+    return
+  }
+  if (TABLE_CONSTRAINT_SKIP.test(syntax)) return
+
+  const col = COL_RE.exec(syntax)
+  if (!col) {
+    errors.push(`表 "${table.name}" 中的定义无法解析：${text.slice(0, 60)}`)
+    return
+  }
+  const name = cleanName(capture(text, col, 1))
+  const constraints = col[2] ?? ''
+  const rest = constraints ? capture(text, col, 2) : ''
+  const isPK = /\bPRIMARY\s+KEY\b/i.test(constraints)
+  const isUnique = /\bUNIQUE\b/i.test(constraints)
+  if (isPK) table.primaryKeys.push(name)
+  if (isUnique) table.uniqueSets.push([name])
+  const column: SqlColumn = {
+    name, type: readColumnType(rest, constraints), isPrimaryKey: isPK, isUnique,
+    isNotNull: /\bNOT\s+NULL\b/i.test(constraints),
+    comment: inlineComment({ text: rest, syntax: constraints }),
+  }
+  table.columns.push(column)
+  // 一列可能有多个 REFERENCES。SqlColumn.references 保留第一条以兼容旧调用方。
+  let found = 0
+  for (const match of constraints.matchAll(new RegExp(REFERENCE, 'gid'))) {
+    const link = collectReference([name], rest, match)
+    if (!link) continue
+    found++
+    table.foreignKeys.push(link)
+    column.references ??= { table: link.refTable, column: link.refColumn }
+  }
+  if (found !== (constraints.match(/\bREFERENCES\b/gi)?.length ?? 0)) {
+    warnings.push(`字段 "${table.name}.${name}" 存在无法解析的 REFERENCES 约束`)
+  }
+}
+
+/** 将约束中的列名还原到声明大小写，区分大小写时优先精确命中。 */
+function declaredColumn(table: SqlTable, name: string) {
+  const exact = table.columns.find(c => c.name === name)
+  if (exact) return exact
+  const matches = table.columns.filter(c => c.name.toLowerCase() === name.toLowerCase())
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+function resolveKeys(table: ParsedTable, warnings: string[]) {
+  function resolve(names: string[], kind: string): string[] {
+    const columns: string[] = []
+    for (const name of names) {
+      const column = declaredColumn(table, name)
+      if (!column || columns.includes(column.name)) {
+        warnings.push(`表 "${table.name}" 的${kind}列 "${name}" 不存在或重复，已跳过该约束`)
+        return []
+      }
+      columns.push(column.name)
+    }
+    return columns
+  }
+  table.primaryKeys = resolve(table.primaryKeys, '主键')
+  table.uniqueSets = table.uniqueSets.map(group => resolve(group, '唯一键')).filter(group => group.length > 0)
+  if (table.primaryKeys.length) table.uniqueSets.push([...table.primaryKeys])
+  for (const column of table.columns) {
+    column.isPrimaryKey = table.primaryKeys.includes(column.name)
+    column.isUnique = table.uniqueSets.some(set => set.length === 1 && set[0] === column.name)
+  }
+}
+
+function resolveForeignKeys(table: ParsedTable, lookup: (path: string[]) => SqlTable | undefined, warnings: string[]) {
+  for (const fk of table.foreignKeys) {
+    const original = { table: fk.refTable, column: fk.refColumn }
+    const targetPath = nameParts(fk.refTable)
+    const target = lookup(targetPath)
+    fk.refTable = target?.name ?? targetPath.join('.')
+    const local = fk.columns.map(name => declaredColumn(table, name))
+    fk.columns = fk.columns.map((name, i) => local[i]?.name ?? name)
+    fk.column = fk.columns.join(',')
+    const names = fk.refColumns.length ? fk.refColumns : target?.primaryKeys ?? []
+    const remote = names.map(name => target && declaredColumn(target, name))
+    fk.refColumns = names.map((name, i) => remote[i]?.name ?? name)
+    fk.refColumn = fk.refColumns.join(',')
+    const column = local.length === 1 ? local[0] : undefined
+    if (column?.comment) fk.comment = column.comment
+    if (column?.references?.table === original.table && column.references.column === original.column) {
+      column.references = { table: fk.refTable, column: fk.refColumn }
+    }
+
+    // 完整检查两端列及列数。保留原始字段和约束以便用户查错，禁止产生误导性连线。
+    const missing = local.findIndex(c => !c)
+    const missingTarget = remote.findIndex(c => !c)
+    let problem = ''
+    if (missing >= 0) problem = `找不到本表列 "${fk.columns[missing]}"`
+    else if (!target) problem = `无法解析目标表 "${fk.refTable}"`
+    else if (!names.length) problem = `省略了目标列且目标表 "${target.name}" 缺少主键`
+    else if (missingTarget >= 0) problem = `找不到目标列 "${target.name}.${names[missingTarget]}"`
+    else if (local.length !== remote.length) problem = `与目标 "${fk.refTable}.${fk.refColumn}" 的列数不同`
+    if (problem) {
+      fk.unresolved = true
+      warnings.push(`外键 "${table.name}.${fk.column}" ${problem}，已保留字段并跳过该连线`)
+    }
+    // 唯一键是外键列的子集即能保证最多一行；反过来，唯一键多含其他列时仍可能一对多。
+    const columns = new Set(fk.columns)
+    fk.isUnique = table.uniqueSets.some(group => group.every(name => columns.has(name)))
+  }
 }
 
 // ====== 主解析 ======
 
 const CREATE_TABLE_RE = new RegExp(
-  '\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(' + QUALIFIED_IDENT + ')\\s*\\(',
+  '\\bCREATE\\s+(?:(?:GLOBAL|LOCAL)\\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\\s+)?TABLE\\s+' +
+    '(IF\\s+NOT\\s+EXISTS\\s+)?(' + QUALIFIED_IDENT + ')\\s*\\(',
   'gid',
 )
-const ALTER_FK_RE = new RegExp(
-  '\\bALTER\\s+TABLE\\s+(?:ONLY\\s+)?(' + QUALIFIED_IDENT + ')\\s+ADD\\s+' + CONSTRAINT_PREFIX +
-    'FOREIGN\\s+KEY\\s*\\(([^)]+)\\)\\s*REFERENCES\\s+(' + QUALIFIED_IDENT + ')\\s*\\(([^)]+)\\)',
+const ALTER_TABLE_RE = new RegExp(
+  '\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(' + QUALIFIED_IDENT + ')' +
+    '\\s+(?:WITH\\s+(?:NO)?CHECK\\s+)?([^;]+)',
+  'gid',
+)
+const CREATE_UNIQUE_INDEX_RE = new RegExp(
+  '\\bCREATE\\s+UNIQUE\\s+(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:CONCURRENTLY\\s+)?' +
+    '(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:' + QUALIFIED_IDENT + '\\s+)?ON\\s+(?:ONLY\\s+)?(' + QUALIFIED_IDENT + ')' +
+    INDEX_OPTIONS,
   'gid',
 )
 const COMMENT_ON_TABLE_RE = new RegExp(
@@ -349,149 +425,137 @@ const COMMENT_ON_COLUMN_RE = new RegExp(
 
 interface CreateEntry {
   index: number
-  /** 原样（去引号）限定名，如 shop.users */
-  qualified: string
-  /** 去掉 schema 后的表名 */
+  path: string[]
   base: string
   openIdx: number
   closeIdx: number
 }
 
 export function parseSql(sql: string): SqlParseResult {
-  const tables: SqlTable[] = []
+  const tables: ParsedTable[] = []
   const errors: string[] = []
   const warnings: string[] = []
   const normalized = sql.replace(/\r\n?/g, '\n')
-
   const { text, syntax } = scanSql(normalized, errors)
-  // ---- 第一遍：定位所有 CREATE TABLE 与其表体范围 ----
+
   const entries: CreateEntry[] = []
+  const declared = new Set<string>()
+  const baseCount = new Map<string, number>()
   CREATE_TABLE_RE.lastIndex = 0
   let m: RegExpExecArray | null
   while ((m = CREATE_TABLE_RE.exec(syntax)) !== null) {
-    const qualified = normalizeName(capture(text, m, 1))
-    const base = baseName(qualified)
+    const path = nameParts(capture(text, m, 2))
+    const base = path.at(-1)!
     const openIdx = m.index + m[0].length - 1
     const closeIdx = matchParen(syntax, openIdx)
     if (closeIdx < 0) {
-      errors.push(`表 "${qualified || capture(text, m, 1)}" 的括号未闭合，已跳过`)
+      errors.push(`表 "${path.join('.')}" 的括号未闭合，已跳过`)
       continue
     }
-    if (qualified) entries.push({ index: m.index, qualified, base, openIdx, closeIdx })
     CREATE_TABLE_RE.lastIndex = closeIdx + 1
+    const key = pathKey(path)
+    if (declared.has(key) && m[1]) continue // IF NOT EXISTS
+    declared.add(key)
+    entries.push({ index: m.index, path, base, openIdx, closeIdx })
+    const name = base.toLowerCase()
+    baseCount.set(name, (baseCount.get(name) ?? 0) + 1)
   }
 
-  // ---- 表名归一：跨 schema 同名表用 schema 前缀区分（shop.users / public.users → shop_users / public_users），
-  //      并保证返回的 tables 名称唯一（否则节点 id 相撞、实体框完全重叠） ----
-  const baseCount = new Map<string, number>()
-  for (const e of entries) {
-    const key = e.base.toLowerCase()
-    baseCount.set(key, (baseCount.get(key) ?? 0) + 1)
-  }
+  // 跨 schema 同名表用 schema 前缀区分。显示别名不参与外键解析。
   const usedNames = new Set<string>()
-  const claimName = (want: string): string => {
-    let name = want
-    let i = 2
-    while (!name || usedNames.has(name.toLowerCase())) name = `${want}_${i++}`
+  const byLookup = new Map<string, ParsedTable>()
+  const parsed: { table: SqlTable; schema: string }[] = []
+  const lookup = (path: string[]) => byLookup.get(pathKey(path))
+  for (const { path, base, index, openIdx, closeIdx } of entries) {
+    const schema = path.slice(0, -1).join('.')
+    const unique = baseCount.get(base.toLowerCase()) === 1
+    const alias = unique || !schema ? base : path.join('_')
+    let name = alias
+    let suffix = 2
+    while (!name || usedNames.has(name.toLowerCase())) name = `${alias}_${suffix++}`
     usedNames.add(name.toLowerCase())
-    return name
+    const end = syntax.indexOf(';', closeIdx + 1)
+    const stop = end < 0 ? undefined : end
+    const table: ParsedTable = {
+      name, label: name, columns: [], primaryKeys: [], foreignKeys: [], uniqueSets: [],
+      comment: inlineComment({ text: text.slice(closeIdx + 1, stop), syntax: syntax.slice(closeIdx + 1, stop) }),
+      lineComment: leadingComment(normalized, index),
+    }
+    const body = { text: text.slice(openIdx + 1, closeIdx), syntax: syntax.slice(openIdx + 1, closeIdx) }
+    for (const view of splitTopLevel(body)) parseDefinition(table, view, errors, warnings)
+    tables.push(table)
+    parsed.push({ table, schema })
+    if (unique) byLookup.set(pathKey([base]), table)
+    if (schema) byLookup.set(pathKey(path), table)
   }
 
-  // ---- 第二遍：解析表体 ----
-  const parsed: { table: SqlTable; entry: CreateEntry }[] = []
-  for (const entry of entries) {
-    const { qualified, base, index, openIdx, closeIdx } = entry
-    const schema = qualifierOf(qualified)
-    const name = claimName(
-      (baseCount.get(base.toLowerCase()) ?? 0) > 1 && schema
-        ? `${schema.replace(/\./g, '_')}_${base}`
-        : base,
-    )
-    try {
-      const body = { text: text.slice(openIdx + 1, closeIdx), syntax: syntax.slice(openIdx + 1, closeIdx) }
-      const start = closeIdx + 1
-      const end = syntax.indexOf(';', start)
-      const stop = end < 0 ? undefined : end
-      const comment = inlineComment({ text: text.slice(start, stop), syntax: syntax.slice(start, stop) })
-      const lineComment = leadingComment(normalized, index)
-      const table = parseTableBody(body, name, comment, lineComment, errors)
-      tables.push(table)
-      parsed.push({ table, entry })
-    } catch (e) {
-      errors.push(`解析表 "${qualified}" 失败: ${(e as Error).message}`)
+  for (const alter of syntax.matchAll(ALTER_TABLE_RE)) {
+    const origin = capture(text, alter, 1)
+    const table = lookup(nameParts(origin))
+    const body = { text: capture(text, alter, 2), syntax: alter[2] }
+    for (const view of splitTopLevel(body)) {
+      const add = /^ADD\s+(?:COLUMN\s+)?(IF\s+NOT\s+EXISTS\s+)?/i.exec(view.syntax)
+      if (!add) {
+        if (/^(?:DROP|RENAME|CHANGE|MODIFY)\b/i.test(view.syntax)) {
+          warnings.push(`未应用表 "${origin}" 的变更：${view.text.slice(0, 100)}`)
+        }
+        continue
+      }
+      if (!table) {
+        warnings.push(`未找到 ALTER TABLE 的目标表 "${origin}"`)
+        break
+      }
+      const start = add[0].length
+      const definition = { text: view.text.slice(start), syntax: view.syntax.slice(start) }
+      const column = add[1] && COL_RE.exec(definition.syntax)
+      if (column && declaredColumn(table, cleanName(capture(definition.text, column, 1)))) continue
+      parseDefinition(table, definition, errors, warnings)
     }
   }
 
-  // 显式 schema 必须精确匹配。仅未限定的引用可以通过唯一的表名查找。
-  // 用于画图的去重名称（如 shop_users_2）不属于 SQL 命名空间。
-  const byLookup = new Map<string, SqlTable>()
-  for (const { entry, table } of parsed) {
-    const base = entry.base.toLowerCase()
-    if (baseCount.get(base) === 1) byLookup.set(base, table)
-    if (qualifierOf(entry.qualified)) byLookup.set(entry.qualified.toLowerCase(), table)
-  }
-  const lookupTable = (ref: string) => byLookup.get(normalizeName(ref).toLowerCase())
-
-  // ---- ALTER TABLE ... ADD FOREIGN KEY ----
-  ALTER_FK_RE.lastIndex = 0
-  while ((m = ALTER_FK_RE.exec(syntax)) !== null) {
-    const origin = capture(text, m, 1)
-    const table = lookupTable(origin)
-    if (!table) {
-      warnings.push(`未找到 ALTER TABLE 的目标表 "${origin}"`)
+  for (const index of syntax.matchAll(CREATE_UNIQUE_INDEX_RE)) {
+    const open = index.index! + index[0].length - 1
+    const close = matchParen(syntax, open)
+    const end = syntax.indexOf(';', open)
+    const tableName = capture(text, index, 1)
+    if (close < 0 || (end >= 0 && end < close)) {
+      warnings.push(`表 "${tableName}" 的唯一索引括号未闭合`)
       continue
     }
-    const cols = capture(text, m, 2).split(',').map((c) => cleanName(c.trim()))
-    const refTable = normalizeName(capture(text, m, 3))
-    const refCols = capture(text, m, 4).split(',').map((c) => cleanName(c.trim()))
-    const column = cols.length > 1 ? cols.join(',') : cols[0]
-    const refColumn = refCols.length > 1 ? refCols.join(',') : refCols[0]
-    if (!table.foreignKeys.some((f) => f.column === column && f.refTable === refTable)) {
-      table.foreignKeys.push({ column, refTable, refColumn })
-    }
+    // 部分索引只限制部分记录，不能推得整条关系都是 1:1。
+    if (/\bWHERE\b/i.test(syntax.slice(close + 1, end < 0 ? undefined : end))) continue
+    const table = lookup(nameParts(tableName))
+    if (table) collectKey(table, { text, syntax }, open, false, warnings)
+    else warnings.push(`未找到唯一索引的目标表 "${tableName}"`)
   }
 
-  // ---- COMMENT ON TABLE / COLUMN ----
-  COMMENT_ON_TABLE_RE.lastIndex = 0
-  while ((m = COMMENT_ON_TABLE_RE.exec(syntax)) !== null) {
-    const table = lookupTable(capture(text, m, 1))
-    if (table) table.comment = unescapeComment(capture(text, m, 2))
+  for (const comment of syntax.matchAll(COMMENT_ON_TABLE_RE)) {
+    const table = lookup(nameParts(capture(text, comment, 1)))
+    if (table) table.comment = unescapeComment(capture(text, comment, 2))
   }
-  COMMENT_ON_COLUMN_RE.lastIndex = 0
-  while ((m = COMMENT_ON_COLUMN_RE.exec(syntax)) !== null) {
-    const path = normalizeName(capture(text, m, 1)).split('.')
-    if (path.length < 2) continue
-    const table = lookupTable(path.slice(0, -1).join('.'))
-    const col = table?.columns.find((c) => c.name === path[path.length - 1])
-    if (col) col.comment = unescapeComment(capture(text, m, 2))
+  for (const comment of syntax.matchAll(COMMENT_ON_COLUMN_RE)) {
+    const path = nameParts(capture(text, comment, 1))
+    const name = path.pop()!
+    const table = lookup(path)
+    const column = table && declaredColumn(table, name)
+    if (column) column.comment = unescapeComment(capture(text, comment, 2))
   }
 
-  // 所有 CREATE / ALTER / COMMENT 收集完后，统一解析外键、列注释、唯一性和展示名。
+  // 跨表链接必须等到所有父表的 CREATE、ALTER 和独立唯一索引都收集完成。
+  for (const table of tables) resolveKeys(table, warnings)
   for (const table of tables) {
-    for (const col of table.columns) {
-      if (col.references) col.references.table = lookupTable(col.references.table)?.name ?? col.references.table
-    }
-    for (const fk of table.foreignKeys) {
-      const target = lookupTable(fk.refTable)
-      if (target) fk.refTable = target.name
-      else {
-        fk.unresolved = true
-        warnings.push(`外键 "${table.name}.${fk.column}" 无法解析目标表 "${fk.refTable}"，已保留字段并跳过该连线`)
-      }
-      const column = table.columns.find((c) => c.name === fk.column)
-      if (column?.comment) fk.comment = column.comment
-      fk.isUnique = isUniqueFk(table, fk)
-    }
-    table.label = resolveTableLabel({ name: table.name, comment: table.comment, lineComment: table.lineComment })
+    resolveForeignKeys(table, lookup, warnings)
+    // 这里只传入去掉 schema 的标识符，内含的标点来自引号内的真实名称。
+    table.label = /[."`[\]]/.test(table.name) && !table.comment ? table.name : resolveTableLabel(table)
   }
 
   // 展示名同样不能重复（shop.users / public.users 都会译成「用户」）：重复时补 schema 限定
   const labelCount = new Map<string, number>()
   for (const table of tables) labelCount.set(table.label, (labelCount.get(table.label) ?? 0) + 1)
   const usedLabels = new Set<string>()
-  for (const { table, entry } of parsed) {
+  for (const { table, schema } of parsed) {
     if ((labelCount.get(table.label) ?? 0) > 1) {
-      table.label = `${table.label} (${qualifierOf(entry.qualified) || table.name})`
+      table.label = `${table.label} (${schema || table.name})`
     }
     let label = table.label
     let i = 2
@@ -513,21 +577,27 @@ export function deriveRelationships(tables: SqlTable[]): ERRelationship[] {
   const relationships: ERRelationship[] = []
   const tableNames = new Set(tables.map((t) => t.name))
   const used = new Set<string>()
+  const ids = new Set<string>()
 
   for (const table of tables) {
     for (const fk of table.foreignKeys) {
       if (fk.unresolved || !tableNames.has(fk.refTable)) continue
       // 同表同列同目标视为重复；同一目标的不同列（如收件人 / 发件人）不再被折叠
-      const key = `${table.name}.${fk.column}->${fk.refTable}`
+      const key = JSON.stringify([table.name, fk.columns ?? fk.column, fk.refTable, fk.refColumns ?? fk.refColumn])
       if (used.has(key)) continue
       used.add(key)
 
       // 外键侧是"多"侧；被唯一约束覆盖时（PK 兼 FK、UNIQUE 外键）退化为 1:1
       const oneToOne = !!fk.isUnique
       const roles = table.name === fk.refTable ? resolveSelfReferenceRoles(fk.column) : undefined
+      // 同一列允许指向多个表或同一表的不同唯一键。首条保留原 ID，后续依次消歧。
+      const base = `rel_${table.name}_${fk.column}`
+      let id = base, suffix = 2
+      while (ids.has(id)) id = `${base}_${suffix++}`
+      ids.add(id)
       relationships.push({
-        id: `rel_${table.name}_${fk.column}`,
-        label: resolveRelationLabel(fk.column, fk.refTable, fk.comment),
+        id,
+        label: resolveRelationLabel(fk.column, fk.refTable, fk.comment, table.name),
         sourceRole: roles?.[0],
         targetRole: roles?.[1],
         sourceTable: fk.refTable,
@@ -552,7 +622,7 @@ const AUDIT_COLUMN = /^(created?_?(at|time|by)|updated?_?(at|time|by)|deleted?_?
  */
 export function isPureJunction(table: SqlTable): boolean {
   if (table.foreignKeys.length !== 2 || table.foreignKeys.some(fk => fk.isUnique)) return false
-  const fkCols = table.foreignKeys.flatMap((f) => f.column.split(',').map((c) => c.trim()))
+  const fkCols = table.foreignKeys.flatMap((f) => f.columns ?? f.column.split(',').map((c) => c.trim()))
   if (fkCols.length !== 2 || new Set(fkCols).size !== 2) return false
   if (table.primaryKeys.length !== 2) return false
   const pk = new Set(table.primaryKeys)

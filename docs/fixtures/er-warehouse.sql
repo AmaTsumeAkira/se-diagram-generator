@@ -1,0 +1,12 @@
+CREATE TABLE warehouses(id BIGINT PRIMARY KEY, code TEXT UNIQUE);
+CREATE TABLE suppliers(id BIGINT PRIMARY KEY, name TEXT);
+CREATE TABLE products(id BIGINT PRIMARY KEY, sku TEXT UNIQUE, supplier_id BIGINT REFERENCES suppliers(id));
+CREATE TABLE stock(warehouse_id BIGINT REFERENCES warehouses(id), product_id BIGINT REFERENCES products(id), quantity INT, PRIMARY KEY(warehouse_id,product_id));
+CREATE TABLE customers(id BIGINT PRIMARY KEY, email TEXT UNIQUE);
+CREATE TABLE addresses(id BIGINT PRIMARY KEY, customer_id BIGINT REFERENCES customers(id), address TEXT);
+CREATE TABLE orders(id BIGINT PRIMARY KEY, customer_id BIGINT REFERENCES customers(id), address_id BIGINT REFERENCES addresses(id), created_at TIMESTAMP);
+CREATE TABLE order_items(order_id BIGINT REFERENCES orders(id), product_id BIGINT REFERENCES products(id), qty INT, PRIMARY KEY(order_id,product_id));
+CREATE TABLE payments(id BIGINT PRIMARY KEY, order_id BIGINT REFERENCES orders(id), amount DECIMAL(10,2));
+CREATE TABLE shipments(id BIGINT PRIMARY KEY, order_id BIGINT REFERENCES orders(id), warehouse_id BIGINT REFERENCES warehouses(id), address_id BIGINT REFERENCES addresses(id));
+CREATE TABLE returns(id BIGINT PRIMARY KEY, shipment_id BIGINT REFERENCES shipments(id), payment_id BIGINT REFERENCES payments(id));
+CREATE TABLE logs(id BIGINT PRIMARY KEY, msg TEXT);

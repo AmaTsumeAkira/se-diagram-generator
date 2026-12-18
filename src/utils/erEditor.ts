@@ -1,5 +1,6 @@
 import type { ERField } from '../types/diagram'
-import type { ConfigLike } from './configSerialize'
+import { parseDiagram, type ConfigLike } from './configSerialize'
+import { compactChenLayout } from './erCompactLayout'
 import { parseFieldsText } from './erFields'
 import { layoutErEntities } from './erLayout'
 import { collectERRelations } from './erRouting'
@@ -145,19 +146,25 @@ export function erToJson(state: ERState): string {
 
 /** Auto mode defers routing to the renderer. Only a manual center pins coordinates. */
 export function layoutErState(s: ERState, center: string): ERState {
-  const placed = center === 'auto' ? [] : layoutErEntities(
-    s.entities.map((e) => ({ id: e.id, label: e.label })),
-    s.relationships.map((r) => ({ source: r.source, target: r.target })),
-    { centerId: center },
-  )
-  const pos = new Map(placed.map((p) => [p.id, p]))
-  return {
+  const clean: ERState = {
     ...s,
-    // Explicit route geometry belongs to the previous positions.
     relationships: s.relationships.map(rel => ({ ...rel, line: undefined, diamondX: undefined, diamondY: undefined, sourceCardAt: undefined, targetCardAt: undefined })),
-    entities: s.entities.map((e) => {
+    entities: s.entities.map(e => ({ ...e, row: undefined, col: undefined, x: undefined, y: undefined })),
+  }
+  if (center === 'auto') return clean
+
+  // Pin ports and diamonds together with the boxes. Re-routing the boxes alone
+  // would funnel multiple branches through the same point on the selected hub.
+  const compact = compactChenLayout(parseDiagram(erToJson(clean)), center)
+  const pinned = compact && configToERState(compact)
+  const placed = pinned?.entities ?? layoutErEntities(clean.entities, clean.relationships, { centerId: center })
+  const pos = new Map(placed.map(p => [p.id, p]))
+  return {
+    ...clean,
+    relationships: pinned?.relationships ?? clean.relationships,
+    entities: clean.entities.map(e => {
       const p = pos.get(e.id)
-      return { ...e, row: undefined, col: undefined, x: p?.x, y: p?.y }
+      return { ...e, x: p?.x, y: p?.y }
     }),
   }
 }

@@ -17,6 +17,8 @@ export default defineConfig({
     },
   },
   server: {
+    // Generated reports and test builds must not reload an open editor.
+    watch: { ignored: ['**/.tmp-*/**'] },
     proxy: {
       '/api/ai': {
         target: 'https://opencode.ai',

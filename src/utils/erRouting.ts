@@ -543,6 +543,8 @@ export function diamondOnPath(points: number[][], preferred?: { x: number; y: nu
 }
 
 export interface RouteOptions {
+  /** Ordered fan paths still pass the same obstacle and port validation. */
+  fanLines?: Map<string, number[][]>
   /**
    * 跳过基数标注的放置。布局评估只需要"路径 + 菱形落点"，
    * 而标注放置是这里最贵的一段（候选多、每条联系都要比较），跳过可大幅提速。
@@ -579,7 +581,8 @@ export interface RouteOptions {
 }
 
 export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts: RouteOptions = {}): ERRoutedRelation[] {
-  if (!opts.avoidDiamonds || rels.length < 3 || rels.length > 30) return routeRelationsOnce(boxesIn, rels, opts)
+  const search = opts.avoidDiamonds || (opts.spreadAnchors && opts.separateOverlaps && !opts.skipCards)
+  if (!search || rels.length < 3 || rels.length > 30) return routeRelationsOnce(boxesIn, rels, opts)
   const boxes = new Map(boxesIn.map((box) => [box.id, box]))
   const distance = (relation: ERRelationInput) => {
     const a = boxes.get(relation.srcId), b = boxes.get(relation.tgtId)
@@ -587,14 +590,22 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
   }
   const shortFirst = [...rels].sort((a, b) => distance(a) - distance(b))
   const orders = [shortFirst, [...shortFirst].reverse(), rels, [...rels].reverse()]
+  if (opts.spreadAnchors) {
+    // Reserve straight lanes before giving corner routes a choice of sides.
+    const aligned = (r: ERRelationInput) => {
+      const a = boxes.get(r.srcId), b = boxes.get(r.tgtId)
+      return Number(a && b && (a.x + a.w / 2 === b.x + b.w / 2 || a.y + a.h / 2 === b.y + b.h / 2))
+    }
+    orders.push([...shortFirst].sort((a, b) => aligned(b) - aligned(a)))
+  }
   let bestOrder = orders[0], bestScore = Infinity
   for (const order of orders) {
     const routes = routeRelationsOnce(boxesIn, order, { ...opts, skipCards: true })
     let score = (rels.length - routes.length) * 1e8
     const segments: OrthoSeg[] = []
     for (const route of routes) {
-      const trimmed = trimPortStubs(route.points)
-      score += sharedLen(trimmed, segments, 8) * 20
+      const trimmed = opts.spreadAnchors ? route.points : trimPortStubs(route.points)
+      score += sharedLen(trimmed, segments, opts.spreadAnchors ? 0.5 : 8) * 20
       score += route.points.slice(1).reduce((sum, point, i) => sum + Math.abs(point[0] - route.points[i][0]) + Math.abs(point[1] - route.points[i][1]), 0) * 0.15
       score += Math.max(0, route.points.length - 2) * 14
       const current = pathSegs(trimmed)
@@ -657,6 +668,9 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
   /** 跨实体对的已用片段（仅 separateOverlaps 时累积） */
   const globalSegs: OrthoSeg[] = []
   const separateOverlaps = !!opts.separateOverlaps
+  // Only fixed midpoint ports require a short shared exit. Movable ports can
+  // avoid sharing the first and last segments as well as the rest of the path.
+  const comparablePath = (pts: number[][]) => opts.spreadAnchors ? pts : trimPortStubs(pts)
 
   /**
    * 出口锚点预排：同一实体、同一条边上的多条联系沿边均分。
@@ -728,9 +742,23 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
     }
     const candidates: Cand[] = []
     const foreignSegments = placedSegs.all()
+    const fan = opts.fanLines?.get(rel.id)
+    if (fan) candidates.push({ pts: fan, penalty: -100 })
 
     if (selfRef) {
       for (const pts of selfLoopPaths(S, !!opts.spreadAnchors)) candidates.push({ pts })
+    }
+
+    // Opposite corners allow a single turn between perpendicular sides. Keep
+    // both orientations available so an occupied side does not force a detour.
+    if (opts.spreadAnchors && (S.r < T.x || T.r < S.x) && (S.b < T.y || T.b < S.y)) {
+      const right = T.cx > S.cx, down = T.cy > S.cy
+      const sx = S.cx + anchorOff(down ? 'D' : 'U', S.r - S.x)
+      const sy = S.cy + anchorOff(right ? 'R' : 'L', S.b - S.y)
+      const tx = T.cx + anchorOff(down ? 'U' : 'D', T.r - T.x, T)
+      const ty = T.cy + anchorOff(right ? 'L' : 'R', T.b - T.y, T)
+      candidates.push({ pts: [[right ? S.r : S.x, sy], [tx, sy], [tx, down ? T.y : T.b]] })
+      candidates.push({ pts: [[sx, down ? S.b : S.y], [sx, ty], [right ? T.x : T.r, ty]] })
     }
 
     // —— 横向主导：出口在左右侧，干线为竖直 ——
@@ -895,11 +923,9 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
         if (pool.some((v) => Math.abs(v - tk.coord) <= 6)) shared = 1
       }
       const overlap = countShared(pts, usedSegs)
-      // 跨实体对的共线重叠：按重叠长度计（阈值 20，比同对的 40 更严），
-      // 连"贴着实体的短引出段"也算，否则几条线会在枢纽旁边叠成一条粗线。
-      const overlapGlobalLen = separateOverlaps ? sharedLen(trimPortStubs(pts), globalSegs, opts.routeOnly ? 0.5 : 8) : 0
+      const overlapGlobalLen = separateOverlaps ? sharedLen(comparablePath(pts), globalSegs, opts.routeOnly || opts.spreadAnchors ? 0.5 : 8) : 0
       let nearbyLength = 0
-      if (opts.avoidDiamonds || opts.routeOnly) for (const segment of pathSegs(trimPortStubs(pts))) {
+      if (c.pts !== fan && (opts.avoidDiamonds || opts.routeOnly)) for (const segment of pathSegs(trimPortStubs(pts))) {
         let nearby = 0
         for (const used of globalSegs) {
           if (segment.h !== used.h || Math.abs(segment.k - used.k) < 0.5 || Math.abs(segment.k - used.k) >= 16) continue
@@ -930,7 +956,7 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
     }
     // 记录本对实体已用片段与车道序号，供后续同对联系避让
     pairUsedSegs.set(pairKey, [...usedSegs, ...pathSegs(pts)])
-    if (separateOverlaps) globalSegs.push(...pathSegs(trimPortStubs(pts)))
+    if (separateOverlaps) globalSegs.push(...pathSegs(comparablePath(pts)))
     pairLane.set(pairKey, lane + 1)
     // 记为"已路由"，供后续连线避让
     placedSegs.add(segsOf(pts))

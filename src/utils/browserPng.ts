@@ -1,5 +1,7 @@
+import { fitPngScale } from './pngScale'
+
 /** Render from document coordinates. The canvas pan and zoom must never enter a PNG. */
-export async function svgToPng(svg: string, signal: AbortSignal): Promise<string> {
+export async function svgToPng(svg: string, signal: AbortSignal) {
   const image = new Image()
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
   try {
@@ -9,7 +11,7 @@ export async function svgToPng(svg: string, signal: AbortSignal): Promise<string
     const w = image.naturalWidth, h = image.naturalHeight
     if (!w || !h) throw new Error('Invalid SVG dimensions')
     // Use a smaller scale for large diagrams to avoid exceeding canvas limits.
-    const scale = Math.min(2, 16384 / Math.max(w, h), Math.sqrt(32_000_000 / (w * h)))
+    const scale = fitPngScale(w, h)
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.floor(w * scale))
     canvas.height = Math.max(1, Math.floor(h * scale))
@@ -20,7 +22,7 @@ export async function svgToPng(svg: string, signal: AbortSignal): Promise<string
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
     const png = canvas.toDataURL('image/png')
     if (png === 'data:,') throw new Error('PNG exceeds canvas capacity')
-    return png
+    return { url: png, scale }
   } finally {
     URL.revokeObjectURL(url)
   }

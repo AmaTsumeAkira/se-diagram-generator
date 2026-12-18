@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL → ER 图适配测试</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#17273b;background:#f3f6f9;font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1410px;margin:auto;padding:30px 4vw}h1,h2,h3,p{margin:0 0 9px}h1{font-size:28px;letter-spacing:-.7px}h2{font-size:19px}h3{font-size:15px;margin-top:15px}p,small{color:#536578}header small{font-size:12px;letter-spacing:1.6px;color:#036964;font-weight:bold}button,a,select{cursor:pointer;font:inherit;color:#124d67}button,select,a{border:1px solid #cbdae3;border-radius:7px;padding:6px 11px;background:white;text-decoration:none}button:hover,a:hover{border-color:#04736b}select{max-width:100%}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}.kpis article,section{background:white;border:1px solid #dbe3ea;border-radius:11px;padding:16px 20px}.kpis strong{display:block;font-size:26px;line-height:1.4;color:#067266}.kpis .warn{color:#b55216}nav,.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:14px}nav button[aria-pressed=true]{background:#153451;border-color:#153451;color:white}#filter{margin-left:auto}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}section{min-width:0}.plot{display:block;width:100%;height:350px;object-fit:contain;background:#fff;cursor:zoom-in;margin:12px 0}.metrics{display:flex;gap:12px;flex-wrap:wrap;background:#f3f7fa;padding:9px 12px;border-radius:6px}.metrics b{font-size:16px}details{margin-top:12px}summary{cursor:pointer;color:#145973}pre{font:12px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;padding:12px;background:#f1f5f8;border-radius:7px}footer{margin-top:16px;color:#556678;font-size:13px}dialog{max-width:95vw;max-height:93vh;border:0;border-radius:12px}dialog::backdrop{background:#122237aa}dialog button{position:sticky;top:0;left:0}dialog img{display:block}.list{overflow:auto;max-height:560px}table{width:100%;font-size:13px;border-collapse:collapse;white-space:nowrap}td,th{text-align:left;padding:9px 6px;border-bottom:1px solid #e8edf3}th{position:sticky;top:0;background:white;color:#586b82}tr[data-id]{cursor:pointer}tr[data-id]:hover{background:#f2f7fc}tr.on{background:#e1f2ef}td button{background:transparent;padding:0;border:0;font-size:13px}em{font-style:normal;color:#aa4819}.ok{color:#067266}.compare-note{margin:0 0 14px}.diff{overflow-wrap:anywhere}.diff p{margin:6px 0}.diff b{color:#203c51}.diff em{display:block}.source{font-size:12px;color:#657589}
+@media(max-width:880px){.grid,.kpis{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.list{max-height:280px}.plot{height:300px}main{padding:16px}.kpis article,section{padding:12px}.kpis strong{font-size:22px}}
+</style>
+<main>
+<header><small>本地解析  /  DDL 与布局评估</small>
+<h1>SQL → ER 图适配测试</h1>
+<p>分开核对数据库结构、外键语义和出图效果。样本刻意覆盖难点，各组有重叠，不能合并估算生产通过率。</p></header>
+<div id="kpis" class="kpis"></div>
+<nav id="nav"></nav><div id="intro" class="compare-note"></div><div id="work" class="grid"></div>
+<footer>统计口径　折点忽略连续共线点。交叉仅计不同关系线段在内部相交，重叠按共线超过 1 px 的线段对计数，包括共用端口附近。部分高密度图无法避免交叉。耗时为本机单次 SQL 到陈氏 JSON 的往返，含首次加载。默认物理模型保留中间表。测试未调用外部 AI。</footer>
+</main>
+<dialog id="zoom"><button onclick="this.parentNode.close()">关闭大图</button><img alt="原始 SVG"></dialog>
+<script type="application/json" id="data">__SQL_AUDIT_DATA__</script>
+<script>
+const {probes,sqlite,layouts,orders}=JSON.parse(document.getElementById('data').textContent)
+const $=id=>document.getElementById(id)
+const html=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const sum=(a,f)=>a.reduce((v,x)=>v+(f(x)||0),0)
+const ratio=a=>a.filter(x=>x.pass).length+' / '+a.length
+const core=probes.filter(x=>x.scope==='core'),edge=probes.filter(x=>x.scope==='edge')
+const risk=x=>!x.pass||x.crossings||x.overlap||x.wide?.length||x.png?.[2]===400
+const compare=[layouts.find(x=>x.id==='warehouse'), ...orders, layouts.find(x=>x.id==='warehouse-reverse')]
+const stats=[
+ ['基础 DDL 完全匹配',ratio(core),'MySQL、PostgreSQL、SQLite'],
+ ['边界 DDL 完全匹配',ratio(edge),'指定语法和约束组合'],
+ ['结构与正交检查',ratio(layouts),sum(layouts,x=>x.paths)+' 条图中关系'],
+ ['有交叉或重叠的图',layouts.filter(x=>x.crossings||x.overlap).length+' / '+layouts.length,'独立统计可读性风险']]
+$('kpis').innerHTML=stats.map(([a,b,c],i)=>'<article>'+a+'<strong class="'+(i%2?'warn':'')+'">'+b+'</strong><small>'+c+'</small></article>').join('')
+const labels=['建表顺序对照','布局与导出','方言兼容','SQLite 真库对照']
+const scope={core:'基础',edge:'边界',negative:'负控制',extra:'扩展',ordinary:'常规',corner:'边界'}
+const fields={foreign:'外键',primary:'主键',tables:'表名',fields:'字段',cardinalities:'关系与基数',fieldFlags:'字段 PK/FK',errors:'错误',warnings:'警告'}
+const code=s=>'<pre>'+html(s)+'</pre>'
+function graph(host,item){
+ if(!item.svg){host.innerHTML+='<p>'+html(item.error)+'</p>';return}
+ const url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(item.svg)
+ const nums=[['表',item.tables.length],['关系',item.paths],['折点',item.bends],['交叉',item.crossings],['重叠',item.overlap]]
+ host.insertAdjacentHTML('beforeend','<div class="metrics">'+nums.map(([k,v])=>'<span>'+k+' <b>'+v+'</b></span>').join('')+'</div>'+
+  '<img class="plot" alt="点击查看原尺寸" title="点击查看原尺寸"><div class="row"><a download="'+item.id+'.svg">下载 SVG</a><span class="source">'+Math.ceil(item.width)+' × '+Math.ceil(item.height)+' px　'+item.ms+' ms　通用名「关联」 '+item.generic+' 处</span></div>')
+ const img=host.querySelector('img');img.src=url;host.querySelector('a').href=url
+ img.onclick=()=>{$('zoom').querySelector('img').src=url;$('zoom').showModal()}
+ if(item.wide.length)host.insertAdjacentHTML('beforeend','<em>估计表名宽于表框，需核对文字边界。</em>')
+ if(Object.keys(item.png).length)host.insertAdjacentHTML('beforeend','<p>PNG 实测　'+Object.entries(item.png).sort((a,b)=>b[0]-a[0]).map(([k,v])=>k+'× '+(v===200?'成功':'HTTP '+v)).join('　')+(item.pngScale?'　实际倍率 '+Number(item.pngScale.toPrecision(4))+'×':'')+'</p>')
+ if(!item.pass)host.insertAdjacentHTML('beforeend','<em>结构或几何检查异常</em>'+code(JSON.stringify({expected:item.endpoints,actual:item.actualEndpoints,diagonal:item.diagonal,violations:item.violations,warnings:item.warnings})))
+ host.insertAdjacentHTML('beforeend','<details><summary>查看建表 SQL</summary>'+code(item.sql)+'</details>')
+}
+function plotPair(){
+ const valid=compare.slice(0,-1).filter(x=>x.pass)
+ const best=compare.slice(1).reverse().filter(x=>x.pass).sort((a,b)=>a.crossings-b.crossings||a.overlap-b.overlap||a.bends-b.bends)[0]
+ const turns=valid.map(x=>x.bends)
+ $('intro').innerHTML='<h2>同一套仓储表，声明顺序会改变连线吗？</h2><p>原顺序、原样复测及 9 种先建父表的排列中，'+valid.length+' 组通过结构检查。'+(turns.length?'折点范围为 '+Math.min(...turns)+' 至 '+Math.max(...turns)+' 个。':'')+'右侧默认优先选择交叉、重叠、折点较少的方案，包含反序导入。反序用来测试布局，不建议据此调整数据库迁移顺序。</p>'
+ $('work').innerHTML='<section></section><section></section>'
+ ;[...$('work').children].forEach((host,i)=>{
+   const select=document.createElement('select')
+   select.setAttribute('aria-label',i?'右侧建表顺序':'左侧建表顺序')
+   compare.forEach(x=>select.add(new Option(x.title,x.id)))
+   select.value=i&&best?best.id:compare[0].id
+   const body=document.createElement('div');body.style.marginTop='14px'
+   host.append(select,body)
+   select.onchange=()=>{body.replaceChildren();graph(body,compare.find(x=>x.id===select.value))}
+   select.onchange()
+ })
+}
+function detail(host,x,tab){
+ host.innerHTML='<h2>'+html(x.title||x.id)+'</h2>'
+ if(tab===1)return graph(host,x)
+ host.insertAdjacentHTML('beforeend','<p>'+html(x.dialect||'SQLite')+' · '+scope[x.scope||x.group]+'</p>'+code(x.sql))
+ if(tab===2){
+  const expected=x.expected.split(' · '), actual=x.actual.split(' · ')
+  host.insertAdjacentHTML('beforeend','<div class="diff">'+['预期','实际'].map((label,i)=>'<h3>'+label+'</h3>'+[expected,actual][i].map((v,k)=>expected[k]===actual[k]?'<p>'+html(v)+'</p>':'<em>'+html(v)+'</em>').join('')).join('')+'</div><p>本地 API　'+(x.accepted?'已生成 JSON':'已拒绝')+' · '+html(x.warnings.join('、')||'无警告')+'</p>')
+ }else{
+  const keys=x.pass?Object.keys(x.expected):x.differences
+  if(!x.pass)host.insertAdjacentHTML('beforeend','<em>'+html([...x.warnings,...x.errors].join('、')||'有差异，应用未发出警告')+'</em>')
+  for(const k of keys)if(k in x.expected)host.insertAdjacentHTML('beforeend','<h3>'+html(fields[k])+'</h3>SQLite'+code(JSON.stringify(x.expected[k]))+(x.pass?'':'图表解析器'+code(JSON.stringify(x.found[k]))))
+ }
+}
+function view(tab,only=false){
+ $('nav').innerHTML=labels.map((s,i)=>'<button aria-pressed="'+(i===tab)+'">'+s+'</button>').join('')
+ ;[...$('nav').children].forEach((btn,i)=>btn.onclick=()=>view(i))
+ if(!tab)return plotPair()
+ const rows=[null,layouts,probes,sqlite.results][tab]
+ const test=tab===1?risk:x=>!x.pass
+ const hint=['','结构检查核对表名对应的 ID、关系方向、数量、基数、实体框、菱形及正交路径。可读性另列，包含重叠、交叉、长表名风险及默认倍率 PNG 失败。','预期由手工标注。星号标记主键，外键从子表指向父表，图中的关系从父表指向子表。SQL Server 和 Oracle 各测一例，仅作探索。','每组在独立的 SQLite '+sqlite.sqlite+' 内存库执行。核对表名、字段、主外键、最大基数及字段标记，未核对数据类型或最小基数。'][tab]
+ const groups=tab===1?[]:[...new Set(rows.map(x=>x.scope||x.group))]
+ $('intro').innerHTML='<p>'+hint+'</p><b>'+groups.map(g=>scope[g]+' '+ratio(rows.filter(x=>(x.scope||x.group)===g))).join('　')+'</b>'
+ $('nav').insertAdjacentHTML('beforeend','<label id="filter"><input type="checkbox" '+(only?'checked':'')+'> 只看需复核项（'+rows.filter(test).length+'）</label>')
+ $('filter').firstChild.onchange=e=>view(tab,e.target.checked)
+ const shown=rows.filter(x=>!only||test(x))
+ const heads=tab===1?['场景','表','关系','折点','交叉','重叠','结构']:['场景','组别','检查']
+ $('work').innerHTML='<section><div class="list"><table><thead><tr>'+heads.map(k=>'<th>'+k+'</th>').join('')+'</tr></thead><tbody></tbody></table></div></section><section id="detail"></section>'
+ const tbody=$('work').querySelector('tbody')
+ if(!shown.length)$('detail').textContent='本组没有需复核项。取消筛选可查看全部测试结果。'
+ for(const x of shown){
+  const tr=tbody.insertRow();tr.dataset.id=x.id
+  const cols=tab===1?[x.tables.length,x.paths,x.bends,x.crossings,x.overlap]:[(x.dialect||'SQLite')+' · '+scope[x.scope||x.group]]
+  tr.innerHTML='<td><button>'+html(x.title||x.id)+'</button></td>'+cols.map(c=>'<td>'+html(c)+'</td>').join('')+'<td>'+(x.pass?'<span class="ok">通过</span>':'<em>差异</em>')+'</td>'
+  tr.onclick=()=>{tbody.querySelector('.on')?.classList.remove('on');tr.classList.add('on');detail($('detail'),x,tab)}
+ }
+ const chosen=shown.findIndex(test)
+ tbody.rows[chosen<0?0:chosen]?.click()
+}
+view(0)
+</script></html>

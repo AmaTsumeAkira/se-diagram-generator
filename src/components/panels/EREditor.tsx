@@ -1,4 +1,6 @@
 import ApplyBar from './ApplyBar'
+import SqlSuggestions from './SqlSuggestions'
+import type { InferredRelationship } from '../../utils/sqlInference'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -17,7 +19,7 @@ import { parseDiagram } from '../../utils/configSerialize'
 
 interface Props {
   state?: ERState
-  onApply: (json: string) => boolean
+  onApply: (json: string, options?: { keepEditorOpen: boolean }) => boolean
   mergeMn?: boolean
   onMergeMnChange?: (enabled: boolean) => void
 }
@@ -34,7 +36,10 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   const hasKey = !!getApiKey()
   const useAi = aiEnabled && hasKey
   const [centerId, setCenterId] = useState('auto')
-  const [parsePreview, setParsePreview] = useState<{ tables: number; relations: number; source: string; warnings: string[] } | null>(null)
+  const [parsePreview, setParsePreview] = useState<{
+    tables: number; relations: number; source: string; warnings: string[]
+    suggestions: InferredRelationship[]; selected: Set<string>; snapshot?: string
+  } | null>(null)
 
   // App 已去掉 key={er-...-configVersion} 的重挂载，改为受控同步：
   // 外部配置变化（应用修改 / 撤销 / 导入）时刷新实体与关系，
@@ -55,7 +60,13 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
     return () => controller.abort()
   }, [initial, sqlText, state, useAi])
 
-  const handleParseSql = async () => {
+  const changeSql = (text: string) => {
+    setSqlText(text)
+    setParseError('')
+    setParsePreview(null)
+  }
+
+  const handleParseSql = async (approved: string[] = []) => {
     const signal = parseController.current?.signal
     if (!signal || signal.aborted) return
     setParseError('')
@@ -64,6 +75,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
 
     try {
       let warnings: string[] = []
+      let suggestions: InferredRelationship[] = []
       let next: ERState
       if (useAi) {
         const { generateERFromAI } = await import('../../utils/aiService')
@@ -72,23 +84,30 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
         if (!apiKey) throw new Error(t('editor.erAiNoKey'))
         next = await generateERFromAI(sqlText, apiKey, true, signal)
       } else {
-        const { parseSql, sqlToERConfig } = await import('../../utils/sqlParser')
+        const [{ parseSql, sqlToERConfig }, { inferRelationships, applyInferredRelationships }] = await Promise.all([
+          import('../../utils/sqlParser'), import('../../utils/sqlInference'),
+        ])
         if (signal.aborted) return
         const result = parseSql(sqlText)
         if (result.errors.length || !result.tables.length) {
           throw new Error(result.errors.join('\n') || t('editor.sqlParseError'))
         }
         warnings = result.warnings
-        const { nodes, edges } = sqlToERConfig(result, { mergeManyToMany: false })
+        if (!approved.length) suggestions = inferRelationships(result)
+        const model = approved.length ? applyInferredRelationships(result, approved) : result
+        const { nodes, edges } = sqlToERConfig(model, { mergeManyToMany: false })
         next = configToERState(parseDiagram(JSON.stringify({ nodes, edges })))
       }
       if (signal.aborted) return
       if (!next.entities.length) throw new Error(t('editor.sqlParseError'))
       const fixedCenter = centerId !== 'auto' && next.entities.some(e => e.id === centerId)
       if (fixedCenter) next = layoutErState(next, centerId)
-      if (!onApply(erToJson(next))) return
+      const snapshot = erToJson(next)
+      // A phone shows either the canvas or the editor. Keep review actions visible.
+      if (!onApply(snapshot, { keepEditorOpen: !!suggestions.length || !!warnings.length })) return
       if (!fixedCenter) setCenterId('auto')
-      setParsePreview({ tables: next.entities.length, relations: next.relationships.length, source: useAi ? 'AI' : 'Local', warnings })
+      setParsePreview({ tables: next.entities.length, relations: next.relationships.length,
+        source: useAi ? 'AI' : 'Local', warnings, suggestions, selected: new Set(), snapshot: suggestions.length ? snapshot : undefined })
     } catch (err) {
       if (!signal.aborted) setParseError(err instanceof Error ? err.message : t('editor.sqlParseError'))
     } finally {
@@ -118,7 +137,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
       const reader = new FileReader()
       reader.onload = (ev) => {
         if (ev.target?.result) {
-          setSqlText(ev.target.result as string)
+          changeSql(ev.target.result as string)
         }
       }
       reader.readAsText(file)
@@ -137,6 +156,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   }
 
   const removeEntity = (entId: string) => {
+    if (entId === centerId) setCenterId('auto')
     setState(s => ({
       ...s,
       entities: s.entities.filter(e => e.id !== entId),
@@ -192,6 +212,9 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   const example = t('editor.sqlExample').split('\n').slice(1, 5).join('\n')
   const parseHint = t(useAi ? 'editor.aiLayoutHint' : 'editor.localSqlHint')
   const mergeLabel = t(mergeMn ? 'editor.mergeMnOn' : 'editor.mergeMnOff')
+  // A confirmation may never overwrite a field draft or edits made since the SQL preview.
+  const review = parsePreview?.suggestions.length && !useAi &&
+    state.entities.every(e => e.fieldsText === undefined) && parsePreview.snapshot === erToJson(state) ? parsePreview : null
 
   return (
     <div className="er-editor">
@@ -204,6 +227,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
             onClick={() => {
               setAiEnabled(!useAi)
               saveAiSqlEnabled(!useAi)
+              setParsePreview(null)
             }}
             className="er-mode"
             title={parseHint}
@@ -219,12 +243,12 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
           placeholder={`${t('editor.sqlImportPlaceholder')}\n${dropHint}\n\n${example}`}
           spellCheck={false}
           value={sqlText}
-          onChange={(e) => setSqlText(e.target.value)}
+          onChange={(e) => changeSql(e.target.value)}
           onDrop={handleDrop}
           onDragOver={handleDragOver}
         />
         <div className="er-examples">
-          <button disabled={isParsing || !!sqlText.trim()} onClick={() => setSqlText(t('editor.sqlExample'))}>
+          <button disabled={isParsing || !!sqlText.trim()} onClick={() => changeSql(t('editor.sqlExample'))}>
             <FileInput size={14} />{t('editor.fillSql')}
           </button>
           <button disabled={isParsing} onClick={() => {
@@ -239,7 +263,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
         </div>
         {useAi && <p className="er-message er-warning"><Info size={14} />{parseHint}</p>}
         <button
-          onClick={handleParseSql}
+          onClick={() => handleParseSql()}
           disabled={!sqlText.trim() || isParsing}
           className="er-generate bg-black text-white"
         >
@@ -258,6 +282,11 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
         {!!parsePreview?.warnings.length && (
           <div role="status" className="er-message er-warning"><AlertCircle size={15} />{parsePreview.warnings.join('\n')}</div>
         )}
+        {review && (
+          <SqlSuggestions items={review.suggestions} selected={review.selected} disabled={isParsing}
+            onSelect={selected => setParsePreview({ ...review, selected })}
+            onDismiss={() => setParsePreview({ ...review, suggestions: [], snapshot: undefined })} />
+        )}
       </section>
 
       <section className="er-card er-options">
@@ -275,7 +304,8 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
           onChange={(e) => {
             const center = e.target.value
             setCenterId(center)
-            setState(s => layoutErState(s, center))
+            // Defer the final placement until Apply, after any label or link edits.
+            setState(s => layoutErState(s, 'auto'))
           }}
         >
           <option value="auto">
@@ -402,7 +432,10 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
         </section>
       )}
 
-      <ApplyBar onApply={() => onApply(erToJson(state))} />
+      <ApplyBar disabled={isParsing}
+        label={review?.selected.size ? t('editor.inferredAdd', { count: review.selected.size }) : undefined}
+        onApply={() => review?.selected.size ? handleParseSql([...review.selected]) :
+          onApply(erToJson(centerId === 'auto' ? state : layoutErState(state, centerId)))} />
     </div>
   )
 }

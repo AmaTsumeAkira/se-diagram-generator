@@ -5,7 +5,7 @@
  *   表名：SQL 注释（COMMENT / COMMENT ON TABLE / 建表语句上方的 `-- 注释`）
  *        → 内置业务词表（按 `_` 切词逐段翻译）
  *        → 保留原始表名
- *   联系名：外键列注释 → 外键列名动词表 → 兜底「关联」
+ *   联系名：外键角色 → 关联双方的业务名词 → 简短的列注释 → 兜底「关联」
  *
  * 词表是"够用就好"的显式数据，可直接增删；未命中的词不会被猜，一律保留原文。
  */
@@ -24,6 +24,7 @@ export const TABLE_WORDS: Record<string, string> = {
   order: '订单', order_item: '订单明细', item: '条目', product: '商品', goods: '商品',
   category: '分类', type: '类型', brand: '品牌', spec: '规格', stock: '库存',
   warehouse: '仓库', supplier: '供应商', vendor: '供应商', purchase: '采购',
+  shipment: '发货单', delivery: '配送单', return: '退货单', inventory: '库存', transfer: '转账',
   sale: '销售', contract: '合同', invoice: '发票', payment: '付款', pay: '支付',
   refund: '退款', balance: '余额', salary: '薪资', wage: '工资', bonus: '奖金',
   project: '项目', plan: '计划', task: '任务', todo: '待办', schedule: '日程',
@@ -47,19 +48,32 @@ export const TABLE_WORDS: Record<string, string> = {
   seat: '座位', hotel: '酒店', travel: '行程', tour: '旅游',
 }
 
-/** 外键列名 → 联系动词（源端是"一"侧，读作「父 动词 子」，如 部门 拥有 员工） */
+/** 仅凭字段就可以辨识的角色。普通表名（如 customer）不决定动词。 */
 export const FK_VERBS: Record<string, string> = {
   manager: '管理', supervisor: '管理', leader: '管理', parent: '包含', pid: '包含',
   owner: '拥有', creator: '创建', author: '创建', publisher: '发布', founder: '创建',
   operator: '操作', handler: '处理', approver: '审批', auditor: '审核',
   sender: '发送', from: '发送', receiver: '接收', recipient: '接收', to: '接收',
-  teacher: '教授', student: '选修', customer: '购买', buyer: '购买', seller: '出售',
-  dept: '拥有', department: '拥有', org: '拥有', role: '拥有', user: '拥有',
-  category: '包含', type: '分类', status: '关联', project: '包含', order: '包含',
+  reviewer: '审核', assignee: '承办', payer: '支付', payee: '收取',
+  发件人: '发送', 收件人: '接收', 发送人: '发送', 接收人: '接收',
+  创建人: '创建', 审批人: '审批', 审核人: '审核', 负责人: '负责', 上级: '管理', 父级: '包含',
 }
 
-/** 简单复数还原 */
-function singular(w: string): string {
+/** SQL 字段、表和外键候选使用同一个分词规则。 */
+export function sqlNameParts(name: string): string[] {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase().split(/[_\s-]+/).filter(Boolean)
+}
+
+const irregular = new Map([
+  ['people', 'person'], ['children', 'child'], ['indices', 'index'], ['statuses', 'status'],
+])
+
+export function singular(w: string): string {
+  const base = irregular.get(w)
+  if (base) return base
+  if (/^(?:goods|news|series|species)$|(?:us|is)$/.test(w)) return w
   if (w.endsWith('ies') && w.length > 3) return `${w.slice(0, -3)}y`
   if (/(ch|sh|ss|x|z)es$/.test(w)) return w.slice(0, -2)
   if (w.endsWith('s') && !w.endsWith('ss') && w.length > 2) return w.slice(0, -1)
@@ -68,7 +82,8 @@ function singular(w: string): string {
 
 function lookupWord(w: string): string | undefined {
   const k = w.toLowerCase()
-  return TABLE_WORDS[k] ?? TABLE_WORDS[singular(k)]
+  const key = Object.hasOwn(TABLE_WORDS, k) ? k : singular(k)
+  return Object.hasOwn(TABLE_WORDS, key) ? TABLE_WORDS[key] : undefined
 }
 
 /** 表名 → 中文名（按 `_` / 驼峰切词逐段翻译，未命中段保留原文） */
@@ -94,7 +109,7 @@ export function translateTableName(name: string): string {
 /** 多词表名优先整体命中（如 order_item → 订单明细） */
 function translateWhole(name: string): string | undefined {
   const base = (name.includes('.') ? name.split('.').pop()! : name).toLowerCase().replace(/[`"[\]]/g, '')
-  return TABLE_WORDS[base] ?? TABLE_WORDS[singular(base)]
+  return lookupWord(base)
 }
 
 export interface NameSource {
@@ -138,28 +153,59 @@ function baseOf(name: string): string {
   return cleaned.includes('.') ? cleaned.split('.').pop()!.trim() : cleaned
 }
 
-/** 外键 → 联系动词：列名动词表优先，其次列注释，最后兜底
- *
- * 注意顺序：联系名的读法是「父实体 ——动词—— 子实体」（如 部门 拥有 员工），
- * 而列注释通常是名词短语（如「所属部门」），直接放进这个方向会读不通，
- * 因此动词表优先、注释只作为兜底。
- */
-export function resolveRelationLabel(column: string, refTable?: string, columnComment?: string): string {
-  const raw = column.replace(/[`"[\]]/g, '')
-  const parts = raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').split(/[_\-\s]+/).filter(Boolean)
-  for (const p of parts) {
-    const v = FK_VERBS[p.toLowerCase()]
-    if (v && !/^(id|no|num|code)$/i.test(p)) return v
+/** 按外键方向读作「被引用表 → 动词 → 外键所在表」。没有上下文的名词不单独猜动词。 */
+const RELATIONS: Record<string, Record<string, string>> = {
+  客户: { 地址: '拥有', 订单: '提交', 预约: '发起', 档案: '拥有' },
+  用户: { 地址: '拥有', 订单: '拥有', 档案: '拥有', 角色: '拥有', 收藏: '创建', 会员: '对应' },
+  部门: { 员工: '拥有', 职位: '设置' },
+  职位: { 员工: '对应' },
+  员工: { 工资: '领取', 薪资: '领取', 任务: '承办', 考勤: '记录' },
+  角色: { 权限: '拥有', 菜单: '访问' },
+  项目: { 任务: '包含', 成员: '包含' },
+  分类: { 商品: '包含', 文章: '包含', 图书: '包含' },
+  供应商: { 商品: '供应', 采购: '供应' },
+  仓库: { 库存: '存放', 发货单: '发出', 配送单: '发出' },
+  商品: { 库存: '对应', 订单明细: '列入', 标签: '标记' },
+  订单: { 订单明细: '包含', 付款: '对应', 支付: '对应', 发货单: '对应', 配送单: '对应', 发票: '对应' },
+  地址: { 订单: '用于', 发货单: '用于', 配送单: '用于' },
+  发货单: { 退货单: '对应' },
+  付款: { 退货单: '对应', 退款: '对应' },
+  教师: { 课程: '教授' },
+  学生: { 课程: '选修', 成绩: '取得' },
+  读者: { 借阅: '办理', 预约: '发起' },
+}
+
+/** Ignore technical prefixes, but prefer specific nouns such as order_item to item. */
+function concept(table: string): string {
+  const base = baseOf(table).replace(/(?:信息)?表$/, '')
+  const parts = sqlNameParts(base)
+  const last = parts.at(-1) ?? ''
+  return lookupWord(parts.slice(-2).join('_')) ?? lookupWord(last) ?? last
+}
+
+function fieldRoles(column: string) {
+  const words = sqlNameParts(column.replace(/[`"[\]]/g, '').replace(/([\u4e00-\u9fa5])(?:编号|编码|id)$/i, '$1'))
+  return words.filter(p => !/^(?:id|uuid|no|num|code|编号)$/.test(p))
+}
+
+export function resolveRelationLabel(column: string, refTable?: string, columnComment?: string, childTable?: string): string {
+  const parent = concept(refTable ?? ''), child = concept(childTable ?? '')
+  if (!column.includes(',')) {
+    const roles = fieldRoles(column)
+    for (const role of roles) {
+      // "from" and "to" alone do not imply messaging (e.g. from_currency_id).
+      if ((role === 'from' || role === 'to') && !['留言', '消息', '转账'].includes(child)) continue
+      if (Object.hasOwn(FK_VERBS, role)) return FK_VERBS[role]
+    }
   }
-  // Ordinary foreign keys establish a link, not a business verb.
-  void refTable
-  return (columnComment || '').trim() || '关联'
+  if (Object.hasOwn(RELATIONS, parent) && Object.hasOwn(RELATIONS[parent], child)) return RELATIONS[parent][child]
+  return isUsableComment(columnComment) ? columnComment.trim() : '关联'
 }
 
 /** Roles are vocabulary, independent of layout; unknown self references retain their field name. */
 export function resolveSelfReferenceRoles(column: string): [string, string] {
-  const role = column.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/_?id$/, '')
-  if (['manager', 'supervisor', 'leader'].includes(role)) return ['上级', '下属']
-  if (['parent', 'pid'].includes(role)) return ['父级', '子级']
+  const [role] = fieldRoles(column)
+  if (['manager', 'supervisor', 'leader', '上级'].includes(role)) return ['上级', '下属']
+  if (['parent', 'pid', '父级'].includes(role)) return ['父级', '子级']
   return [column, '引用方']
 }

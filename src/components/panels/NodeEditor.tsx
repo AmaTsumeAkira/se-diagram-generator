@@ -43,7 +43,7 @@ interface Props {
   flow?: FlowState
   selectedFlowStep?: string | null
   onSelectFlowStep?: (id: string) => void
-  onApply: (json: string) => boolean
+  onApply: (json: string, options?: { keepEditorOpen: boolean }) => boolean
 }
 
 /** 卡片级 Delete/Backspace 快捷键必须避开正在输入的控件（否则在输入框里退格会删掉整张卡片） */

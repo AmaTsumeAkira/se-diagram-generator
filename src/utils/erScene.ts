@@ -1,11 +1,12 @@
-import { compactChenLayout, diamondHalfWidth } from './erCompactLayout'
+import { compactChenLayout, diamondHalfWidth, orthogonalLines } from './erCompactLayout'
+import { gridCandidates } from './erGridLayout'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData, DiagramConfig, ERField, ERNotation } from '../types/diagram'
 import { safeLabel, fontFamily, textWidth, bounds, erGroupBox } from './diagramGeometry'
 import { indexErDiamonds } from './erRelationNormalize'
 import { routeFieldLinks } from './erFieldRouting'
-import { hasOrthogonalAnchors, isOrtho, diamondOnPath, collectERRelations, routeRelations, scoreLayout, anchorOutside, type ERRelationInput } from './erRouting'
-import { estimateEntityWidth, ringOrderedCells, ER_ENTITY_FONT } from './erLayout'
+import { hasOrthogonalAnchors, isOrtho, diamondOnPath, collectERRelations, routeRelations, scoreLayout, anchorOutside, type ERRelationInput, type ERBoxInput } from './erRouting'
+import { erTextWidth, estimateEntityWidth, ringOrderedCells, ER_ENTITY_FONT } from './erLayout'
 import { rectangle, path, centeredShape, textBox, scene, type Primitive } from './erPrimitives'
 
 type DNode = Node<DiagramNodeData>
@@ -582,7 +583,22 @@ function makeLabelPlacer(
   }
 }
 
-/** 共用准备：实体定位 + 联系解析 + 正交寻线 */
+/** A star with leaves above and below needs ordered lanes even when the
+ * notation changes the sizes of its entity boxes. */
+function routeSpread(boxes: ERBoxInput[], relations: ERRelationInput[], avoidDiamonds = false) {
+  const options = { spreadAnchors: true, separateOverlaps: true, avoidDiamonds }
+  if (relations.length >= 6 && boxes.length === relations.length + 1) {
+    const first = relations[0]
+    const hub = [first.srcId, first.tgtId].find(id => relations.every(r => (r.srcId === id) !== (r.tgtId === id)))
+    const members = new Set(relations.flatMap(r => [r.srcId, r.tgtId]))
+    if (hub && members.size === boxes.length && boxes.every(b => members.has(b.id))) {
+      const fanLines = orthogonalLines(new Map(boxes.map(b => [b.id, b])), relations)
+      return routeRelations(boxes, relations, { ...options, fanLines })
+    }
+  }
+  return routeRelations(boxes, relations, options)
+}
+
 function prepareEr(
   nodes: DNode[],
   edges: Edge[],
@@ -597,13 +613,12 @@ function prepareEr(
     diamonds.map((d) => ({ id: d.id, label: String(d.data.label || '') })),
     edges.map((e) => ({ id: e.id, source: e.source, target: e.target, data: e.data as Record<string, unknown> | undefined })),
   )
-  const routed = routeRelations(
+  const routed = routeSpread(
     entities.map((ent) => {
       const p = pos.get(ent.id)
       return { id: ent.id, x: p ? p.x : 0, y: p ? p.y : 0, w: p ? p.w : 120, h: heightOf(ent) }
     }),
     relations,
-    { spreadAnchors: true, separateOverlaps: true },
   )
   return { entities, diamonds, pos, relations, routed, entWOf }
 }
@@ -645,8 +660,8 @@ function layoutDirect(nodes: DNode[], edges: Edge[]) {
   for (const ent of entities) {
     const p = pos.get(ent.id)
     if (!p) continue
-    boxes.push(rectangle(Math.round(p.x), Math.round(p.y), p.w, entH, { nodeId: ent.id }))
-    boxes.push(textBox(Math.round(p.cx), Math.round(p.y + entH / 2 + 5), safeLabel(ent.data), ER_ENTITY_FONT, { ownerId: ent.id, bold: true }))
+    boxes.push(rectangle(p.x, p.y, p.w, entH, { nodeId: ent.id }))
+    boxes.push(textBox(p.cx, p.y + entH / 2 + 5, safeLabel(ent.data), ER_ENTITY_FONT, { ownerId: ent.id, bold: true }))
   }
 
   const bb = bounds([
@@ -668,11 +683,11 @@ function layoutAttribute(nodes: DNode[], edges: Edge[]) {
   const diamonds = nodes.filter((n) => n.type === 'erDiamond')
   const fieldsOf = (ent: DNode) => ((ent.data.fields as ERField[] | undefined) || [])
   const labelOf = (f: ERField) => (f.type ? `${f.name}: ${f.type}` : f.name)
-  const rxOf = (text: string) => Math.max(34, Math.round(textWidth(text, 12) / 2) + 11)
+  const rxOf = (text: string) => Math.max(34, Math.ceil(erTextWidth(text, 12) / 2) + 11)
   const RY = 17
   const ENT_H = 40
   const entWOf = (ent: DNode) =>
-    Math.max(90, Math.round(textWidth(String(ent.data.label || ''), ER_ENTITY_FONT)) + 30)
+    Math.max(90, erTextWidth(String(ent.data.label || '')) + 30)
   const diaR = 16
   const diaHalf = 28
 
@@ -954,7 +969,7 @@ function layoutAttribute(nodes: DNode[], edges: Edge[]) {
   }
 
   // 先固定实体间的联系与菱形，字段候选已逐段检查最终路径，避免重排时将菱形挤回实体。
-  const routed = routeRelations(boxesOf(), relations, { spreadAnchors: true, separateOverlaps: true, avoidDiamonds: true })
+  const routed = routeSpread(boxesOf(), relations, true)
   const fans = placeFans(routed)
   const attrOf = fans.attrOf
   const routedById = new Map(routed.map((r) => [r.id, r]))
@@ -1018,7 +1033,7 @@ function layoutAttribute(nodes: DNode[], edges: Edge[]) {
     const spots = attrOf.get(ent.id)
     if (!spots) return
     const p = pos.get(ent.id)!
-    const owner = { x: Math.round(p.x), y: Math.round(p.y), w: p.w, h: p.h }
+    const owner = { x: p.x, y: p.y, w: p.w, h: p.h }
     for (const points of routeFieldLinks(owner, spots, RY, routed)) fieldLinks.push(path(points, 1.2))
     for (const s of spots) {
 
@@ -1082,8 +1097,8 @@ function layoutAttribute(nodes: DNode[], edges: Edge[]) {
   entities.forEach((ent) => {
     const q = pos.get(ent.id)
     if (!q) return
-    entityLayer.push(rectangle(Math.round(q.x), Math.round(q.y), q.w, ENT_H, { nodeId: ent.id }))
-    entityLayer.push(textBox(Math.round(q.cx), Math.round(q.cy + 5), safeLabel(ent.data), ER_ENTITY_FONT, { ownerId: ent.id, bold: true }))
+    entityLayer.push(rectangle(q.x, q.y, q.w, ENT_H, { nodeId: ent.id }))
+    entityLayer.push(textBox(q.cx, q.cy + 5, safeLabel(ent.data), ER_ENTITY_FONT, { ownerId: ent.id, bold: true }))
     acc(q.x, q.y, q.w, ENT_H)
   })
 
@@ -1109,8 +1124,8 @@ function layoutTable(nodes: DNode[], edges: Edge[]) {
   const rowText = (f: ERField) => `${f.name}${f.type ? ': ' + f.type : ''}${f.pk || f.fk ? '  PK FK' : ''}`
 
   const widthOf = (ent: DNode) => {
-    const rows = fieldsOf(ent).map((f) => textWidth(rowText(f), 12))
-    const title = textWidth(labelOf(ent), 14)
+    const rows = fieldsOf(ent).map((f) => erTextWidth(rowText(f), 12))
+    const title = erTextWidth(labelOf(ent), 14)
     return Math.max(180, Math.round(Math.max(title + 40, ...rows, 0)) + 28)
   }
   const heightOf = (ent: DNode) => HEAD + fieldsOf(ent).length * ROW + 6
@@ -1145,7 +1160,8 @@ function layoutTable(nodes: DNode[], edges: Edge[]) {
 
   // 列宽取该列最宽的表、行高取该行最高的表，保证表格大小不一时也不互相压住。
   const H_GAP = 100
-  const V_GAP = 90
+  // A wide grid needs room for nested lanes above and below the hub.
+  const V_GAP = grid && rows === 3 ? Math.max(90, Math.min(300, Math.ceil(entities.length / rows) * 30)) : 90
 
   /**
    * 实体在配置里的绝对坐标（x、y 同时为数字才认）。
@@ -1249,7 +1265,7 @@ function layoutTable(nodes: DNode[], edges: Edge[]) {
     }
   }
 
-  const routed = routeRelations(boxesOf(pos), relations, routeOpts)
+  const routed = routeSpread(boxesOf(pos), relations)
 
   const placer = makeLabelPlacer(
     entities.map((ent) => {
@@ -1315,6 +1331,38 @@ function layoutTable(nodes: DNode[], edges: Edge[]) {
   return scene([...frames, ...paths, ...labels, ...boxes], bb.x - pad, bb.y - pad, bb.w + pad * 2, bb.h + pad * 2)
 }
 
+/** Share relative rows and columns across automatic views. Each notation sizes
+ * its own boxes and routes against their final dimensions. Never move a draft
+ * with manual coordinates. Keep synchronous placement bounded on the UI thread. */
+function topologyGrid(nodes: DNode[], edges: Edge[], notation: ERNotation) {
+  const entities = nodes.filter(n => n.type === 'erEntity')
+  if (entities.length < 3 || entities.length > 120 || entities.some(({ data }) =>
+    data.group || data.x != null || data.y != null || data.row != null || data.col != null)) return nodes
+  const diamonds = nodes.filter(n => n.type === 'erDiamond')
+  const { relations } = collectERRelations(diamonds.map(n => ({ id: n.id, label: n.data.label })), edges)
+  const widths = new Map(entities.map(n => [n.id, estimateEntityWidth(n.data.label, n.data.fontSize)]))
+  const cells = entities.length <= 16 && gridCandidates(widths, relations, 56, false).next().value
+  const points = new Map<string, { x: number; y: number }>()
+  if (cells) {
+    for (const [id, b] of cells.boxes) points.set(id, { x: b.x + b.w / 2, y: b.y + b.h / 2 })
+  } else {
+    // Non-tree field views still need radial space when grid search fails.
+    if (notation === 'attribute' && relations.length !== entities.length - 1) return nodes
+    const compact = compactChenLayout({ nodes, edges })
+    if (!compact) return nodes
+    for (const { id, data } of compact.nodes) {
+      const w = widths.get(id)
+      if (w) points.set(id, { x: data.x! + w / 2, y: data.y! })
+    }
+  }
+  const axis = (key: 'x' | 'y') => [...new Set([...points.values()].map(p => p[key]))].sort((a, b) => a - b)
+  const cols = axis('x'), rows = axis('y')
+  return [...nodes].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map(n => {
+    const p = points.get(n.id)
+    return p ? { ...n, data: { ...n.data, col: cols.indexOf(p.x), row: rows.indexOf(p.y) } } : n
+  })
+}
+
 /**
  * ER 图入口：按表示法分派。
  * · chen      陈氏表示法：实体 + 菱形联系 + 基数（原有实现）
@@ -1323,6 +1371,7 @@ function layoutTable(nodes: DNode[], edges: Edge[]) {
  * · table     表格型：每个实体是一张表（标题 + 字段行），表间直连
  */
 export function erScene({ nodes, edges }: DiagramConfig, notation: ERNotation) {
+  if (notation !== 'chen') nodes = topologyGrid(nodes, edges, notation)
   switch (notation) {
     case 'entity':
       return layoutDirect(nodes, edges)

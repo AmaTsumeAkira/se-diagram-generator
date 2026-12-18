@@ -92,10 +92,10 @@ function App() {
   }, [])
 
   const handleApply = useCallback(
-    (json: string) => {
+    (json: string, options?: { keepEditorOpen: boolean }) => {
       try {
         pushConfigs({ ...configs, [active]: parseEditorDiagram(active, json) })
-        if (active !== 'flowchart') setMobileEditor(false)
+        if (active !== 'flowchart' && !options?.keepEditorOpen) setMobileEditor(false)
         return true
       } catch {
         alert(t('import.jsonError'))

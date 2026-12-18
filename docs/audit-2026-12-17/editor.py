@@ -248,9 +248,65 @@ def check_downloads(browser):
     ctx.close()
 
 
+def check_sql_review(browser):
+    ctx = new_session(browser)
+    p = page(ctx)
+    tab(p, '总体ER图')
+    editor = p.get_by_role('textbox', name='导入 SQL', exact=True)
+    sql = ('CREATE TABLE users(id INTEGER PRIMARY KEY);'
+           'CREATE TABLE orders(id INTEGER PRIMARY KEY, user_id INTEGER);'
+           'CREATE TABLE products(id INTEGER PRIMARY KEY);'
+           'CREATE TABLE order_items(id INTEGER PRIMARY KEY, order_id INTEGER, product_id INTEGER);')
+    editor.fill(sql)
+    click(p, '生成 ER 图')
+    offers = p.locator('.er-suggestions')
+    offers.wait_for()
+    options = offers.get_by_role('checkbox')
+    assert options.count() == 3 and all(not item.is_checked() for item in options.all())
+    assert not saved(p)['er']['edges']
+    options.first.check()
+    click(p, '添加已选关系（1）')
+    assert len(saved(p)['er']['edges']) == 2
+    click(p, '撤销')
+    assert not saved(p)['er']['edges']
+    click(p, '生成 ER 图')
+    click(p, '全选')
+    click(p, '添加已选关系（3）')
+    p.locator('.canvas-content svg polygon').nth(2).wait_for(timeout=32000)
+    assert len(saved(p)['er']['edges']) == 6
+    p.reload()
+    tab(p, '总体ER图')
+    p.locator('.canvas-content svg polygon').nth(2).wait_for(timeout=32000)
+    editor.fill(sql + 'ALTER TABLE orders ADD FOREIGN KEY(user_id) REFERENCES users(missing);')
+    click(p, '生成 ER 图')
+    p.locator('.er-message.er-warning').filter(has_text='users.missing').wait_for()
+    assert options.count() == 2 and not saved(p)['er']['edges']
+    p.locator('textarea').nth(1).fill('user_id INT PK')
+    assert not offers.count(), 'Stale suggestions must not replace unsaved changes'
+    editor.fill('CREATE TABLE interregional_settlement_reconciliation_records(id INTEGER PRIMARY KEY);')
+    click(p, '生成 ER 图')
+    label = p.locator('.canvas-content svg text').filter(has_text='interregional')
+    label.wait_for(timeout=32000)
+    fits = label.evaluate('(el) => el.getComputedTextLength() < el.previousElementSibling.getBBox().width')
+    check('SQL-review', fits, 'approval, undo, invalid references, stale proposals and long labels')
+    p.set_viewport_size({'width': 390, 'height': 844})
+    click(p, '编辑图表')
+    editor.fill(sql)
+    click(p, '生成 ER 图')
+    offers.wait_for()
+    assert offers.evaluate('el => el.scrollWidth <= el.clientWidth')
+    click(p, '全选')
+    click(p, '添加已选关系（3）')
+    p.locator('#editor').wait_for(state='hidden')
+    p.locator('.canvas-content svg polygon').nth(2).wait_for(timeout=32000)
+    check('SQL-mobile', len(saved(p)['er']['edges']) == 6, 'review stays visible until confirmation')
+    ctx.close()
+
+
 with sync_playwright() as pw:
     chromium = pw.chromium.launch()
     run(chromium)
+    check_sql_review(chromium)
     check_workspace(chromium)
     check_downloads(chromium)
     chromium.close()

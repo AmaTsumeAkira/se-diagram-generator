@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createLayoutPool, LayoutBusy, LayoutTimeout } from './er-pool.ts'
 import { CATALOG, NOTATION_DOC } from './catalog.ts'
-import { InputError, MIME, render } from './engine.ts'
+import { InputError, inspectSql, MIME, render } from './engine.ts'
 
 function json(res: ServerResponse, status: number, value: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -27,6 +27,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, pool: ReturnTyp
   if (req.method === 'GET' && pathname === '/health') return json(res, 200, { ok: true, service: 'se-diagram-api' })
   if (req.method === 'GET' && pathname === '/') return json(res, 200, {
     catalog: 'GET /api/v1/catalog', render: 'POST /api/v1/render', sample: '/api/v1/examples/flowchart.png',
+    inspectSql: 'POST /api/v1/er/inspect',
     formats: Object.keys(MIME), example: CATALOG.flowchart.example,
   })
   if (req.method === 'GET' && pathname === '/api/v1/catalog') {
@@ -36,14 +37,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, pool: ReturnTyp
   const example = pathname.match(/^\/api\/v1\/examples\/(\w+)\.(\w+)$/)
   if (req.method === 'GET' && example && Object.hasOwn(CATALOG, example[1])) {
     input = { ...CATALOG[example[1] as keyof typeof CATALOG].example, format: example[2], notation: searchParams.get('notation') ?? 'chen' }
-  } else if (pathname === '/api/v1/render') {
+  } else if (pathname === '/api/v1/render' || pathname === '/api/v1/er/inspect') {
     if (req.method !== 'POST') return json(res, 405, { error: '请使用 POST' })
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
       return json(res, 415, { error: '需要 Content-Type: application/json' })
     input = await readBody(req)
+    if (pathname === '/api/v1/er/inspect') return json(res, 200, inspectSql(input))
   } else return json(res, 404, { error: '接口不存在' })
   const start = performance.now()
-  const { data, mime, filename, warnings } = await render(input, pool.layout)
+  const { data, mime, filename, warnings, pngScale } = await render(input, pool.layout)
+  if (pngScale !== undefined) res.setHeader('X-Diagram-PNG-Scale', String(pngScale))
   res.setHeader('Server-Timing', `render;dur=${(performance.now() - start).toFixed(1)}`)
   if (warnings.length) {
     // Keep file responses importable and limit the headers even for large scripts.

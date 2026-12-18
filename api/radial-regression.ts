@@ -4,11 +4,11 @@ import { isPresetPlacement } from '../src/data/erPresetPlacement.ts'
 import type { DiagramConfig } from '../src/types/diagram.ts'
 import { render } from './engine.ts'
 import { compactChenLayout } from '../src/utils/erCompactLayout.ts'
-import { configToERState, erToJson } from '../src/utils/erEditor.ts'
+import { configToERState, erToJson, layoutErState } from '../src/utils/erEditor.ts'
 import { parseConfigPatch, parseDiagram } from '../src/utils/configSerialize.ts'
 import type { ErBox, Point } from '../src/utils/erPrimitives.ts'
 import { erScene } from '../src/utils/erScene.ts'
-import { legacyPreset } from './er-fixtures.ts'
+import { legacyPreset, staleEmployeeLayout } from './er-fixtures.ts'
 
 const near = (a: number, b: number) => Math.abs(a - b) < 0.01
 const center = ({ x, y, w, h }: ErBox) => ({ x: x + w / 2, y: y + h / 2 })
@@ -18,9 +18,8 @@ function onBorder(point: Point, box: ErBox) {
   return (near(dx, box.w / 2) && dy <= box.h / 2 + 0.01) || (near(dy, box.h / 2) && dx <= box.w / 2 + 0.01)
 }
 
-function checkPreset(config: DiagramConfig, count: number) {
+function checkEmployeeLayout(config: DiagramConfig, count: number) {
   const before = structuredClone(config)
-  assert.ok(isPresetPlacement(config))
   const { boxes, paths } = erScene(config, 'chen')
   assert.deepEqual(config, before, 'Rendering must leave persisted data and history unchanged')
   assert.equal(paths.length, count)
@@ -29,13 +28,20 @@ function checkPreset(config: DiagramConfig, count: number) {
   assert.equal(boxes.filter(b => b.label === 'N').length, count)
   assert.equal(boxes.filter(b => b.kind === 'rectangle' && b.nodeId).length, 12)
   assert.equal(boxes.some(b => b.label === '签发'), count === 9)
-  const frame = boxes.find(b => b.dashed && b.kind === 'rectangle')!
-  for (const card of boxes.filter(b => b.label === '1' || b.label === 'N')) {
-    const outside = card.x > frame.x + frame.w || card.x + card.w < frame.x ||
-      card.y > frame.y + frame.h || card.y + card.h < frame.y
-    const inside = card.x > frame.x && card.x + card.w < frame.x + frame.w &&
-      card.y > frame.y && card.y + card.h < frame.y + frame.h
-    assert.ok(inside || outside, 'Cardinalities must not overlap group borders')
+  const frames = boxes.filter(b => b.dashed && b.kind === 'rectangle')
+  assert.equal(frames.length, 1)
+  const [frame] = frames
+  const inside = (b: ErBox) => b.x > frame.x && b.x + b.w < frame.x + frame.w &&
+    b.y > frame.y && b.y + b.h < frame.y + frame.h
+  const outside = (b: ErBox) => b.x > frame.x + frame.w || b.x + b.w < frame.x ||
+    b.y > frame.y + frame.h || b.y + b.h < frame.y
+  for (const box of boxes) {
+    if (box.nodeId) {
+      const member = box.nodeId === 'ent_sysconfig' || box.nodeId === 'ent_token'
+      assert.ok(member ? inside(box) : outside(box), `${box.nodeId} is on the wrong side of the configuration frame`)
+    } else if (box.label === '1' || box.label === 'N') {
+      assert.ok(inside(box) || outside(box), 'Cardinalities must not overlap group borders')
+    }
   }
   const byId = new Map(boxes.filter(b => b.nodeId).map(b => [b.nodeId!, b]))
   const at = (id: string) => center(byId.get(id)!)
@@ -88,8 +94,66 @@ const rewired = legacyPreset()
 rewired.edges.find(e => e.source === 'dia_belong')!.target = 'ent_admin'
 assert.ok(!isPresetPlacement(rewired))
 
-checkPreset(parseDiagram(erSystemJson), 9)
-checkPreset(legacyPreset(), 8)
+const current = parseDiagram(erSystemJson), legacy = legacyPreset()
+assert.ok(isPresetPlacement(current))
+assert.ok(isPresetPlacement(legacy))
+checkEmployeeLayout(current, 9)
+checkEmployeeLayout(legacy, 8)
+checkEmployeeLayout(staleEmployeeLayout(), 8)
+
+// Old center selection persisted only entity coordinates. Neither IDs, absolute
+// positions nor which component was declared first should determine the repair.
+const shifted = staleEmployeeLayout()
+shifted.nodes.reverse()
+for (const { type, data } of shifted.nodes) {
+  if (type === 'erDiamond') {
+    delete data.x
+    delete data.y
+  } else {
+    data.x! += 320
+    data.y! -= 110
+    if (data.group) data.group = '独立模块'
+  }
+}
+const renamed: DiagramConfig = JSON.parse(JSON.stringify(shifted).replaceAll('ent_', 'table_').replaceAll('dia_', 'link_'))
+const restored = compactChenLayout(renamed)!
+assert.ok(restored)
+assert.ok(restored.edges.every(e => Array.isArray(e.data?.line) && e.data.line.length === 2))
+const xOf = (id: string) => restored.nodes.find(n => n.id === id)!.data.x!
+assert.ok(xOf('table_admin') < xOf('table_employee'))
+assert.ok(Math.abs(xOf('table_token') - xOf('table_sysconfig')) < 200)
+const pinnedCard = structuredClone(renamed)
+pinnedCard.edges[0].data = { ...pinnedCard.edges[0].data, sourceCardAt: { x: 20, y: 40 } }
+assert.equal(compactChenLayout(pinnedCard), undefined, 'Never override manual label anchors')
+
+for (const input of [staleEmployeeLayout(), current]) {
+  const draft = configToERState(input)
+  draft.entities[0].fieldsText = 'draft_id INT PK\n\n'
+  const expected = erScene(input, 'chen')
+  for (const center of ['ent_employee', 'ent_admin']) {
+    const pinned = layoutErState(draft, center)
+    assert.equal(pinned.entities[0].fieldsText, draft.entities[0].fieldsText)
+    assert.ok(pinned.relationships.every(r => r.line?.length === 2), 'Center selection must pin separate ports')
+    const applied = parseDiagram(erToJson(pinned))
+    assert.deepEqual(erScene(applied, 'chen').paths, expected.paths)
+    const auto = layoutErState(configToERState(applied), 'auto')
+    assert.ok(auto.relationships.every(r => !r.line && !r.sourceCardAt && !r.targetCardAt))
+    assert.deepEqual(erScene(parseDiagram(erToJson(auto)), 'chen').paths, expected.paths)
+  }
+}
+console.log('PASS split groups with renamed tables and manual center selection through Apply and reload')
+
+// Department is a leaf. The free-placement search must keep its chosen center
+// and the two configuration tables together, without relying on display repair.
+const peripheral = parseDiagram(erToJson(layoutErState(configToERState(current), 'ent_dept')))
+assert.equal(compactChenLayout(peripheral), undefined, 'Do not override a selected peripheral center')
+const freeScene = erScene(peripheral, 'chen')
+const moduleBox = freeScene.boxes.find(b => b.dashed)!
+const surrounded = freeScene.boxes.filter(b => b.nodeId && b.x < moduleBox.x + moduleBox.w &&
+  b.x + b.w > moduleBox.x && b.y < moduleBox.y + moduleBox.h && b.y + b.h > moduleBox.y)
+assert.deepEqual(surrounded.map(b => b.nodeId).sort(), ['ent_sysconfig', 'ent_token'])
+assert.ok(freeScene.paths.every(path => path.every((p, i) =>
+  i === 0 || near(p.x, path[i - 1].x) || near(p.y, path[i - 1].y))))
 
 const moved = legacyPreset()
 moved.nodes.find(n => n.id === 'ent_admin')!.data.x = 127

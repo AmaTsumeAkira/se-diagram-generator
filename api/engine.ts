@@ -1,11 +1,13 @@
 import { compactChenLayout } from '../src/utils/erCompactLayout.ts'
 import { repairChenRoutes } from '../src/utils/erScene.ts'
 import { renderAsync } from '@resvg/resvg-js'
+import { fitPngScale } from '../src/utils/pngScale.ts'
 import { parseConfigPatch, serializeDiagram, TAB_KEYS } from '../src/utils/configSerialize.ts'
 import { buildDrawio, buildSvg, buildVisio } from '../src/utils/exportDiagram.ts'
 import { needsErLayout } from '../src/utils/erPlacement.ts'
 import { parseMermaidActivity } from '../src/utils/mermaidActivity.ts'
-import { parseSql, sqlToERConfig } from '../src/utils/sqlParser.ts'
+import { deriveRelationships, parseSql, sqlToERConfig } from '../src/utils/sqlParser.ts'
+import { applyInferredRelationships, inferRelationships } from '../src/utils/sqlInference.ts'
 import type { DiagramConfig, DiagramType, ERNotation } from '../src/types/diagram.ts'
 
 export type { DiagramType, ERNotation }
@@ -23,13 +25,34 @@ export interface DiagramSpec {
 
 export class InputError extends Error {}
 
+function parseDdl(sql: unknown) {
+  if (typeof sql !== 'string') throw new InputError('需要 sql 字符串')
+  const parsed = parseSql(sql)
+  if (!parsed.tables.length || parsed.errors.length) throw new InputError(parsed.errors.join('；') || '未识别到 CREATE TABLE')
+  if (parsed.tables.length > 500) throw new InputError('最多支持 500 张表')
+  return parsed
+}
+
+/** Read-only preview. The client chooses which proposed links, if any, to render. */
+export function inspectSql(input: unknown) {
+  if (!input || typeof input !== 'object' || !('sql' in input)) throw new InputError('需要 sql 字符串')
+  const parsed = parseDdl(input.sql)
+  return {
+    tables: parsed.tables.map(t => t.name),
+    relationships: deriveRelationships(parsed.tables),
+    suggestions: inferRelationships(parsed),
+    warnings: parsed.warnings,
+  }
+}
+
 function parseInput(body: Record<string, unknown>) {
-  const { mermaid, sql, nodes, edges } = body
+  const { mermaid, sql, nodes, edges, acceptedRelationships } = body
   const type = body.type ?? (sql !== undefined ? 'er' : mermaid !== undefined ? 'flowchart' : null)
   if (!DIAGRAM_TYPES.some(key => key === type)) throw new InputError('未知图类型，请查看 /api/v1/catalog')
   const key = type as DiagramType
   if ([mermaid !== undefined, sql !== undefined, nodes !== undefined || edges !== undefined].filter(Boolean).length !== 1)
     throw new InputError('请提供一种输入：nodes + edges、mermaid 或 sql')
+  if (acceptedRelationships !== undefined && sql === undefined) throw new InputError('acceptedRelationships 仅支持 SQL 输入')
   let warnings: string[] = []
   let diagram: { nodes: unknown; edges: unknown } = { nodes, edges }
   if (mermaid !== undefined) {
@@ -45,9 +68,15 @@ function parseInput(body: Record<string, unknown>) {
     }
   }
   if (sql !== undefined) {
-    if (typeof sql !== 'string' || key !== 'er') throw new InputError('SQL 仅支持 er')
-    const parsed = parseSql(sql)
-    if (!parsed.tables.length || parsed.errors.length) throw new InputError(parsed.errors.join('；') || '未识别到 CREATE TABLE')
+    if (key !== 'er') throw new InputError('SQL 仅支持 er')
+    let parsed = parseDdl(sql)
+    if (acceptedRelationships !== undefined) {
+      if (!Array.isArray(acceptedRelationships) || acceptedRelationships.some(id => typeof id !== 'string'))
+        throw new InputError('acceptedRelationships 必须为候选关系 ID 数组')
+      const valid = new Set(inferRelationships(parsed).map(item => item.id))
+      if (acceptedRelationships.some(id => !valid.has(id))) throw new InputError('候选关系已失效，请重新检查 SQL')
+      parsed = applyInferredRelationships(parsed, [...new Set<string>(acceptedRelationships)])
+    }
     warnings = parsed.warnings
     diagram = sqlToERConfig(parsed, { mergeManyToMany: false })
   }
@@ -84,6 +113,7 @@ export async function render(input: unknown, layout = localLayout) {
     edges = result.edges
   }
   let data: Buffer
+  let pngScale: number | undefined
   if (format === 'json') {
     data = Buffer.from(JSON.stringify({ [type]: serializeDiagram({ nodes, edges }) }, null, 2))
   } else if (format === 'vsdx') {
@@ -97,11 +127,12 @@ export async function render(input: unknown, layout = localLayout) {
     if (format === 'svg') data = Buffer.from(svg)
     else {
       const [, w, h] = svg.match(/^<svg\b[^>]*width="([^"]+)" height="([^"]+)"/) ?? []
-      const width = Math.ceil(Number(w) * scale), height = Math.ceil(Number(h) * scale)
-      if (!(width > 0 && height > 0) || width * height > 32_000_000 || Math.max(width, height) > 16384)
-        throw new InputError('PNG 尺寸无效或过大，请减小 scale 或使用 SVG')
+      pngScale = fitPngScale(Number(w), Number(h), scale)
+      if (!pngScale || Math.min(Number(w), Number(h)) * pngScale < 1)
+        throw new InputError('PNG 尺寸无效或宽高比过大，请使用 SVG')
+      if (pngScale < scale) warnings.push(`PNG 超出像素限制，缩放倍率已自动调整至 ${Number(pngScale.toPrecision(4))} 倍`)
       const image = await renderAsync(svg, {
-        background: 'white', fitTo: { mode: 'zoom', value: scale },
+        background: 'white', fitTo: { mode: 'zoom', value: pngScale },
         // Avoid re-indexing the entire macOS font library for each request.
         font: process.platform === 'darwin' ? {
           loadSystemFonts: false,
@@ -113,7 +144,7 @@ export async function render(input: unknown, layout = localLayout) {
       data = image.asPng()
     }
   }
-  return { data, warnings, mime: MIME[format as keyof typeof MIME], filename: `${type}.${format}` }
+  return { data, warnings, pngScale, mime: MIME[format as keyof typeof MIME], filename: `${type}.${format}` }
 }
 
 export async function renderSvg(spec: DiagramSpec, notation: ERNotation = 'chen') {

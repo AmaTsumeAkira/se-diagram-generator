@@ -1,6 +1,7 @@
 import type { DiagramConfig } from '../types/diagram'
 import { bounds, textWidth, erGroupBox } from './diagramGeometry'
 import { ER_ENT_H, estimateEntityWidth } from './erLayout'
+import { gridCandidates } from './erGridLayout'
 import { canArrangeChen } from './erPlacement'
 import { indexErDiamonds } from './erRelationNormalize'
 import { collectERRelations, diamondOnPath, type ERRelationInput } from './erRouting'
@@ -38,15 +39,20 @@ function components(entities: Entity[], adj: Map<string, Link[]>) {
   return blocks
 }
 
-/** A chain has a single axis. Center alignment works even when the labels have different widths. */
+/** Snake long chains down adjacent columns, keeping every relationship straight. */
 function chain(nodes: Entity[], adj: Map<string, Link[]>, pitch: number) {
   const block: Block = new Map()
+  const widest = Math.max(...nodes.map(width))
+  const diamond = Math.max(...nodes.flatMap(n => adj.get(n.id)!.map(l => diamondHalfWidth(l.relation.label))))
+  const stride = widest + (diamond * 2 + 80) * pitch / 182
+  const cols = nodes.length <= 8 ? 1 : Math.max(2, Math.round(Math.sqrt(nodes.length * pitch * 1.25 / stride)))
+  const rows = nodes.length === 2 ? 1 : Math.ceil(nodes.length / cols)
   let next: Entity | undefined = nodes.find(node => adj.get(node.id)!.length === 1)
   while (next) {
     const id: string = next.id
-    const horizontal = nodes.length === 2
-    block.set(id, centered(next, horizontal ? block.size * (Math.max(...nodes.map(width)) + 136) : 0,
-      horizontal ? 0 : block.size * pitch))
+    const col = Math.floor(block.size / rows)
+    const row = block.size % rows
+    block.set(id, centered(next, col * stride, (col % 2 ? rows - row - 1 : row) * pitch))
     next = adj.get(id)!.find(l => !block.has(l.other.id))?.other
   }
   return block
@@ -215,16 +221,16 @@ function pack(blocks: Block[], entities: Entity[], singles: Entity[]) {
 }
 
 /** Distribute vertical links in target order so that adjacent branches never need to cross. */
-function orthogonalLines(placed: Block, relations: ERRelationInput[]) {
+export function orthogonalLines(placed: Block, relations: ERRelationInput[]) {
   const lines = new Map<string, number[][]>()
   const faces = new Map<Box, { up: Box[]; down: Box[] }>()
   const face = (a: Box, b: Box) => {
     if (!faces.has(a)) faces.set(a, { up: [], down: [] })
-    return b.y < a.y ? faces.get(a)!.up : faces.get(a)!.down
+    return center(b).y < center(a).y ? faces.get(a)!.up : faces.get(a)!.down
   }
   for (const rel of relations) {
     const a = placed.get(rel.srcId)!, b = placed.get(rel.tgtId)!
-    if (a.y === b.y) {
+    if (center(a).y === center(b).y) {
       const y = center(a).y
       const right = b.x > a.x
       lines.set(rel.id, [[right ? a.x + a.w : a.x, y], [right ? b.x : b.x + b.w, y]])
@@ -242,7 +248,7 @@ function orthogonalLines(placed: Block, relations: ERRelationInput[]) {
     const offset = row.length === 1 ? 0 : (i / (row.length - 1) - 0.5) * (a.w - 20)
     const limit = Math.abs(center(b).x - center(a).x)
     const x = center(a).x + Math.sign(offset) * Math.min(Math.abs(offset), limit)
-    return { x, y: b.y < a.y ? a.y : a.y + a.h, rank: Math.min(i, row.length - 1 - i), count: row.length }
+    return { x, y: center(b).y < center(a).y ? a.y : a.y + a.h, rank: Math.min(i, row.length - 1 - i), count: row.length }
   }
   for (const rel of relations) {
     if (lines.has(rel.id)) continue
@@ -276,17 +282,45 @@ function hits(points: number[][], box: Box, pad: number) {
   return false
 }
 
-function route(placed: Block, borders: Box[], relations: ERRelationInput[], diamonds: Map<string, Entity>) {
+function routedDiagram(nodes: Entity[], placed: Block, borders: Box[], relations: ERRelationInput[],
+  diamonds: Map<string, Entity>, gridLines?: Map<string, number[][]>): DiagramConfig | undefined {
+  const lines = gridLines ?? orthogonalLines(placed, relations)
   const boxes = new Map(placed)
-  const lines = orthogonalLines(placed, relations)
-  const links = relations.map(rel => {
+  const degree = new Map<string, number>()
+  for (const { srcId, tgtId } of relations) {
+    degree.set(srcId, (degree.get(srcId) ?? 0) + 1)
+    degree.set(tgtId, (degree.get(tgtId) ?? 0) + 1)
+  }
+  const links: { rel: ERRelationInput; line: number[][]; diamond: Entity; dense: boolean }[] = []
+  for (const rel of relations) {
     const line = lines.get(rel.id)!
-    const { x, y } = diamondOnPath(line)
+    // On wide fans the horizontal tiers can be very close together. Keep all
+    // diamonds on the clear terminal legs, in a row near their respective leaves.
+    const src = degree.get(rel.srcId)!, tgt = degree.get(rel.tgtId)!
+    const fan = !gridLines && Math.max(src, tgt) > 6 && Math.min(src, tgt) === 1 && line[0][0] === line[1][0]
+    const [a, b] = src === 1 ? line : [line.at(-1)!, line.at(-2)!]
+    const preferred = fan ? { x: a[0], y: a[1] + Math.sign(b[1] - a[1]) * 69 } : undefined
     const diamond = diamonds.get(rel.id)!
     const hw = diamondHalfWidth(rel.label)
-    boxes.set(diamond.id, { x: x - hw, y: y - 16, w: hw * 2, h: 32 })
-    return { rel, line, diamond }
-  })
+    const at = ({ x, y }: { x: number; y: number }) => ({ x: x - hw, y: y - 16, w: hw * 2, h: 32 })
+    const candidates = [at(diamondOnPath(line, preferred))]
+    for (let i = 1; i < line.length; i++) {
+      const [x, y] = line[i - 1], [u, v] = line[i]
+      const gap = y === v ? hw + 42 : 58
+      const length = Math.abs(x - u) + Math.abs(y - v)
+      if (length < 2 * gap) continue
+      for (const t of [0.5, gap / length, 1 - gap / length]) {
+        candidates.push(at({ x: x + t * (u - x), y: y + t * (v - y) }))
+      }
+    }
+    const position = candidates.find(box =>
+      ![...boxes.values()].some(b => overlaps(b, box, 10)) &&
+      ![...lines.values()].some(path => path !== line && hits(path, box, 5)))
+    if (!position) return
+    boxes.set(diamond.id, position)
+    links.push({ rel, line, diamond, dense: fan && Math.max(src, tgt) > 12 })
+  }
+  if (nodes.some(node => !boxes.has(node.id))) return
   const obstacles = [...boxes.values()]
   if (obstacles.some((b, i) => obstacles.slice(0, i).some(a => overlaps(a, b, 10)))) return
   for (const { rel, line, diamond } of links) {
@@ -298,16 +332,19 @@ function route(placed: Block, borders: Box[], relations: ERRelationInput[], diam
   // Cardinalities and diamonds must not touch group borders or the group's title.
   if (links.some(({ diamond }) => borders.some(b => overlaps(b, boxes.get(diamond.id)!, 3)))) return
   obstacles.push(...borders)
-  const card = (line: number[][], end: number, text: string) => {
+  const card = (line: number[][], end: number, text: string, dense: boolean) => {
+    // In a crowded bundle, label the hub side just beyond the leaf diamond.
+    if (dense) end = 1 - end
     const i = end ? line.length - 1 : 0
     const [x, y] = line[i], [tx, ty] = line[end ? i - 1 : 1]
     const len = Math.hypot(tx - x, ty - y)
     const dx = (tx - x) / len, dy = (ty - y) / len
     const w = textWidth(text, 14) + 4
     const side = Math.abs(dx) < 0.01 ? Math.sign(dy) : Math.sign(dx)
-    for (const along of [22, 32, 42, 52]) {
+    const clearance = Math.max(24, w / 2 + 6)
+    for (const along of dense ? [106, 116] : [22, 32, 42, 52]) {
       if (along > len - 10) break
-      for (const normal of [side * 14, -side * 14, side * 24, -side * 24]) {
+      for (const normal of [side * 14, -side * 14, side * clearance, -side * clearance]) {
         const p = { x: x + dx * along + dy * normal, y: y + dy * along - dx * normal }
         const label = { x: p.x - w / 2, y: p.y - 9, w, h: 18 }
         if (obstacles.some(b => overlaps(label, b, 3)) || links.some(l => hits(l.line, label, 1))) continue
@@ -317,20 +354,48 @@ function route(placed: Block, borders: Box[], relations: ERRelationInput[], diam
     }
   }
   const edges: DiagramConfig['edges'] = []
-  for (const { rel, line } of links) {
-    const sourceCardAt = card(line, 0, [rel.srcCard, rel.sourceRole].filter(Boolean).join(' '))
-    const targetCardAt = card(line, 1, [rel.tgtCard, rel.targetRole].filter(Boolean).join(' '))
+  for (const { rel, line, dense } of links) {
+    const sourceCardAt = card(line, 0, [rel.srcCard, rel.sourceRole].filter(Boolean).join(' '), dense && degree.get(rel.srcId)! > 1)
+    const targetCardAt = card(line, 1, [rel.tgtCard, rel.targetRole].filter(Boolean).join(' '), dense && degree.get(rel.tgtId)! > 1)
     if (!sourceCardAt || !targetCardAt) return
     edges.push({ id: 'e_' + rel.id, source: rel.srcId, target: rel.tgtId, data: {
       sourceCard: rel.srcCard, targetCard: rel.tgtCard, sourceRole: rel.sourceRole,
       targetRole: rel.targetRole, sourceCardAt, targetCardAt, line,
     } })
   }
-  return { boxes, edges }
+  return {
+    nodes: nodes.map(node => {
+      const box = boxes.get(node.id)!
+      const xy = node.type === 'erDiamond' ? center(box) : { x: box.x, y: box.y }
+      return { ...node, data: { ...node.data, ...xy } }
+    }),
+    edges,
+  }
 }
 
-/** Try orthogonal drawings of forests. Cycles, parallel edges and crowded candidates use ELK. */
-export function compactChenLayout(config: DiagramConfig): DiagramConfig | undefined {
+/** Use the same validation and label placement for grid and forest candidates. */
+export function gridChenLayout({ nodes, edges }: DiagramConfig, allowMultigraph = false) {
+  const entities = nodes.filter(n => n.type === 'erEntity')
+  if (entities.length < 3 || entities.length > 28 || entities.some(n => n.data.group)) return
+  const diamonds = nodes.filter(n => n.type === 'erDiamond')
+  const { relations } = collectERRelations(diamonds.map(d => ({ id: d.id, label: d.data.label })), edges)
+  if (relations.length !== diamonds.length || edges.length !== 2 * diamonds.length) return
+  const index = indexErDiamonds(diamonds)
+  const widths = new Map(entities.map(n => [n.id, width(n)]))
+  const widest = Math.max(28, ...relations.map(r => diamondHalfWidth(r.label)))
+  // Long labels can block a later cycle closure. Retry with more space only
+  // for small worker layouts when the compact search has exhausted its options.
+  const radii = !allowMultigraph && entities.length <= 16 ? [1, 2] as const : [1] as const
+  for (const radius of radii) {
+    for (const { boxes, lines } of gridCandidates(widths, relations, widest * 2, allowMultigraph, radius)) {
+      const result = routedDiagram(nodes, boxes, [], relations, index, lines)
+      if (result) return result
+    }
+  }
+}
+
+/** Try forests and small multigraphs synchronously. Hand harder cases to the layout worker. */
+export function compactChenLayout(config: DiagramConfig, centerId?: string): DiagramConfig | undefined {
   const { nodes, edges } = config
   if (!canArrangeChen(config)) return
   const entities = nodes.filter(n => n.type === 'erEntity')
@@ -341,19 +406,32 @@ export function compactChenLayout(config: DiagramConfig): DiagramConfig | undefi
   const index = indexErDiamonds(diamonds)
   const byId = new Map(entities.map(e => [e.id, e]))
   const adj = new Map(entities.map(e => [e.id, [] as Link[]]))
+  let multigraph = false
   for (const relation of relations) {
     const a = byId.get(relation.srcId), b = byId.get(relation.tgtId)
-    if (!a || !b || a === b) return
+    if (!a || !b) return
+    if (a === b || adj.get(a.id)!.some(link => link.other === b)) multigraph = true
     adj.get(a.id)!.push({ other: b, relation })
     adj.get(b.id)!.push({ other: a, relation })
   }
+  if (multigraph) {
+    // Four midpoint ports suffice on low-degree graphs. Where sharing would
+    // be unavoidable, try separated ports within the synchronous search budget.
+    if (!centerId && entities.length <= 12 && entities.some(e => adj.get(e.id)!.length > 4)) return gridChenLayout(config, true)
+    return
+  }
   const parts = components(entities, adj)
   const singles = parts.filter(part => part.length === 1).flat()
+  // Only pin a compact layout if the requested entity really is its component's
+  // center. A peripheral selection needs the free-placement algorithm.
+  if (centerId && (adj.get(centerId)?.length ?? 0) < 2) return
   const trees = parts.filter(part => part.length > 1).map(part => {
     const hub = part.reduce((best, node) => adj.get(node.id)!.length > adj.get(best.id)!.length ? node : best)
     const links = adj.get(hub.id)!
     const tree = part.reduce((sum, n) => sum + adj.get(n.id)!.length, 0) === 2 * (part.length - 1)
-    if (!tree || links.length > 12) return
+    if (!tree) return
+    if (centerId && part.some(n => n.id === centerId) &&
+        (hub.id !== centerId || links.length !== part.length - 1)) return
     if (links.length <= 2) return (pitch: number) => chain(part, adj, pitch)
     if (links.length === part.length - 1) return (pitch: number, scale: number) => ring(hub, links, pitch, scale)
     return (pitch: number, scale: number) => layeredTree(part, adj, pitch, scale)
@@ -361,18 +439,12 @@ export function compactChenLayout(config: DiagramConfig): DiagramConfig | undefi
   if (trees.some(t => !t) || !parts.some(part => part.length >= 3)) return
   for (const scale of [1, 1.2, 1.5, 2]) {
     const pitch = 182 * scale
+    // Keep narrow chains to the left of wider hubs regardless of table declaration order.
     const blocks = trees.map(layout => layout!(pitch, scale))
+      .sort((a, b) => bounds([...a.values()]).w - bounds([...b.values()]).w)
     const result = pack(blocks, entities, singles)
     if (!result) return
-    const routed = route(result.placed, result.borders, relations, index)
-    if (!routed) continue
-    return {
-      nodes: nodes.map(node => {
-        const box = routed.boxes.get(node.id)!
-        const xy = node.type === 'erDiamond' ? center(box) : { x: box.x, y: box.y }
-        return { ...node, data: { ...node.data, ...xy } }
-      }),
-      edges: routed.edges,
-    }
+    const routed = routedDiagram(nodes, result.placed, result.borders, relations, index)
+    if (routed) return routed
   }
 }

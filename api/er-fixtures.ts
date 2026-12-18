@@ -22,3 +22,21 @@ export function legacyPreset(): DiagramConfig {
   }
   return config
 }
+
+// Captured from diagram-er (2).svg. Rectangles use top-left coordinates and diamonds use centers.
+export function staleEmployeeLayout(): DiagramConfig {
+  const config = legacyPreset()
+  const coordinates: Record<string, [number, number]> = {
+    ent_notice: [398, 508], ent_admin: [620, 508], ent_meeting: [884, 508],
+    ent_dept: [956, 108], ent_position: [707, 284], ent_employee: [932, 284],
+    ent_salary: [1221, 210], ent_todo: [1221, 284], ent_message: [1221, 358], ent_favorite: [707, 210],
+    ent_sysconfig: [1809, 284], ent_token: [350, 60],
+    dia_publish_notice: [569, 530], dia_organize: [833, 530], dia_belong: [1100, 195], dia_hold: [879.5, 306],
+    dia_grant: [1187, 232], dia_assign: [1170, 322], dia_publish_message: [1123.25, 380], dia_favorite: [926.25, 232],
+  }
+  for (const node of config.nodes) {
+    const [x, y] = coordinates[node.id]
+    Object.assign(node.data, { x, y })
+  }
+  return config
+}
