@@ -63,7 +63,7 @@ function App() {
   const [focused, setFocused] = useState(false)
   const editorOpen = !focused && (mobile ? mobileEditor : desktopEditor)
   const setEditor = mobile ? setMobileEditor : setDesktopEditor
-  const { page, base, active, navigate } = useDiagramPage()
+  const { page, base, active, navigate, guide, showGuide, closeGuide } = useDiagramPage()
   const [selectedFlowStep, setSelectedFlowStep] = useState<string | null>(null)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const toggleLang = () => { const next = i18n.language === 'zh' ? 'en' : 'zh'; i18n.changeLanguage(next); safeSetItem('lang', next) }
@@ -256,16 +256,10 @@ function App() {
             title={t('toolbar.redo') + ' (Ctrl+Y)'} aria-label={t('toolbar.redo')}><Redo2 size={18} /></button>
         </div>
         <div className="app-actions">
-          <a className="toolbar-action contact-action" href="#guide" title={t('toolbar.guide')} aria-label={t('toolbar.guide')}
-            onClick={e => {
-              if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-              e.preventDefault()
-              const guide = document.getElementById('guide')
-              guide?.focus({ preventScroll: true })
-              guide?.scrollIntoView({ block: 'start' })
-            }}>
+          <button type="button" className="toolbar-action contact-action" title={t('toolbar.guide')}
+            aria-label={t('toolbar.guide')} aria-haspopup="dialog" onClick={() => showGuide(page)}>
             <BookOpen size={17} aria-hidden /><span>{t('toolbar.guide')}</span>
-          </a>
+          </button>
           <PromoPopup />
           <span className="divider" />
           <button onClick={handleImport} className="toolbar-action import-action" title={t('toolbar.import')} aria-label={t('toolbar.import')}>
@@ -430,7 +424,10 @@ function App() {
         </ModalFrame>
       )}
     </div>
-    <Guide key={page} page={page} base={base} navigate={navigate} />
+    <ModalFrame open={guide !== null} title={t('toolbar.guide')} icon={BookOpen} width={1020}
+      className="dm-guide" onClose={closeGuide}>
+      <Guide key={guide ?? 'closed'} page={guide ?? page} base={base} onSelect={showGuide} />
+    </ModalFrame>
     </>
   )
 }

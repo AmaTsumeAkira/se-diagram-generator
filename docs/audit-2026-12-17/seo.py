@@ -65,7 +65,7 @@ def metadata(page, path):
     webpage, = (item for item in schema['@graph'] if item['@type'] == 'WebPage')
     assert webpage['url'] == SITE + path, page.url
     heading = single('h1')
-    assert page.locator('#guide h1').is_visible() and len(page.locator('#guide').inner_text()) > len(heading), page.url
+    assert len(page.locator('#guide').text_content()) > len(heading), page.url
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Horizontal overflow at ' + page.url
     title, description = single('head title'), single('meta[name="description"]', 'content')
     assert (webpage['name'], webpage['description']) == (title, description), page.url
@@ -98,6 +98,7 @@ def check_site(browser, base):
         response = page.goto(base + path)
         assert response.status == 200 and page.url == base + path, page.url
         content[path] = metadata(page, path)
+        expect(page.locator('#guide h1')).to_be_visible()
         hrefs = page.locator('#guide a[href]').evaluate_all('links => links.map(a => a.href.split("#")[0])')
         linked = {p for p in PAGES if base + p in hrefs}
         assert set(PAGES) - {path} <= linked, ('Unlinked pages', page.url, set(PAGES) - linked)
@@ -111,9 +112,21 @@ def check_site(browser, base):
     print('PASS static HTML, guide links and unique search metadata on all 10 pages', base)
 
     page = open_page(True)
+    opener = page.get_by_role('button', name='绘图指南', exact=True)
+    dialog = page.get_by_role('dialog', name='绘图指南', exact=True)
+    guide = dialog.locator('#guide')
+
+    def check_guide(path):
+        expect(dialog).to_be_visible()
+        expect(guide.locator('h1')).to_have_text(content[path][2])
+        expect(guide.locator('h1')).to_be_in_viewport()
+        assert guide.evaluate('el => el.scrollTop === 0 && el.scrollWidth <= el.clientWidth')
+        assert page.evaluate('scrollY === 0 && document.documentElement.scrollHeight <= innerHeight')
 
     def check_editor(path):
         expect(page).to_have_url(base + path)
+        expect(page.locator('#guide')).to_be_hidden()
+        assert page.evaluate('scrollY === 0 && document.documentElement.scrollHeight <= innerHeight')
         expect(page.locator('a[role="tab"][aria-selected="true"]')).to_have_id('diagram-' + PAGES[path])
         expect(page).to_have_title(content[path][0])
         # Wait for lazy chunks and, for ER diagrams, the layout worker.
@@ -123,12 +136,26 @@ def check_site(browser, base):
         links = page.locator('a[role="tab"]').evaluate_all('tabs => tabs.map(a => a.href)')
         assert set(links) == {base + key for key in PAGES if key}, (page.url, links)
 
-    page.goto(base + 'er-diagram/')
+    page.goto(base + 'er-diagram/#guide')
+    check_guide('er-diagram/')
+    dialog.get_by_role('button', name='关闭').click()
     check_editor('er-diagram/')
-    page.locator('a[href="#guide"]').click()
-    expect(page.locator('#guide-title')).to_be_in_viewport()
-    page.locator('.guide-return').click()
-    expect(page.locator('.app-bar')).to_be_in_viewport()
+    opener.click()
+    check_guide('er-diagram/')
+    guide.evaluate('el => { el.scrollTop = el.scrollHeight }')
+    assert guide.evaluate('el => el.scrollTop > 0')
+    expect(dialog.get_by_role('button', name='关闭')).to_be_in_viewport()
+    page.mouse.move(190, 480)
+    page.mouse.wheel(0, 1800)
+    guide.locator('a[href$="/flowchart/#guide"]').click()
+    check_guide('flowchart/')
+    page.keyboard.press('?')
+    expect(page.locator('dialog[open]')).to_have_count(1)
+    page.keyboard.press('Escape')
+    check_editor('er-diagram/')
+    page.go_forward()
+    check_guide('flowchart/')
+    page.go_back()
     check_editor('er-diagram/')
     page.locator('#diagram-flowchart').click()
     check_editor('flowchart/')
@@ -141,6 +168,22 @@ def check_site(browser, base):
     page.set_viewport_size({'width': 1280, 'height': 900})
     page.goto(base)
     check_editor('')
+    role = page.get_by_role('textbox', name='角色', exact=True).first
+    role.fill('未应用的角色')
+    opener.click()
+    check_guide('')
+    guide.locator('a[href$="/er-diagram/#guide"]').click()
+    check_guide('er-diagram/')
+    page.set_viewport_size({'width': 765, 'height': 410})
+    guide.evaluate('el => { el.scrollTop = el.scrollHeight }')
+    assert guide.evaluate('el => el.scrollTop > 0')
+    expect(dialog.get_by_role('button', name='关闭')).to_be_in_viewport()
+    page.set_viewport_size({'width': 1280, 'height': 900})
+    guide.get_by_role('link', name='全部指南').click()
+    check_guide('')
+    page.mouse.click(2, 2)
+    check_editor('')
+    assert role.input_value() == '未应用的角色'
     for path, key in PAGES.items():
         if path:
             page.locator('#diagram-' + key).click()

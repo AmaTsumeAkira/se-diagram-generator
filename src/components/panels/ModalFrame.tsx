@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import './modal.css'
 
 interface Props {
+  open?: boolean
   title: string
   icon: LucideIcon
   onClose: () => void
@@ -16,7 +17,7 @@ interface Props {
 }
 
 export default function ModalFrame({
-  title, icon: Icon, onClose, children, footer, width = 520, subtitle, className = '', bodyClassName = '',
+  open = true, title, icon: Icon, onClose, children, footer, width = 520, subtitle, className = '', bodyClassName = '',
 }: Props) {
   const { i18n } = useTranslation()
   const close = i18n.language.startsWith('en') ? 'Close' : '关闭'
@@ -27,6 +28,7 @@ export default function ModalFrame({
   // Native modal dialogs contain tab navigation, make the background inert and
   // restore focus to the opener when closed.
   useLayoutEffect(() => {
+    if (!open) return
     const dialog = dialogRef.current!
     // Menu actions hide their own button before opening the dialog.
     const menu = document.activeElement?.closest('details:not([open])')
@@ -34,7 +36,7 @@ export default function ModalFrame({
     dialog.showModal()
     headingRef.current?.focus({ preventScroll: true })
     return () => dialog.close()
-  }, [])
+  }, [open])
 
   return (
     <dialog ref={dialogRef} aria-labelledby={titleId} className={`diagram-modal ${className}`} style={{ width }}

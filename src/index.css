@@ -19,7 +19,6 @@
 
 body { margin: 0; }
 #workspace, #guide { outline: none; }
-#workspace[data-focus="true"] + #guide { display: none; }
 button:not(:disabled), summary { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 :where(button, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
