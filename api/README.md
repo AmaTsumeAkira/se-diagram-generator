@@ -11,6 +11,19 @@
 | GET | `/api/v1/examples/{type}.{format}` | 直接查看 [流程图 PNG](http://127.0.0.1:4711/api/v1/examples/flowchart.png) 或 [ER 表格 SVG](http://127.0.0.1:4711/api/v1/examples/er.svg?notation=table) |
 | POST | `/api/v1/render` | 接收 application/json，响应体直接返回文件 |
 | POST | `/api/v1/er/inspect` | 接收含 `sql` 的 JSON，返回表名、显式关系、候选关系及警告 |
+| POST | `/api/v1/sql/docx` | 将 SQL 建表语句导出为可编辑的 Word 三线表 |
+
+## 生成 Word 三线表
+
+一次提交多条建表语句，每张数据表生成一个三线表，合并下载为一个 `.docx` 文件。
+
+```sh
+curl -fsS http://127.0.0.1:4711/api/v1/sql/docx -o schema.docx --json '{
+  "sql":"CREATE TABLE users(id INT PRIMARY KEY, name VARCHAR(80) NOT NULL); CREATE TABLE orders(id INT PRIMARY KEY, user_id INT REFERENCES users(id), amount DECIMAL(10,2) DEFAULT 0);"
+}'
+```
+
+`sql` 为必填字符串。`language` 控制表题和表头语言，默认 `zh`，英文传 `en`。接口仅在本地解析表结构，不执行 SQL。请求体上限为 2 MiB，最多 500 张表、合计 10000 个字段。无有效建表语句或超限时返回 HTTP 400 和含 `error` 的 JSON。生成成功时直接返回 Word 文件，解析警告见响应头 `X-Diagram-Warning-Count` 和 `X-Diagram-Warning`，后者可用 `decodeURIComponent` 解码。
 
 ## 生成图片
 

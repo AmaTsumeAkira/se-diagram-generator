@@ -17,7 +17,7 @@
     "api:smoke": "tsx api/smoke.ts",
     "typecheck:api": "tsc -p tsconfig.api.json",
     "test:exports": "tsx api/layout-regression.ts && tsx api/unlinked-regression.ts && tsx api/visio-regression.ts",
-    "test:sql": "tsx api/sql-regression.ts && tsx api/sql-ddl-regression.ts && tsx api/sql-inference-regression.ts && tsx api/sql-integration-regression.ts",
+    "test:sql": "tsx api/sql-regression.ts && tsx api/sql-ddl-regression.ts && tsx api/sql-inference-regression.ts && tsx api/sql-integration-regression.ts && tsx api/sql-docx-regression.ts",
     "audit:sql": "python3 api/sql-sqlite-oracle.py && tsx api/sql-layout-benchmark.ts && tsx api/sql-audit.ts",
     "test:audit": "node --import tsx docs/audit-2026-12-17/engine.mjs",
     "test:browser": "tsx api/browser-regression.ts",

@@ -156,6 +156,11 @@ export default {
     sqlTables: '个表',
     sqlRelations: '个关系',
     sqlGenerate: '生成 ER 图',
+    sqlWord: '导出 Word 三线表',
+    sqlWordHint: '在浏览器本地把当前 SQL 导出为可编辑的 .docx 文件，保留当前 ER 图',
+    sqlWordWorking: '生成 Word 中…',
+    sqlWordDone: '已生成 Word 文档，共 {{tables}} 张表、{{columns}} 个字段',
+    sqlWordError: 'Word 导出失败，请重试。',
     inferredTitle: '待确认的关系（{{count}}）',
     inferredHint: '从主表指向引用表，勾选后添加',
     inferredAll: '全选',
@@ -188,9 +193,21 @@ export default {
     erNotationTable: '表格型',
     erFieldsPlaceholder: '字段（每行一个：字段名 类型 PK/FK，如 user_id INT PK）',
     fillSql: '填入示例 SQL',
+    chooseSql: '选择文件',
+    sqlReadError: '无法读取 SQL 文件，请选择 UTF-8 编码的文本文件。',
     loadEr: '员工管理示例',
     loadErConfirm: '用员工管理示例替换当前总体 ER 图？不会修改其他图表。',
-    sqlExample: '-- 示例 SQL\nCREATE TABLE users (\n  user_id INT PRIMARY KEY,\n  username VARCHAR(50)\n);\n\nCREATE TABLE orders (\n  order_id INT PRIMARY KEY,\n  user_id INT,\n  FOREIGN KEY (user_id) REFERENCES users(user_id)\n);',
+    sqlExample: `-- MySQL 示例
+CREATE TABLE users (
+  user_id INT PRIMARY KEY COMMENT '用户编号',
+  username VARCHAR(50) NOT NULL DEFAULT '访客' COMMENT '显示名称'
+);
+
+CREATE TABLE orders (
+  order_id INT PRIMARY KEY COMMENT '订单编号',
+  user_id INT COMMENT '下单用户',
+  FOREIGN KEY (user_id) REFERENCES users(user_id)
+);`,
     sqlAiParsing: 'AI 智能分析中...',
     erAiNoKey: '未配置 API Key。请在设置中填写，或切换至本地解析。',
     deleteNodeConfirm: '确定要删除该开始/结束节点吗？删除后流程图会失去唯一的入口或出口。',
@@ -201,7 +218,7 @@ export default {
     classAiGenerate: 'AI 智能生成',
     aiLayoutOn: 'AI 解析与布局',
     aiLayoutOff: '仅本地解析',
-    aiLayoutHint: 'AI 模式会把输入内容发送到设置中的接口。切换至本地解析可关闭 AI。',
+    aiLayoutHint: '生成 ER 图时会把 SQL 发送到设置中的 AI 接口。导出 Word 仅在本地处理。',
     localSqlHint: '仅在本机解析 SQL，不发送到 AI 服务',
     sqlLocalParsing: '正在解析 SQL…',
     mergeMnOn: '合并 M:N: 开',

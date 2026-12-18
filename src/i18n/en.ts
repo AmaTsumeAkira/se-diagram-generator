@@ -156,6 +156,11 @@ export default {
     sqlTables: 'table(s)',
     sqlRelations: 'relationship(s)',
     sqlGenerate: 'Generate ER Diagram',
+    sqlWord: 'Export Word tables',
+    sqlWordHint: 'Export this SQL as editable three-line tables in a .docx file locally, keeping your ER diagram intact.',
+    sqlWordWorking: 'Creating Word file…',
+    sqlWordDone: 'Word document ready · Tables {{tables}} · Columns {{columns}}',
+    sqlWordError: 'Unable to export Word tables. Please try again.',
     inferredTitle: 'Suggested relationships ({{count}})',
     inferredHint: 'Parent → child. Select links to add.',
     inferredAll: 'Select all',
@@ -188,9 +193,21 @@ export default {
     erNotationTable: 'Tables',
     erFieldsPlaceholder: 'Fields (one per line: name type PK/FK, e.g. user_id INT PK)',
     fillSql: 'Fill sample SQL',
+    chooseSql: 'Open file',
+    sqlReadError: 'Could not read this SQL file. Please select a UTF-8 text file.',
     loadEr: 'Employee example',
     loadErConfirm: 'Replace the current ER diagram with the employee example? Other diagrams will stay unchanged.',
-    sqlExample: '-- Example SQL\nCREATE TABLE users (\n  user_id INT PRIMARY KEY,\n  username VARCHAR(50)\n);\n\nCREATE TABLE orders (\n  order_id INT PRIMARY KEY,\n  user_id INT,\n  FOREIGN KEY (user_id) REFERENCES users(user_id)\n);',
+    sqlExample: `-- MySQL example
+CREATE TABLE users (
+  user_id INT PRIMARY KEY COMMENT 'User ID',
+  username VARCHAR(50) NOT NULL DEFAULT 'Guest' COMMENT 'Display name'
+);
+
+CREATE TABLE orders (
+  order_id INT PRIMARY KEY COMMENT 'Order ID',
+  user_id INT COMMENT 'Buyer',
+  FOREIGN KEY (user_id) REFERENCES users(user_id)
+);`,
     sqlAiParsing: 'AI is analyzing...',
     erAiNoKey: 'Set an API key in Settings or switch to local SQL parsing.',
     deleteNodeConfirm: 'Delete this start/end node? The flow will lose its only entry or exit point.',
@@ -201,7 +218,7 @@ export default {
     classAiGenerate: 'Generate via AI',
     aiLayoutOn: 'AI analysis and layout',
     aiLayoutOff: 'Local only',
-    aiLayoutHint: 'AI mode sends your input to the configured endpoint. Switch to local mode to disable AI.',
+    aiLayoutHint: 'Generating an ER diagram sends SQL to your AI endpoint. Word export runs locally.',
     localSqlHint: 'SQL stays on this device',
     sqlLocalParsing: 'Parsing SQL…',
     mergeMnOn: 'Merge M:N: ON',

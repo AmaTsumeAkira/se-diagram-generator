@@ -4,8 +4,8 @@ import type { InferredRelationship } from '../../utils/sqlInference'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  AlertCircle, CheckCircle2, ChevronDown, Database, Diamond, FileCode2,
-  FileInput, Focus, GitMerge, Info, LoaderCircle, Network, Plus, ShieldCheck,
+  AlertCircle, CheckCircle2, ChevronDown, Database, Diamond, FileCode2, FileDown,
+  FileInput, FolderOpen, Focus, GitMerge, Info, LoaderCircle, Network, Plus, ShieldCheck,
   Sparkles, Table2, Trash2, WandSparkles,
 } from 'lucide-react'
 import './er-editor.css'
@@ -30,6 +30,19 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   const [showRelations, setShowRelations] = useState(true)
   const [state, setState] = useState<ERState>(initial || { entities: [], relationships: [] })
   const [sqlText, setSqlText] = useState('')
+  const [word, setWord] = useState<
+    | { status: 'working' }
+    | { status: 'error'; message: string }
+    | { status: 'done'; tables: number; columns: number; warnings: string[] }
+  >()
+  const wordJob = useRef<AbortController | null>(null)
+  const sqlPicker = useRef<HTMLInputElement>(null)
+  const sqlReader = useRef<FileReader | null>(null)
+  const [readingSql, setReadingSql] = useState(false)
+  useEffect(() => () => {
+    wordJob.current?.abort()
+    sqlReader.current?.abort()
+  }, [])
   const [parseError, setParseError] = useState('')
   const [isParsing, setIsParsing] = useState(false)
   const [aiEnabled, setAiEnabled] = useState(isAiSqlEnabled)
@@ -61,9 +74,34 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   }, [initial, sqlText, state, useAi])
 
   const changeSql = (text: string) => {
+    sqlReader.current?.abort()
+    setReadingSql(false)
+    wordJob.current?.abort()
+    setWord(undefined)
     setSqlText(text)
     setParseError('')
     setParsePreview(null)
+  }
+
+  const exportWord = async () => {
+    const job = new AbortController()
+    wordJob.current = job
+    setWord({ status: 'working' })
+    try {
+      const { buildSqlDocx, DOCX_MIME } = await import('../../utils/sqlDocx')
+      if (job.signal.aborted) return
+      const file = await buildSqlDocx(sqlText, i18n.resolvedLanguage === 'en' ? 'en' : 'zh')
+      if (job.signal.aborted) return
+      const blob = new Blob([new Uint8Array(file.bytes)], { type: DOCX_MIME })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = file.filename
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+      setWord({ status: 'done', tables: file.tableCount, columns: file.columnCount, warnings: file.warnings })
+    } catch (err) {
+      if (!job.signal.aborted) setWord({ status: 'error', message: err instanceof Error ? err.message : t('editor.sqlWordError') })
+    }
   }
 
   const handleParseSql = async (approved: string[] = []) => {
@@ -130,22 +168,20 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
     if (onApply(erToJson(next))) setCenterId('auto')
   }
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    const file = e.dataTransfer.files?.[0]
-    if (file) {
-      const reader = new FileReader()
-      reader.onload = (ev) => {
-        if (ev.target?.result) {
-          changeSql(ev.target.result as string)
-        }
-      }
-      reader.readAsText(file)
+  const readSqlFile = (file?: File) => {
+    if (!file) return
+    sqlReader.current?.abort()
+    wordJob.current?.abort()
+    setWord(undefined)
+    setReadingSql(true)
+    const reader = new FileReader()
+    sqlReader.current = reader
+    reader.onload = () => changeSql(String(reader.result))
+    reader.onerror = () => {
+      setReadingSql(false)
+      setParseError(t('editor.sqlReadError'))
     }
-  }
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
+    reader.readAsText(file)
   }
 
   const addEntity = () => {
@@ -244,10 +280,17 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
           spellCheck={false}
           value={sqlText}
           onChange={(e) => changeSql(e.target.value)}
-          onDrop={handleDrop}
-          onDragOver={handleDragOver}
+          onDrop={e => { e.preventDefault(); readSqlFile(e.dataTransfer.files[0]) }}
+          onDragOver={e => e.preventDefault()}
         />
         <div className="er-examples">
+          <input hidden type="file" ref={sqlPicker} accept=".sql,.ddl,.txt" onChange={e => {
+            readSqlFile(e.target.files?.[0])
+            e.target.value = ''
+          }} />
+          <button disabled={isParsing} onClick={() => sqlPicker.current?.click()}>
+            <FolderOpen size={14} />{t('editor.chooseSql')}
+          </button>
           <button disabled={isParsing || !!sqlText.trim()} onClick={() => changeSql(t('editor.sqlExample'))}>
             <FileInput size={14} />{t('editor.fillSql')}
           </button>
@@ -262,14 +305,36 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
           </button>
         </div>
         {useAi && <p className="er-message er-warning"><Info size={14} />{parseHint}</p>}
-        <button
-          onClick={() => handleParseSql()}
-          disabled={!sqlText.trim() || isParsing}
-          className="er-generate bg-black text-white"
-        >
-          {isParsing ? <LoaderCircle size={15} className="motion-safe:animate-spin" /> : <Network size={15} />}
-          {isParsing ? t(useAi ? 'editor.sqlAiParsing' : 'editor.sqlLocalParsing') : t('editor.sqlGenerate')}
-        </button>
+        <div className="er-sql-actions">
+          <button
+            onClick={() => handleParseSql()}
+            disabled={!sqlText.trim() || isParsing || readingSql}
+            className="er-generate text-white"
+          >
+            {isParsing ? <LoaderCircle size={15} className="motion-safe:animate-spin" /> : <Network size={15} />}
+            {isParsing ? t(useAi ? 'editor.sqlAiParsing' : 'editor.sqlLocalParsing') : t('editor.sqlGenerate')}
+          </button>
+          <button
+            onClick={exportWord}
+            disabled={!sqlText.trim() || word?.status === 'working' || readingSql}
+            title={t('editor.sqlWordHint')}
+            className="er-word"
+          >
+            {word?.status === 'working' ? <LoaderCircle size={15} className="motion-safe:animate-spin" /> : <FileDown size={15} />}
+            {t(word?.status === 'working' ? 'editor.sqlWordWorking' : 'editor.sqlWord')}
+          </button>
+        </div>
+        {word?.status === 'error' && (
+          <div role="alert" className="er-message er-error"><AlertCircle size={15} />{word.message}</div>
+        )}
+        {word?.status === 'done' && (
+          <div role="status" className="er-message er-success">
+            <CheckCircle2 size={15} />{t('editor.sqlWordDone', { tables: word.tables, columns: word.columns })}
+          </div>
+        )}
+        {word?.status === 'done' && word.warnings.length > 0 && (
+          <div role="status" className="er-message er-warning"><AlertCircle size={15} />{word.warnings.join('\n')}</div>
+        )}
         {parseError && (
           <div role="alert" className="er-message er-error"><AlertCircle size={15} />{parseError}</div>
         )}

@@ -54,8 +54,13 @@ export function scanSql(input: string, errors: string[]): SqlView {
       const tag = dollarQuote.exec(input)?.[0]
       if (!tag) { i++; continue }
       const end = input.indexOf(tag, i + tag.length)
-      if (end < 0) errors.push('SQL 美元引号未闭合')
-      append(i, end < 0 ? input.length : end + tag.length)
+      if (end < 0) {
+        errors.push('SQL 美元引号未闭合')
+        append(i, input.length)
+      } else {
+        // PostgreSQL 的美元引号也可以是 DEFAULT 字面量，仅在语法视图中遮蔽。
+        append(i, end + tag.length, 'x'.repeat(end + tag.length - i))
+      }
     } else {
       i++
       continue

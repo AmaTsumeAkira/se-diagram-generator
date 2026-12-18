@@ -248,6 +248,61 @@ def check_downloads(browser):
     ctx.close()
 
 
+def check_sql_word(browser):
+    ctx = new_session(browser)
+    p = page(ctx)
+    # Even with AI enabled for ER diagrams, document generation must stay local.
+    p.evaluate("localStorage.setItem('diagram-ai-api-key', 'dummy-test')")
+    tab(p, '总体ER图')
+    labels = p.locator('.canvas-content svg text')
+    labels.first.wait_for(timeout=32000)
+    original = saved(p).get('er'), sorted(labels.all_text_contents())
+    editor = p.get_by_role('textbox', name='导入 SQL', exact=True)
+    export = p.get_by_role('button', name='导出 Word 三线表', exact=True)
+    assert export.is_disabled()
+    downloads, requests = [], []
+    p.on('download', lambda d: downloads.append(d.suggested_filename))
+    p.on('request', lambda r: requests.append(r.url) if r.method != 'GET'
+         or not r.url.startswith(BASE) or '/api/' in r.url else None)
+
+    editor.fill('CREATE TABLE broken(id INT;')
+    export.click()
+    p.get_by_role('alert').wait_for()
+    assert not downloads
+    sql = ("CREATE TABLE customers (id INT PRIMARY KEY, nickname VARCHAR(50) COMMENT '姓名 & 昵称');"
+           "CREATE TABLE invoices (invoice_no INT PRIMARY KEY, amount DECIMAL(10,2) COMMENT '金额');")
+    with p.expect_file_chooser() as picker:
+        click(p, '选择文件')
+    picker.value.set_files({'name': '结构.sql', 'mimeType': 'text/plain', 'buffer': sql.encode()})
+    p.wait_for_function("text => document.querySelector('.er-code').value === text", arg=sql)
+    with p.expect_download(timeout=20000) as dl:
+        export.click()
+    assert dl.value.suggested_filename.endswith('.docx')
+    with ZipFile(dl.value.path()) as doc:
+        document = ET.fromstring(doc.read('word/document.xml'))
+        tables = [''.join(t.itertext()) for t in document.findall('.//{*}tbl')]
+        assert len(tables) == 2
+        assert all(value in tables[0] for value in ('nickname', '姓名 & 昵称'))
+        assert all(value in tables[1] for value in ('invoice_no', 'amount', '金额'))
+    assert editor.input_value() == sql and not p.get_by_role('alert').count()
+    assert (saved(p).get('er'), sorted(labels.all_text_contents())) == original
+    assert len(downloads) == 1 and not requests, (downloads, requests)
+    p.set_viewport_size({'width': 360, 'height': 800})
+    click(p, '编辑图表')
+    assert export.is_visible() and p.locator('.er-import').evaluate('el => el.scrollWidth <= el.clientWidth')
+    assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
+    assert editor.input_value() == sql
+    editor.fill('CREATE TABLE mobile (note TEXT DEFAULT NULL);')
+    with p.expect_download() as mobile:
+        export.click()
+    with ZipFile(mobile.value.path()) as doc:
+        document = ET.fromstring(doc.read('word/document.xml'))
+        assert len(document.findall('.//{*}tbl')) == 1 and 'mobile' in ''.join(document.itertext())
+    check('SQL-Word', len(downloads) == 2 and not requests,
+          'local DOCX from file and paste, invalid SQL, two editable tables, unchanged ER and mobile download')
+    ctx.close()
+
+
 def check_sql_review(browser):
     ctx = new_session(browser)
     p = page(ctx)
@@ -306,6 +361,7 @@ def check_sql_review(browser):
 with sync_playwright() as pw:
     chromium = pw.chromium.launch()
     run(chromium)
+    check_sql_word(chromium)
     check_sql_review(chromium)
     check_workspace(chromium)
     check_downloads(chromium)

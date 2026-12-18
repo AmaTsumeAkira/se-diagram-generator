@@ -45,6 +45,22 @@ export function inspectSql(input: unknown) {
   }
 }
 
+export async function renderSqlDocx(input: unknown) {
+  if (!input || typeof input !== 'object' || !('sql' in input) || typeof input.sql !== 'string')
+    throw new InputError('需要 sql 字符串')
+  const language = 'language' in input ? input.language : 'zh'
+  if (language !== 'zh' && language !== 'en') throw new InputError('language 只支持 zh 或 en')
+
+  const { buildSqlDocx, DOCX_MIME, SqlDocxInputError } = await import('../src/utils/sqlDocx.ts')
+  try {
+    const { bytes, filename, warnings } = await buildSqlDocx(input.sql, language)
+    return { data: bytes, filename, mime: DOCX_MIME, warnings }
+  } catch (error) {
+    if (error instanceof SqlDocxInputError) throw new InputError(error.message)
+    throw error
+  }
+}
+
 function parseInput(body: Record<string, unknown>) {
   const { mermaid, sql, nodes, edges, acceptedRelationships } = body
   const type = body.type ?? (sql !== undefined ? 'er' : mermaid !== undefined ? 'flowchart' : null)
