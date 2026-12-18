@@ -1,4 +1,4 @@
-import type { ERField } from '../types/diagram'
+import type { ERField, JunctionRelation } from '../types/diagram'
 import { parseDiagram, type ConfigLike } from './configSerialize'
 import { compactChenLayout } from './erCompactLayout'
 import { parseFieldsText } from './erFields'
@@ -18,6 +18,7 @@ export interface ERState {
     /** 字段列表（字段环绕 / 表格型表示法使用，可由 SQL 导入或手动填写） */
     fields?: ERField[]
     junction?: boolean
+    junctionRelation?: JunctionRelation
     /** Keep spaces, blank lines and the caret intact until Apply. Never persisted. */
     fieldsText?: string
   }[]
@@ -45,6 +46,7 @@ export function configToERState(cfg: ConfigLike): ERState {
   const entities = cfg.nodes.filter(n => n.type === 'erEntity').map(({ id, data }) => ({
     id, label: data.label, row: data.row, col: data.col, group: data.group,
     x: data.x, y: data.y, fields: data.fields, junction: data.junction === true || undefined,
+    junctionRelation: data.junctionRelation,
   }))
   const diamonds = cfg.nodes.filter(n => n.type === 'erDiamond')
   const byRelation = indexErDiamonds(diamonds)
@@ -90,9 +92,12 @@ export function chenProjection(state: ERState): ERState {
     const [a, b] = parents
     if (a.source === b.source || parents.some(p => p.sourceCard !== '1' || p.targetCard !== 'N')) continue
     folded.add(entity.id)
+    const hint = entity.junctionRelation
+    const valid = hint && typeof hint.label === 'string' &&
+      ((hint.source === a.source && hint.target === b.source) || (hint.source === b.source && hint.target === a.source))
     links.push({
-      id: a.id, diamondId: a.diamondId, label: entity.label,
-      source: a.source, target: b.source, sourceCard: 'M', targetCard: 'N',
+      id: a.id, diamondId: a.diamondId, label: valid ? hint.label : entity.label,
+      source: valid ? hint.source : a.source, target: valid ? hint.target : b.source, sourceCard: 'M', targetCard: 'N',
     })
   }
   if (!folded.size) return state
@@ -111,6 +116,7 @@ export function erToJson(state: ERState): string {
       id: ent.id, type: 'erEntity', label: ent.label, row: ent.row, col: ent.col,
       group: ent.group?.trim() || undefined, x: ent.x, y: ent.y, fields,
       junction: ent.fieldsText === undefined ? ent.junction : undefined,
+      junctionRelation: ent.fieldsText === undefined && ent.junction ? ent.junctionRelation : undefined,
     })
   })
   state.relationships.forEach((rel) => {

@@ -35,6 +35,13 @@ export interface ERField {
 /** ER 图表示法：陈氏（实体+菱形联系）/ 实体直连 / 实体+字段环绕 / 表格型 */
 export type ERNotation = 'chen' | 'entity' | 'attribute' | 'table'
 
+/** Inferred verb and orientation for the Chen projection only. */
+export interface JunctionRelation {
+  label: string
+  source: string
+  target: string
+}
+
 export interface DiagramNodeData extends Record<string, unknown> {
   label: string
   rx?: number
@@ -55,6 +62,7 @@ export interface DiagramNodeData extends Record<string, unknown> {
   y?: number
   /** ER 图：实体字段列表 */
   fields?: ERField[]
+  junctionRelation?: JunctionRelation
 }
 
 // 时序图参与者数据

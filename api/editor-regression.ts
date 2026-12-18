@@ -80,7 +80,7 @@ const chen = await layoutErWithElk(sample.nodes, sample.edges)
 for (const notation of ['chen', 'entity', 'attribute', 'table'] as const) {
   const scene = erScene(notation === 'chen' ? chen : sample, notation)
   const labels = scene.boxes.map(b => b.label)
-  for (const label of ['用户', '订单', '拥有', '1', 'N']) assert.ok(labels.includes(label), notation + label)
+  for (const label of ['用户', '订单', '下单', '1', 'N']) assert.ok(labels.includes(label), notation + label)
   const [left, right] = scene.boxes.filter(b => b.kind === 'rectangle' && b.h > 30).sort((a,b) => a.x - b.x)
   const links = scene.paths.filter(path => path.every(p => p.y === path[0].y) &&
     path[0].x === left.x + left.w && path.at(-1)!.x === right.x)

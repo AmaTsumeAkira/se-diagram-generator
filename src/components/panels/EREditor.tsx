@@ -203,7 +203,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   const renameEntity = (entId: string, label: string) => {
     setState(s => ({
       ...s,
-      entities: s.entities.map(e => e.id === entId ? { ...e, label } : e),
+      entities: s.entities.map(e => e.id === entId ? { ...e, label, junctionRelation: undefined } : e),
     }))
   }
 

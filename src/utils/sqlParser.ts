@@ -12,9 +12,10 @@ import { fieldsFromTable } from './erFields'
 //   · 表级 PRIMARY KEY / UNIQUE（用于判定 1:1）
 //   · 注释（COMMENT、COMMENT ON、建表语句上方的 -- 行注释）→ 中文实体名与联系名
 //   · 同表多个外键不再被折叠
-// 命名与联系动词的推断见 utils/sqlNaming.ts（注释优先，其次内置词表，未命中保留原文）。
+// 表名与有方向的联系动词分别由 utils/sqlNaming.ts 推断。
 
-import { resolveRelationLabel, resolveTableLabel, resolveSelfReferenceRoles } from './sqlNaming'
+import { createRelationNamer, resolveTableLabel, resolveSelfReferenceRoles } from './sqlNaming'
+import type { JunctionRelation } from '../types/diagram'
 
 export interface SqlColumn {
   name: string
@@ -625,7 +626,7 @@ export function parseSql(sql: string): SqlParseResult {
 
 // ====== 由外键推导联系 ======
 
-export function deriveRelationships(tables: SqlTable[]): ERRelationship[] {
+export function deriveRelationships(tables: SqlTable[], namer = createRelationNamer(tables)): ERRelationship[] {
   const relationships: ERRelationship[] = []
   const tableNames = new Set(tables.map((t) => t.name))
   const used = new Set<string>()
@@ -649,7 +650,7 @@ export function deriveRelationships(tables: SqlTable[]): ERRelationship[] {
       ids.add(id)
       relationships.push({
         id,
-        label: resolveRelationLabel(fk.column, fk.refTable, fk.comment, table.name),
+        label: namer.foreignKey(fk.column, fk.refTable, fk.comment, table.name),
         sourceRole: roles?.[0],
         targetRole: roles?.[1],
         sourceTable: fk.refTable,
@@ -708,9 +709,9 @@ export function findCollapsibleJunctions(tables: SqlTable[]): SqlTable[] {
 }
 
 /** 概念层 ER 模型：实体 + 联系（可选折叠纯连接表为 M:N） */
-export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}): ErModel {
+export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}, namer = createRelationNamer(tables)): ErModel {
   if (opts.mergeManyToMany === false) {
-    return { entities: tables, relationships: deriveRelationships(tables) }
+    return { entities: tables, relationships: deriveRelationships(tables, namer) }
   }
 
   const junctions = findCollapsibleJunctions(tables)
@@ -719,18 +720,15 @@ export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}): ErMo
 
   const relationships: ERRelationship[] = junctions.map((j) => {
     const [a, b] = j.foreignKeys
-    const label = (j.comment || '').trim() || (j.label && j.label !== j.name ? j.label : '关联')
     return {
       id: `rel_mn_${j.name}`,
-      label,
-      sourceTable: a.refTable,
-      targetTable: b.refTable,
+      ...namer.junction(j, a.refTable, b.refTable),
       sourceCardinality: 'M',
       targetCardinality: 'N',
     }
   })
 
-  relationships.push(...deriveRelationships(entities))
+  relationships.push(...deriveRelationships(entities, namer))
   return { entities, relationships }
 }
 
@@ -738,6 +736,7 @@ export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}): ErMo
 
 export interface ERNodeConfig {
   junction?: boolean
+  junctionRelation?: JunctionRelation
   fields?: ReturnType<typeof fieldsFromTable>
   id: string
   type: string  // 'erEntity' or 'erDiamond'
@@ -762,7 +761,8 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
   const nodes: ERNodeConfig[] = []
   const edges: EREdgeConfig[] = []
 
-  const { entities, relationships } = buildErModel(result.tables, opts)
+  const namer = createRelationNamer(result.tables)
+  const { entities, relationships } = buildErModel(result.tables, opts, namer)
   const junctions = new Set(opts.mergeManyToMany === false ? findCollapsibleJunctions(result.tables) : [])
 
   // id 兜底唯一化：名称归一后仍然保证节点 id 不撞车（撞车会让两个实体框完全重叠）
@@ -775,11 +775,21 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
     usedIds.add(id)
     return id
   }
-  const entityId = new Map<string, string>()
+  // Claim every ID before resolving junction endpoints, including forward references.
+  const entityId = new Map(entities.map(table => [table.name, claimId(`ent_${table.name}`)]))
   for (const table of entities) {
-    const id = claimId(`ent_${table.name}`)
-    entityId.set(table.name, id)
-    nodes.push({ id, type: 'erEntity', label: table.label || table.name, fields: fieldsFromTable(table), junction: junctions.has(table) || undefined })
+    const node: ERNodeConfig = {
+      id: entityId.get(table.name)!, type: 'erEntity', label: table.label || table.name, fields: fieldsFromTable(table),
+    }
+    if (junctions.has(table)) {
+      const [a, b] = table.foreignKeys
+      const rel = namer.junction(table, a.refTable, b.refTable)
+      node.junction = true
+      node.junctionRelation = {
+        label: rel.label, source: entityId.get(rel.sourceTable)!, target: entityId.get(rel.targetTable)!,
+      }
+    }
+    nodes.push(node)
   }
 
   for (const rel of relationships) {

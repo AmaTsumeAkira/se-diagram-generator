@@ -1,3 +1,5 @@
+import { BRIDGE_ALIASES, CONCEPT_ALIASES, RELATIONS, ROLE_ALIASES, ROLE_CONTEXT } from './sqlRelationRules'
+
 /**
  * 本地（不依赖 AI）的 ER 中文命名与关系动词推断
  *
@@ -5,9 +7,9 @@
  *   表名：SQL 注释（COMMENT / COMMENT ON TABLE / 建表语句上方的 `-- 注释`）
  *        → 内置业务词表（按 `_` 切词逐段翻译）
  *        → 保留原始表名
- *   联系名：外键角色 → 关联双方的业务名词 → 简短的列注释 → 兜底「关联」
+ *   联系名：字段角色和注释 → 有方向的业务语义 → 兜底「关联」
  *
- * 词表是"够用就好"的显式数据，可直接增删；未命中的词不会被猜，一律保留原文。
+ * 表名翻译、外键候选和已存在关系的语义识别分别处理。
  */
 
 /** 表名业务词表（键为小写单词或常见复数形式） */
@@ -46,17 +48,6 @@ export const TABLE_WORDS: Record<string, string> = {
   medicine: '药品', prescription: '处方', appointment: '预约', bed: '床位',
   car: '车辆', vehicle: '车辆', driver: '司机', route: '路线', ticket: '票',
   seat: '座位', hotel: '酒店', travel: '行程', tour: '旅游',
-}
-
-/** 仅凭字段就可以辨识的角色。普通表名（如 customer）不决定动词。 */
-export const FK_VERBS: Record<string, string> = {
-  manager: '管理', supervisor: '管理', leader: '管理', parent: '包含', pid: '包含',
-  owner: '拥有', creator: '创建', author: '创建', publisher: '发布', founder: '创建',
-  operator: '操作', handler: '处理', approver: '审批', auditor: '审核',
-  sender: '发送', from: '发送', receiver: '接收', recipient: '接收', to: '接收',
-  reviewer: '审核', assignee: '承办', payer: '支付', payee: '收取',
-  发件人: '发送', 收件人: '接收', 发送人: '发送', 接收人: '接收',
-  创建人: '创建', 审批人: '审批', 审核人: '审核', 负责人: '负责', 上级: '管理', 父级: '包含',
 }
 
 /** SQL 字段、表和外键候选使用同一个分词规则。 */
@@ -153,59 +144,192 @@ function baseOf(name: string): string {
   return cleaned.includes('.') ? cleaned.split('.').pop()!.trim() : cleaned
 }
 
-/** 按外键方向读作「被引用表 → 动词 → 外键所在表」。没有上下文的名词不单独猜动词。 */
-const RELATIONS: Record<string, Record<string, string>> = {
-  客户: { 地址: '拥有', 订单: '提交', 预约: '发起', 档案: '拥有' },
-  用户: { 地址: '拥有', 订单: '拥有', 档案: '拥有', 角色: '拥有', 收藏: '创建', 会员: '对应' },
-  部门: { 员工: '拥有', 职位: '设置' },
-  职位: { 员工: '对应' },
-  员工: { 工资: '领取', 薪资: '领取', 任务: '承办', 考勤: '记录' },
-  角色: { 权限: '拥有', 菜单: '访问' },
-  项目: { 任务: '包含', 成员: '包含' },
-  分类: { 商品: '包含', 文章: '包含', 图书: '包含' },
-  供应商: { 商品: '供应', 采购: '供应' },
-  仓库: { 库存: '存放', 发货单: '发出', 配送单: '发出' },
-  商品: { 库存: '对应', 订单明细: '列入', 标签: '标记' },
-  订单: { 订单明细: '包含', 付款: '对应', 支付: '对应', 发货单: '对应', 配送单: '对应', 发票: '对应' },
-  地址: { 订单: '用于', 发货单: '用于', 配送单: '用于' },
-  发货单: { 退货单: '对应' },
-  付款: { 退货单: '对应', 退款: '对应' },
-  教师: { 课程: '教授' },
-  学生: { 课程: '选修', 成绩: '取得' },
-  读者: { 借阅: '办理', 预约: '发起' },
+/** 多个别名可共享同一业务含义。按完整词匹配，避免 author 命中 authorization。 */
+function aliasIndex(groups: Record<string, string>) {
+  const index = new Map<string, string>()
+  for (const [canonical, aliases] of Object.entries(groups)) {
+    index.set(canonical, canonical)
+    for (const alias of aliases.split(' ')) index.set(alias, canonical)
+  }
+  return index
 }
 
-/** Ignore technical prefixes, but prefer specific nouns such as order_item to item. */
-function concept(table: string): string {
-  const base = baseOf(table).replace(/(?:信息)?表$/, '')
-  const parts = sqlNameParts(base)
+const concepts = aliasIndex(CONCEPT_ALIASES)
+// Compound names take precedence over a generic tail such as "record" or "info".
+for (const [word, concept] of Object.entries(TABLE_WORDS)) {
+  if (!concepts.has(word) && !['信息', '记录', '明细', '数据'].includes(concept)) concepts.set(word, concept)
+}
+const roles = aliasIndex(ROLE_ALIASES)
+const bridgeVerbs = aliasIndex(BRIDGE_ALIASES)
+const verbs = new Set([...roles.values(), ...bridgeVerbs.values(), ...Object.values(RELATIONS).flatMap(row => Object.values(row))])
+const people = new Set('用户 会员 管理员 客户 员工 主管 人员 账户 学生 教师 医生 患者 读者 作者 商家 司机 快递员 住客 乘客 导师 应聘者 客服 业主 租户'.split(' '))
+
+function nounParts(name: string) {
+  const cleaned = baseOf(name).replace(/(?:基本信息|基础信息|详细信息|信息|数据|主)?表$/, '')
+  return sqlNameParts(cleaned)
+}
+
+// Match the longest compound first. An order_item is not an item, nor a purchase_order an ordinary order.
+function lookupNoun(parts: string[], index: Map<string, string>) {
+  const last = parts.at(-1)
+  if (!last) return
+  const forms = [last, singular(last)]
+  for (let n = Math.min(3, parts.length); n > 0; n--) {
+    const prefix = parts.slice(-n, -1)
+    for (const form of forms) {
+      const word = [...prefix, form].join('_')
+      const found = index.get(word)
+      if (found) return found
+    }
+  }
+}
+
+function noun(name?: string, index = concepts): string | undefined {
+  if (!name) return
+  const parts = nounParts(name)
+  const exact = lookupNoun(parts, index)
+  if (exact) return exact
   const last = parts.at(-1) ?? ''
-  return lookupWord(parts.slice(-2).join('_')) ?? lookupWord(last) ?? last
+  if (/^(?:records?|info|list|data|master|rel|map|mapping|信息|记录)$/.test(last))
+    return lookupNoun(parts.slice(0, -1), index)
+  const stripped = last.replace(/(?:基本信息|基础信息|信息|记录|数据|列表|xinxi|jilu)$/, '')
+  if (stripped !== last) return index.get(stripped)
 }
 
-function fieldRoles(column: string) {
-  const words = sqlNameParts(column.replace(/[`"[\]]/g, '').replace(/([\u4e00-\u9fa5])(?:编号|编码|id)$/i, '$1'))
-  return words.filter(p => !/^(?:id|uuid|no|num|code|编号)$/.test(p))
+interface SemanticTable extends NameSource {
+  qualifiedName?: string
+  columns?: { name: string }[]
+}
+
+// Opaque table names occur in legacy exports. Require two independent field clues
+// and abstain when two different business entities fit the same column set.
+const fieldClues = [
+  ['订单', 'order_no order_number 订单号', 'total_amount order_amount order_status 订单金额 订单状态'],
+  ['订单明细', 'order_id 订单编号', 'product_id sku_id 商品编号', 'quantity qty 数量'],
+  ['商品', 'product_name sku 商品名称', 'price unit_price sale_price 单价 售价'],
+  ['学生', 'student_no student_number 学号', 'student_name class_id major_id 学生姓名'],
+  ['教师', 'teacher_no 教师工号', 'teacher_name 教师姓名'],
+  ['课程', 'course_name 课程名称', 'credit credits course_code 学分'],
+  ['成绩', 'course_id exam_id 课程编号', 'score grade 分数 成绩', 'student_id 学号'],
+  ['医生', 'doctor_name 医生姓名', 'doctor_no specialty 科室编号'],
+  ['患者', 'patient_no patient_number 病历号', 'patient_name 患者姓名'],
+  ['处方', 'prescription_no 处方号', 'doctor_id 医生编号'],
+  ['图书', 'isbn', 'title book_name 书名'],
+  ['借阅', 'book_id copy_id 图书编号', 'borrowed_at borrow_date due_date 借阅日期'],
+  ['员工', 'employee_no emp_no 工号', 'employee_name dept_id department_id 员工姓名'],
+  ['消息', 'sender_id 发件人', 'recipient_id receiver_id 收件人', 'content body 消息内容'],
+].map(([concept, ...groups]) => ({ concept, groups: groups.map(group => group.split(' ')) }))
+
+function fieldConcept(table: SemanticTable) {
+  if (!table.columns?.length) return
+  const names = new Set(table.columns.map(c => sqlNameParts(c.name).join('_')))
+  const matches = fieldClues.filter(rule => rule.groups.every(group => group.some(name => names.has(name))))
+  return matches.length === 1 ? matches[0].concept : undefined
+}
+
+function tableConcept(table: SemanticTable) {
+  const title = table.comment?.split(/[（(,，;；]/, 1)[0]
+  return (isUsableComment(title) ? noun(title) : undefined) ?? noun(table.qualifiedName ?? table.name) ??
+    (isUsableComment(table.lineComment) ? noun(table.lineComment) : undefined) ?? fieldConcept(table)
+}
+
+function fieldStem(name: string) {
+  const plain = name.replace(/[`"[\]]/g, '').trim()
+    .replace(/([\u4e00-\u9fa5])(?:编号|编码|工号|账号|标识|id|uuid)$/i, '$1')
+  const words = sqlNameParts(plain)
+  if (/^(?:id|uuid|uid|no|num|code|编号|编码)$/.test(words.at(-1) ?? '')) words.pop()
+  const stem = words.join('_').replace(/^(?:最后|最近|last_)/, '')
+  if (stem.endsWith('id') && roles.has(stem.slice(0, -2))) return stem.slice(0, -2)
+  return stem
+}
+
+function explicitVerb(comment?: string): string | undefined {
+  if (!comment) return
+  const text = comment.trim()
+  const named = /^(?:关系|联系|关系名|联系名)\s*[:：=]\s*([\u4e00-\u9fa5]{1,6})$/.exec(text)
+  return named?.[1] ?? (verbs.has(text) ? text : undefined)
+}
+
+function roleVerb(stem: string, parent: string | undefined, child: string | undefined, self: boolean) {
+  if (!stem) return
+  if (/^(?:parent|pid|parent_.+|父级.*|上级.*)$/.test(stem) && self) {
+    if (parent === '员工') return '管理'
+    if (parent === '部门' || parent === '组织') return '下设'
+    return '包含'
+  }
+  if (parent === '地址') {
+    if (/^(?:billing|invoice|开票|账单)/.test(stem)) return '用于开票'
+    if (/^(?:shipping|delivery|收货|配送)/.test(stem)) return '用于收货'
+  }
+  const direction = /^(from|to|source|target|destination|departure|arrival|转出|转入|调出|调入|出发|到达)(?:_|$|[\u4e00-\u9fa5])/.exec(stem)?.[1]
+  if (direction) {
+    const outgoing = ['from', 'source', 'departure', '转出', '调出', '出发'].includes(direction)
+    if ((child === '转账' || child === '交易') && (parent === '账户' || parent === '银行卡')) return outgoing ? '转出' : '转入'
+    if ((child === '消息' || child === '留言') && (!parent || people.has(parent))) return outgoing ? '发送' : '接收'
+    if (parent === '仓库' && (child === '调拨' || child === '转账')) return outgoing ? '调出' : '调入'
+    if (parent === '机场' && child === '航班') return outgoing ? '始发' : '到达'
+  }
+  // publisher_id referencing a publishing house is not a person posting a message.
+  if (parent && !people.has(parent)) return
+  const role = stem.replace(/(?:_(?:user|employee|staff|admin|account|member|person|customer)|_?(?:用户|员工|人员))$/, '')
+  const context = child && ROLE_CONTEXT[child]
+  if (context && Object.hasOwn(context, role)) return context[role]
+  return roles.get(stem) ?? roles.get(role)
+}
+
+function pairVerb(parent?: string, child?: string): string | undefined {
+  if (!parent || !child || parent === child) return
+  const direct = RELATIONS[parent]?.[child]
+  if (direct) return direct
+  if (people.has(parent)) {
+    if (child === '档案' || child === '地址') return '拥有'
+    if (child === '评论' || child === '回复') return '发表'
+    if (child === '收藏') return '创建'
+    if (child === '报名') return '提交'
+  }
+  if (child === '附件' && !people.has(parent)) return '包含'
+}
+
+/** SQL direction is always referenced table → referencing table. Never derive an edge from a verb. */
+function nameForeignKey(column: string, parent: string | undefined, comment: string | undefined, child: string | undefined, self: boolean) {
+  const stem = column.includes(',') ? '' : fieldStem(column)
+  const hint = comment && !/废弃|停用|弃用|已删除|deprecated/i.test(comment)
+    ? fieldStem(comment.split(/[（(,，;；]/, 1)[0]) : ''
+  return explicitVerb(comment) ?? roleVerb(stem, parent, child, self) ?? roleVerb(hint, parent, child, self) ??
+    pairVerb(parent ?? noun(stem) ?? noun(hint), child) ?? '关联'
 }
 
 export function resolveRelationLabel(column: string, refTable?: string, columnComment?: string, childTable?: string): string {
-  const parent = concept(refTable ?? ''), child = concept(childTable ?? '')
-  if (!column.includes(',')) {
-    const roles = fieldRoles(column)
-    for (const role of roles) {
-      // "from" and "to" alone do not imply messaging (e.g. from_currency_id).
-      if ((role === 'from' || role === 'to') && !['留言', '消息', '转账'].includes(child)) continue
-      if (Object.hasOwn(FK_VERBS, role)) return FK_VERBS[role]
-    }
+  return nameForeignKey(column, noun(refTable), columnComment, noun(childTable), !!refTable && refTable === childTable)
+}
+
+// Build the context once per parsed schema, not once per incoming foreign key.
+export function createRelationNamer(tables: SemanticTable[]) {
+  const named = new Map(tables.map(table => [table.name, tableConcept(table)]))
+  return {
+    foreignKey(column: string, parent: string, comment: string | undefined, child: string) {
+      return nameForeignKey(column, named.get(parent), comment, named.get(child), parent === child)
+    },
+    junction(table: SemanticTable, left: string, right: string) {
+      const a = named.get(left), b = named.get(right)
+      const action = explicitVerb(table.comment) ?? noun(table.comment, bridgeVerbs) ?? noun(table.name, bridgeVerbs)
+      const forward = pairVerb(a, b), reverse = pairVerb(b, a)
+      // In Chen notation give the actor the first position even when its FK was declared last.
+      const swap = (a === '课程' && b === '学生') || (!forward && !!reverse) ||
+        (!!action && !!b && people.has(b) && !!a && !people.has(a))
+      return {
+        label: action ?? (swap ? reverse : forward) ?? '关联',
+        sourceTable: swap ? right : left,
+        targetTable: swap ? left : right,
+      }
+    },
   }
-  if (Object.hasOwn(RELATIONS, parent) && Object.hasOwn(RELATIONS[parent], child)) return RELATIONS[parent][child]
-  return isUsableComment(columnComment) ? columnComment.trim() : '关联'
 }
 
 /** Roles are vocabulary, independent of layout; unknown self references retain their field name. */
 export function resolveSelfReferenceRoles(column: string): [string, string] {
-  const [role] = fieldRoles(column)
-  if (['manager', 'supervisor', 'leader', '上级'].includes(role)) return ['上级', '下属']
-  if (['parent', 'pid', '父级'].includes(role)) return ['父级', '子级']
+  const stem = fieldStem(column)
+  if (/^(?:manager|supervisor|leader|上级员工|上级主管|上级)$/.test(stem)) return ['上级', '下属']
+  if (/^(?:parent|pid|parent_.+|父级.*|上级.*)$/.test(stem)) return ['父级', '子级']
   return [column, '引用方']
 }

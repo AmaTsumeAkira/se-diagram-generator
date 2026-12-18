@@ -318,6 +318,7 @@ def check_sql_review(browser):
     offers.wait_for()
     options = offers.get_by_role('checkbox')
     assert options.count() == 3 and all(not item.is_checked() for item in options.all())
+    assert '下单' in offers.inner_text()
     assert not saved(p)['er']['edges']
     options.first.check()
     click(p, '添加已选关系（1）')
@@ -332,6 +333,7 @@ def check_sql_review(browser):
     p.reload()
     tab(p, '总体ER图')
     p.locator('.canvas-content svg polygon').nth(2).wait_for(timeout=32000)
+    assert '下单' in p.locator('.canvas-content svg text').all_text_contents()
     editor.fill(sql + 'ALTER TABLE orders ADD FOREIGN KEY(user_id) REFERENCES users(missing);')
     click(p, '生成 ER 图')
     p.locator('.er-message.er-warning').filter(has_text='users.missing').wait_for()
@@ -344,6 +346,21 @@ def check_sql_review(browser):
     label.wait_for(timeout=32000)
     fits = label.evaluate('(el) => el.getComputedTextLength() < el.previousElementSibling.getBBox().width')
     check('SQL-review', fits, 'approval, undo, invalid references, stale proposals and long labels')
+    editor.fill('CREATE TABLE courses(id INT PRIMARY KEY); CREATE TABLE students(id INT PRIMARY KEY);'
+                'CREATE TABLE student_courses(course_id INT REFERENCES courses(id),'
+                'student_id INT REFERENCES students(id), PRIMARY KEY(course_id, student_id));')
+    click(p, '生成 ER 图')
+    enrollment = p.locator('.canvas-content svg text').filter(has_text=re.compile('^选修$'))
+    enrollment.wait_for(timeout=32000)
+    state = saved(p)['er']
+    assert len([n for n in state['nodes'] if n['type'] == 'erEntity']) == 3
+    click(p, '合并 M:N: 开')
+    p.locator('.canvas-content svg polygon').nth(1).wait_for(timeout=32000)
+    assert {'学生课程', '提交', '对应'} <= set(p.locator('.canvas-content svg text').all_text_contents())
+    click(p, '合并 M:N: 关')
+    enrollment.wait_for(timeout=32000)
+    assert p.locator('.canvas-content svg polygon').count() == 1
+    check('SQL-naming', saved(p)['er'] == state, 'semantic M:N label, both physical FKs preserved')
     p.set_viewport_size({'width': 390, 'height': 844})
     click(p, '编辑图表')
     editor.fill(sql)

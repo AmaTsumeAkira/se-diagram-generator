@@ -1,5 +1,5 @@
 import type { SqlColumn, SqlForeignKey, SqlParseResult, SqlTable } from './sqlParser'
-import { resolveRelationLabel, singular, sqlNameParts, TABLE_WORDS } from './sqlNaming'
+import { createRelationNamer, singular, sqlNameParts, TABLE_WORDS } from './sqlNaming'
 
 /** Suggestions are never part of parseSql. Only explicitly accepted IDs may change the model. */
 export interface InferredRelationship {
@@ -105,6 +105,7 @@ function singleUnique(table: SqlTable, column: SqlColumn) {
 export function inferRelationships(parsed: SqlParseResult): InferredRelationship[] {
   if (parsed.errors.length) return []
   const lookup = targetLookup(parsed.tables)
+  const namer = createRelationNamer(parsed.tables)
   const result: InferredRelationship[] = []
   for (const child of parsed.tables) {
     // Even an unresolved FK or a member of a composite FK has an explicit intent.
@@ -127,7 +128,7 @@ export function inferRelationships(parsed: SqlParseResult): InferredRelationship
         childTable: child.name, column: column.name, parentTable: parent.name, refColumn: pk.name,
         confidence: evidence === 'name' ? 'high' : 'medium', reason, reasonEn,
         cardinality: singleUnique(child, column) ? '1:1' : '1:N',
-        label: resolveRelationLabel(column.name, parent.name, column.comment, child.name),
+        label: namer.foreignKey(column.name, parent.name, column.comment, child.name),
       })
     }
   }

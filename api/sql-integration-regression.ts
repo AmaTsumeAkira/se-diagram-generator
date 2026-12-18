@@ -30,6 +30,7 @@ try {
   assert.equal(inspect.status, 200)
   const preview = await inspect.json()
   assert.equal(preview.suggestions.length, 3)
+  assert.deepEqual(preview.suggestions.map((s: { label: string }) => s.label), ['下单', '包含', '列入'])
   assert.deepEqual(preview.relationships, [])
   const ids = preview.suggestions.map((s: { id: string }) => s.id)
   const raw = { sql, format: 'json', layout: false }
@@ -39,7 +40,9 @@ try {
   assert.equal(partial.er.edges.length, 2, 'deduplicate approved links')
   const result = await post({ sql, format: 'svg', acceptedRelationships: ids })
   assert.equal(result.status, 200)
-  assert.equal((await result.text()).match(/<polygon /g)?.length, 3)
+  const svg = await result.text()
+  assert.equal(svg.match(/<polygon /g)?.length, 3)
+  for (const { label } of preview.suggestions) assert.ok(svg.includes(label), label)
   assert.equal((await post({ ...raw, sql: sql.replace('user_id', 'other_id'), acceptedRelationships: ids })).status, 400)
   assert.equal((await post({ ...raw, acceptedRelationships: true })).status, 400)
   assert.equal((await post({ sql: '' }, 'er/inspect')).status, 400)
