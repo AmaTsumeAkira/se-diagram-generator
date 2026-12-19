@@ -4,7 +4,7 @@ import { EditorDraftContext } from '../hooks/useEditorDraft'
 import type { DiagramConfig, DiagramType } from '../types/diagram'
 import { configToUseCaseState } from '../utils/useCaseEditor'
 import { configToTreeState, configToEntityState } from '../utils/hierarchyEditor'
-import { configToSequenceState, configToClassState, configToActivityState, configToDeploymentState, configToFlowState } from '../utils/umlEditor'
+import { configToSequenceState, configToClassState, configToActivityState, configToDeploymentState } from '../utils/umlEditor'
 import { restoreERForm } from '../utils/erEditor'
 import { parseEditorDiagram } from '../utils/editorInput'
 import type { EditorScope } from '../workspace/drafts'
@@ -20,7 +20,7 @@ function formValues(type: DiagramType, config: DiagramConfig, fields?: Record<st
     case 'usecase': return { useCase: configToUseCaseState(config) }
     case 'structure': return { tree: configToTreeState(config) }
     case 'entity': return { entity: configToEntityState(config) }
-    case 'flowchart': return { flow: configToFlowState(config) }
+    case 'flowchart': return {}
     case 'class': return { classState: configToClassState(config) }
     case 'activity': return { activity: configToActivityState(config) }
     case 'deployment': return { deployment: configToDeploymentState(config) }

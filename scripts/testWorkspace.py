@@ -21,7 +21,7 @@ ROLE_TYPE = 'usecase'
 FIELDS = {
     ROLE_TYPE: ROLE,
     'structure': '#editor input[type=number]',
-    'flowchart': '#editor input[placeholder="步骤名称"]',
+    'flowchart': '.react-flow__node[data-id="login_input"]',
     'entity': '#editor input[aria-label="实体"]',
     'er': '#editor .er-name input',
     'activity': '#editor input[placeholder="条件"]',
@@ -73,7 +73,7 @@ def button(root, name):
 def tab(page, key):
     page.locator('#diagram-' + key).click()
     expect(page.locator('.editor-panel')).to_have_attribute('data-diagram', key)
-    page.locator('[data-testid=flow-steps-editor]' if key == 'flowchart' else '.editor-apply').wait_for()
+    page.locator('[data-testid=flow-palette]' if key == 'flowchart' else '.editor-apply').wait_for()
 
 
 def menu(page, name):
@@ -111,6 +111,51 @@ def full_project(page):
     return result
 
 
+def flow_canvas(ctx):
+    page = start(ctx)
+    tab(page, 'flowchart')
+    nodes = page.locator('.flow-board .react-flow__node')
+    edges = page.locator('.flow-board .react-flow__edge')
+    expect(nodes).to_have_count(6)
+    expect(edges).to_have_count(6)
+    expect(page.locator('.flow-symbols button')).to_have_count(8)
+
+    def center(locator):
+        box = locator.bounding_box()
+        return box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+
+    def drag(item, x, y):
+        page.mouse.move(*center(item))
+        page.mouse.down()
+        page.mouse.move(x, y, steps=8)
+        page.mouse.up()
+
+    # A short connector must make room for the inserted symbol at the drop point.
+    line = page.locator('.react-flow__edge[data-id="login_e2"] .flow-edge')
+    x, y = center(line)
+    drag(page.locator('.flow-symbols [data-symbol=document]'), x, y)
+    doc = page.locator('.flow-document')
+    expect(nodes).to_have_count(7)
+    expect(edges).to_have_count(7)
+    assert all(abs(a - b) < 3 for a, b in zip(center(doc), (x, y)))
+    drag(doc, x - 150, y)
+    assert abs(center(doc)[0] - x + 150) < 3
+    button(page, '撤销').click()
+    assert abs(center(doc)[0] - x) < 3
+    button(page, '重做').click()
+    page.locator('[data-id="login_e4"] .flow-edge-label').dblclick()
+    page.locator('.flow-edit').fill('验证失败')
+    page.locator('.flow-edit').press('Enter')
+    wait_saved(page, '验证失败')
+    page.reload()
+    expect(doc).to_be_visible()
+    expect(edges).to_have_count(7)
+    expect(page.locator('[data-id="login_e4"] .flow-edge-label')).to_have_text('验证失败')
+    button(page, '导出图片').click()
+    svg = download(page, '下载全图 SVG').decode()
+    assert 'flow-document' in svg and '验证失败' in svg and 'flow-port' not in svg
+
+
 def drafts_and_export(ctx):
     page = start(ctx)
     status = page.locator('.draft-state')
@@ -121,7 +166,11 @@ def drafts_and_export(ctx):
     for key in TABS:
         tab(page, key)
         expect(status).to_have_count(0)
-        if key in FIELDS:
+        if key == 'flowchart':
+            page.locator(FIELDS[key]).dblclick()
+            page.locator('.flow-edit').fill(markers[key])
+            page.locator('.flow-edit').press('Enter')
+        elif key in FIELDS:
             item = page.locator(FIELDS[key]).first
             item.fill(markers[key])
             item.blur()
@@ -137,7 +186,9 @@ def drafts_and_export(ctx):
     for key in reversed(TABS):
         tab(page, key)
         expect(status).to_have_count(0 if key == 'flowchart' else 1)
-        if key in FIELDS:
+        if key == 'flowchart':
+            expect(page.locator(FIELDS[key])).to_contain_text(markers[key])
+        elif key in FIELDS:
             expect(page.locator(FIELDS[key]).first).to_have_value(markers[key])
         else:
             expect(page.locator('#editor .uml-node')).to_have_count(counts[key])
@@ -188,7 +239,9 @@ def drafts_and_export(ctx):
     for key in TABS:
         tab(page, key)
         expect(status).to_have_count(0)
-        if key in FIELDS:
+        if key == 'flowchart':
+            expect(page.locator(FIELDS[key])).to_contain_text(markers[key])
+        elif key in FIELDS:
             expect(page.locator(FIELDS[key]).first).to_have_value(markers[key])
         else:
             expect(page.locator('#editor .uml-node')).to_have_count(counts[key])
@@ -852,7 +905,7 @@ if __name__ == '__main__':
         for engine in args.browsers:
             browser = getattr(playwright, engine).launch()
             try:
-                for case in [legacy_migration, drafts_and_export, projects, simultaneous_edits, storage,
+                for case in [legacy_migration, drafts_and_export, flow_canvas, projects, simultaneous_edits, storage,
                              interrupted, no_storage, delayed_import, review_names, review_class_relations, split_download, bundle]:
                     ctx, errors = context(browser, dist)
                     try:

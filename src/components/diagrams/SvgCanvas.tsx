@@ -18,8 +18,6 @@ const WHEEL_K = 0.002
 interface View { x: number; y: number; zoom: number }
 interface Props {
   svg: string
-  selectedNodeId?: string | null
-  onNodeSelect?: (id: string) => void
   viewKey?: string
   onItemMove?: (move: AttributeMove | null, commit: boolean) => void
 }
@@ -37,25 +35,11 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  * 初始视图 = 自适应（`fitView` 语义：整张图放进视口，最多放大到 3×）；
  * 用户一旦拖动/缩放即切到自己的视图，点「适应画布」回到自适应，点百分比恢复 100%。
  */
-export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect, viewKey = svg, onItemMove }: Props) {
+export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
   const markup = useMemo(() => ({ __html: svg }), [svg])
   const { w: svgW, h: svgH, x, y } = useMemo(() => svgSize(svg), [svg])
 
   const wrapRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    wrapRef.current?.querySelectorAll<SVGElement>('.flow-shape').forEach((shape) => {
-      const selected = shape.dataset.nodeId === selectedNodeId
-      shape.setAttribute('stroke', selected ? '#4f46e5' : '#000')
-      shape.setAttribute('stroke-width', selected ? '2.5' : '1.5')
-      if (onNodeSelect) {
-        shape.setAttribute('tabindex', '0')
-        shape.setAttribute('role', 'button')
-        const label = [...(wrapRef.current?.querySelectorAll<SVGElement>('.flow-node-label') || [])].filter((item) => item.dataset.nodeId === shape.dataset.nodeId).map((item) => item.textContent).join(' ')
-        shape.setAttribute('aria-label', label)
-        shape.style.cursor = 'pointer'
-      }
-    })
-  }, [svg, selectedNodeId, onNodeSelect])
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [userView, setUserView] = useState<View | null>(null)
 
@@ -166,8 +150,6 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect, viewKey =
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
-    const nodeId = (e.target as Element).closest('[data-node-id]')?.getAttribute('data-node-id')
-    if (nodeId && onNodeSelect) { onNodeSelect(nodeId); return }
     const handle = onItemMove && (e.target as Element).closest<SVGElement>('[data-er-id]')
     const item = handle && { id: handle.dataset.erId!,
       field: handle.dataset.erField === undefined ? undefined : Number(handle.dataset.erField) }
@@ -245,8 +227,6 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect, viewKey =
             event.stopPropagation()
             cancelMove()
           }
-          const id = (event.target as Element).getAttribute('data-node-id')
-          if (id && onNodeSelect && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onNodeSelect(id) }
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

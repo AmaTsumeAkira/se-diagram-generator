@@ -2,6 +2,8 @@ import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
 import { safeLabel, fontSize, fontFamily, textWidth } from './diagramGeometry'
 import { esc, markerDef, wrapSvg } from './svgCommon'
+import { edgeMidpoint, routeFlow } from './flowRouting'
+import { flowSymbol, flowSide, symbolOutline, type FlowSymbol, type FlowPoint } from './flowShapes'
 
 type DNode = Node<DiagramNodeData>
 
@@ -35,7 +37,8 @@ interface FlowSize {
   lines: string[]
 }
 
-interface FlowBox {
+export interface FlowBox {
+  symbol: FlowSymbol
   node: DNode
   kind: FlowKind
   x: number
@@ -47,6 +50,19 @@ interface FlowBox {
   lines: string[]
   fs: number
   font: string
+}
+
+export interface FlowPath {
+  edge: Edge
+  cls: string
+  points: FlowPoint[]
+  caption?: { text: string; x: number; y: number; anchor: 'start' | 'middle' | 'end' }
+}
+
+export interface FlowScene {
+  placed: Map<string, FlowBox>
+  paths: FlowPath[]
+  bounds: { x: number; y: number; width: number; height: number }
 }
 
 interface FlowLayout {
@@ -105,6 +121,32 @@ function flowSize(kind: FlowKind, label: string, fs: number): FlowSize {
   const lines = flowLines(label, fs, 240)
   const tw = Math.max(...lines.map((l) => textWidth(l, fs)))
   return { w: Math.max(120, Math.ceil(tw) + 32), h: Math.max(44, Math.ceil(lines.length * lh + 14)), lines }
+}
+
+export function nodeSize(node: DNode): FlowSize {
+  const label = safeLabel(node.data)
+  const fs = fontSize(node.data)
+  const size = flowSize(flowKind(node.type), label, fs)
+  const symbol = flowSymbol(node)
+  const requested = (dimension?: number) => typeof dimension === 'number' && Number.isFinite(dimension) ? Math.min(dimension, 4096) : 0
+  if (symbol === 'connector') {
+    const lines = flowLines(label, fs, 82)
+    const diameter = Math.max(42, requested(node.data.nodeW), requested(node.data.nodeH),
+      Math.ceil(Math.hypot(Math.max(...lines.map(l => textWidth(l, fs))), lines.length * fs * 1.3)) + 9)
+    return { w: diameter, h: diameter, lines }
+  }
+  if (symbol === 'inputOutput' || symbol === 'subprocess') size.w = Math.ceil(size.w * 1.22)
+  if (symbol === 'document') size.h = Math.ceil(size.h / .72)
+  return { ...size, w: Math.max(size.w, requested(node.data.nodeW)), h: Math.max(size.h, requested(node.data.nodeH)) }
+}
+
+function boxAt(node: DNode, size: FlowSize, cx: number, cy: number): FlowBox {
+  return { node, kind: flowKind(node.type), symbol: flowSymbol(node), ...size,
+    x: cx - size.w / 2, y: cy - size.h / 2, cx, cy, fs: fontSize(node.data), font: fontFamily(node.data) }
+}
+
+export function positioned(n: DNode) {
+  return Number.isFinite(n.data.x) && Number.isFinite(n.data.y)
 }
 
 /**
@@ -267,7 +309,7 @@ function flowLayout(nodes: DNode[], edges: Edge[], activity = false): FlowLayout
         ? { w: 28, h: 28, lines: [] }
         : activity && (n.type === 'fork' || n.type === 'join')
           ? { w: 120, h: 10, lines: [] }
-          : flowSize(flowKind(n.type), safeLabel(n.data), fontSize(n.data) || 14)
+          : activity ? flowSize(flowKind(n.type), safeLabel(n.data), fontSize(n.data)) : nodeSize(n)
       sizes.set(id, s)
     }
     return s
@@ -321,11 +363,7 @@ function flowLayout(nodes: DNode[], edges: Edge[], activity = false): FlowLayout
     const r = rank.get(id) || 0
     const y = (rowY.get(r) || 0) + (((rowH.get(r) || s.h) - s.h) / 2)
     const x = slot(r, s.w, prefAxis, dir)
-    placed.set(id, {
-      node: n, kind: flowKind(n.type),
-      x, y, w: s.w, h: s.h, cx: x + s.w / 2, cy: y + s.h / 2,
-      lines: s.lines, fs: fontSize(n.data) || 14, font: fontFamily(n.data),
-    })
+    placed.set(id, boxAt(n, s, x + s.w / 2, y + s.h / 2))
     const kids = tree.get(id) || []
     kids.forEach((k, i) => {
       if (placed.has(k)) return
@@ -364,12 +402,21 @@ export function flowchartSvg(nodes: DNode[], edges: Edge[]): string {
   return renderFlowSvg(nodes, edges)
 }
 
-function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string {
-  const valid = (nodes || []).filter((n) => n && n.id)
-  if (!valid.length) return wrapSvg(markerDef('arrow'), 0, 0, 400, 300)
-
+export function flowScene(nodes: DNode[], edges: Edge[], activity = false): FlowScene {
+  const valid = (nodes || []).filter(n => n && n.id)
+  const paths: FlowPath[] = []
+  if (!valid.length) return { placed: new Map(), paths, bounds: { x: 0, y: 0, width: 400, height: 300 } }
   const edgeList = edges || []
-  const { placed, tree, rank, back, rowBottom, rowTop } = flowLayout(valid, edgeList, activity)
+  const manual = !activity && (valid.some(positioned) || valid.some(n => flowSymbol(n) !== flowKind(n.type)) ||
+    edgeList.some(e => flowSide(e.data?.sourceSide) || flowSide(e.data?.targetSide)))
+  // A fully positioned page can skip graph layout even during a live drag.
+  const layout: FlowLayout = manual && valid.every(positioned)
+    ? { placed: new Map(), tree: new Map(), rank: new Map(), back: new Set(), rowBottom: new Map(), rowTop: new Map() }
+    : flowLayout(valid, edgeList, activity)
+  const { placed, tree, rank, back, rowBottom, rowTop } = layout
+  if (manual) for (const node of valid) {
+    if (positioned(node)) placed.set(node.id, boxAt(node, nodeSize(node), node.data.x!, node.data.y!))
+  }
   const boxes = [...placed.values()]
   const condOf = (e: Edge) =>
     ((e.data as Record<string, unknown> | undefined)?.label as string) || (e.label as string) || ''
@@ -423,14 +470,14 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
     return maxX + 30
   }
   /** 折线：去掉重复点后输出 path，并把所有顶点计入画布边界 */
-  const polyline = (cls: string, from: string, to: string, list: [number, number][]) => {
+  const polyline = (edge: Edge, cls: string, list: FlowPoint[]) => {
     const out: [number, number][] = []
     list.forEach((p) => {
       const last = out[out.length - 1]
       if (!last || Math.abs(last[0] - p[0]) > 0.01 || Math.abs(last[1] - p[1]) > 0.01) out.push(p)
     })
     out.forEach(([x, y]) => push(x, y))
-    return `<path class="${cls}" data-from="${esc(from)}" data-to="${esc(to)}" d="M ${out.map(([x, y]) => `${x} ${y}`).join(' L ')}" fill="none" stroke="#000" stroke-width="1.2" marker-end="url(#arrow)"/>`
+    paths.push({ edge, cls, points: out })
   }
   /** 条件文字放在线旁；若压到图形/其它标签，按候选位移挪开 */
   const placeCondLabel = (txt: string, px: number, py: number, anchor: string) => {
@@ -450,8 +497,9 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
     labelRects.push(rectOf(px, py, anchor, w))
     return { x: px, y: py }
   }
-  const condText = (txt: string, x: number, y: number, anchor: string) =>
-    `<text class="flow-edge-label" x="${x}" y="${y}" font-family="sans-serif" font-size="${FLOW_EDGE_FS}" fill="#555" text-anchor="${anchor}">${esc(activity ? `[${txt}]` : txt)}</text>`
+  const caption = (text: string, x: number, y: number, anchor: 'start' | 'middle' | 'end') => {
+    paths.at(-1)!.caption = { text, x, y, anchor }
+  }
 
   // 回边进入点：同一目标的多条回边在其轮廓上均匀分布，避免箭头重叠
   const totalByTarget = new Map<string, number>()
@@ -465,14 +513,25 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
   let laneR = 0
   let laneL = 0
 
-  let edgeSvg = ''
-  const labelSvg: string[] = []
+  const used = new Set<string>()
 
   edgeList.forEach((e, i) => {
     const s = placed.get(e.source)
     const t = placed.get(e.target)
     if (!s || !t) return
     const cond = condOf(e)
+    if (manual) {
+      const points = routeFlow(boxes, s, t, used, flowSide(e.data?.sourceSide), flowSide(e.data?.targetSide))
+      polyline(e, 'flow-edge', points)
+      if (cond) {
+        const [x, y] = edgeMidpoint(points)
+        const vertical = points.some(([ax, ay], i) => i && ax === x && points[i-1][0] === x && (ay + points[i-1][1]) / 2 === y)
+        const anchor = vertical ? 'start' : 'middle'
+        const pos = placeCondLabel(cond, x + (vertical ? 7 : 0), y + (vertical ? 3 : -6), anchor)
+        caption(cond, pos.x, pos.y, anchor)
+      }
+      return
+    }
 
     // —— 自环：绕图形右侧一圈，箭头落回轮廓（菱形按棱边取点，保证在轮廓上）——
     if (e.source === e.target) {
@@ -489,11 +548,10 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
       const xBot = contourX(d)
       const yTop = s.cy - d
       const yBot = s.cy + d
-      edgeSvg += `<path class="flow-edge flow-edge-self" data-from="${esc(e.source)}" data-to="${esc(e.target)}" d="M ${xTop} ${yTop} L ${laneX} ${yTop} L ${laneX} ${yBot} L ${xBot} ${yBot}" fill="none" stroke="#000" stroke-width="1.2" marker-end="url(#arrow)"/>`
-      push(xTop, yTop); push(laneX, yTop); push(laneX, yBot); push(xBot, yBot)
+      polyline(e, 'flow-edge flow-edge-self', [[xTop, yTop], [laneX, yTop], [laneX, yBot], [xBot, yBot]])
       if (cond) {
         const pos = placeCondLabel(cond, laneX + 6, s.cy - 6, 'start')
-        labelSvg.push(condText(cond, pos.x, pos.y, 'start'))
+        caption(cond, pos.x, pos.y, 'start')
       }
       return
     }
@@ -504,10 +562,10 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
       const right = t.cx > s.cx
       const ex = right ? s.x + s.w : s.x
       const tx = right ? t.x : t.x + t.w
-      edgeSvg += polyline('flow-edge flow-edge-branch', e.source, e.target, [[ex, s.cy], [tx, t.cy]])
+      polyline(e, 'flow-edge flow-edge-branch', [[ex, s.cy], [tx, t.cy]])
       if (cond) {
         const pos = placeCondLabel(cond, (ex + tx) / 2, s.cy - 6, 'middle')
-        labelSvg.push(condText(cond, pos.x, pos.y, 'middle'))
+        caption(cond, pos.x, pos.y, 'middle')
       }
       return
     }
@@ -522,12 +580,12 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
           (s.cx > t.x + t.w || s.cx < t.x) &&
           corridorClear(s.cx, t.cy, s.y, [s, t]) &&
           segHits(s.cx, t.cy, targetX, [s, t]) === 0) {
-        edgeSvg += polyline('flow-edge flow-edge-back', e.source, e.target, [
+        polyline(e, 'flow-edge flow-edge-back', [
           [s.cx, s.y], [s.cx, t.cy], [targetX, t.cy],
         ])
         if (cond) {
           const pos = placeCondLabel(cond, s.cx + 6, (s.y + t.cy) / 2, 'start')
-          labelSvg.push(condText(cond, pos.x, pos.y, 'start'))
+          caption(cond, pos.x, pos.y, 'start')
         }
         return
       }
@@ -570,32 +628,24 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
       const entryY = entryClear
         ? entY
         : (rowTop.get(tgtRank) ?? t.y) - FLOW_VGAP / 2
-      const d: string[] = [`M ${pick.ex} ${ey}`]
       const line: [number, number][] = [[pick.ex, ey]]
       if (!exitClear) {
-        d.push(`L ${pick.ex} ${exitY}`)
         line.push([pick.ex, exitY])
       }
-      d.push(`L ${pick.lane} ${exitY}`)
       line.push([pick.lane, exitY])
-      d.push(`L ${pick.lane} ${entryY}`)
       line.push([pick.lane, entryY])
       if (entryClear) {
-        d.push(`L ${pick.enx} ${entryY}`)
         line.push([pick.enx, entryY])
       } else {
         // 从目标正上方的空白带下落到顶边（落在轮廓上，且避开正向入边）
         const tx2 = t.cx + pick.side * Math.min(16, t.w / 4)
-        d.push(`L ${tx2} ${entryY}`)
         line.push([tx2, entryY])
-        d.push(`L ${tx2} ${t.y}`)
         line.push([tx2, t.y])
       }
-      edgeSvg += `<path class="flow-edge flow-edge-back" data-from="${esc(e.source)}" data-to="${esc(e.target)}" d="${d.join(' ')}" fill="none" stroke="#000" stroke-width="1.2" marker-end="url(#arrow)"/>`
-      line.forEach(([x, y]) => push(x, y))
+      polyline(e, 'flow-edge flow-edge-back', line)
       if (cond) {
         const pos = placeCondLabel(cond, (pick.ex + pick.lane) / 2, ey - 6, 'middle')
-        labelSvg.push(condText(cond, pos.x, pos.y, 'middle'))
+        caption(cond, pos.x, pos.y, 'middle')
       }
       return
     }
@@ -611,11 +661,10 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
     // —— 主干：垂直向下（若中间层有图形挡路，则改走空白带 + 竖直通道）——
     if (Math.abs(t.cx - s.cx) < 0.6 && corridorClear(s.cx, s.y + s.h, t.y, [s, t])) {
       const y1 = s.y + s.h
-      edgeSvg += `<path class="flow-edge" data-from="${esc(e.source)}" data-to="${esc(e.target)}" d="M ${s.cx} ${y1} L ${t.cx} ${t.y}" fill="none" stroke="#000" stroke-width="1.2" marker-end="url(#arrow)"/>`
-      push(s.cx, y1); push(t.cx, t.y)
+      polyline(e, 'flow-edge', [[s.cx, y1], [t.cx, t.y]])
       if (cond) {
         const pos = placeCondLabel(cond, s.cx + 7, (y1 + t.y) / 2, 'start')
-        labelSvg.push(condText(cond, pos.x, pos.y, 'start'))
+        caption(cond, pos.x, pos.y, 'start')
       }
       return
     }
@@ -627,7 +676,7 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
         (s.cx < t.x - 12 || s.cx > t.x + t.w + 12) &&
         corridorClear(s.cx, s.y + s.h, t.cy, [s, t]) && !segHits(s.cx, t.cy, t.cx, [s, t])) {
       const entry = s.cx < t.cx ? t.x : t.x + t.w
-      edgeSvg += polyline('flow-edge flow-edge-merge', e.source, e.target, [
+      polyline(e, 'flow-edge flow-edge-merge', [
         [s.cx, s.y + s.h], [s.cx, t.cy], [entry, t.cy],
       ])
       return
@@ -644,69 +693,41 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
       // inter-row detour when another node actually obstructs that route.
       if (segHits(ex, ey, t.cx, [s, t]) === 0 &&
           corridorClear(t.cx, ey, t.y, [s, t])) {
-        edgeSvg += polyline('flow-edge flow-edge-branch', e.source, e.target, [
+        polyline(e, 'flow-edge flow-edge-branch', [
           [ex, ey], [t.cx, ey], [t.cx, t.y],
         ])
         if (cond) {
           const pos = placeCondLabel(cond, ex + dir * 16, ey - 6, dir > 0 ? 'start' : 'end')
-          labelSvg.push(condText(cond, pos.x, pos.y, dir > 0 ? 'start' : 'end'))
+          caption(cond, pos.x, pos.y, dir > 0 ? 'start' : 'end')
         }
         return
       }
       const stub = Math.min(24, Math.abs(t.cx - ex) / 2)
       const sx = ex + dir * stub
-      edgeSvg += polyline('flow-edge flow-edge-branch', e.source, e.target, [
+      polyline(e, 'flow-edge flow-edge-branch', [
         [ex, ey], [sx, ey], [sx, gapS], [corridor, gapS],
         [corridor, gapT], [t.cx, gapT], [t.cx, t.y],
       ])
       if (cond) {
         const pos = placeCondLabel(cond, ex + dir * (stub + 4), ey - 6, dir > 0 ? 'start' : 'end')
-        labelSvg.push(condText(cond, pos.x, pos.y, dir > 0 ? 'start' : 'end'))
+        caption(cond, pos.x, pos.y, dir > 0 ? 'start' : 'end')
       }
       return
     }
 
     // —— 汇合 / 跨层前向边：从底边出线，在空白带里拐弯，必要时绕开中间层的图形 ——
     const y1 = s.y + s.h
-    edgeSvg += polyline('flow-edge', e.source, e.target, [
+    polyline(e, 'flow-edge', [
       [s.cx, y1], [s.cx, gapS], [corridor, gapS],
       [corridor, gapT], [t.cx, gapT], [t.cx, t.y],
     ])
     if (cond) {
       const pos = placeCondLabel(cond, (s.cx + corridor) / 2, gapS - 6, 'middle')
-      labelSvg.push(condText(cond, pos.x, pos.y, 'middle'))
+      caption(cond, pos.x, pos.y, 'middle')
     }
   })
 
-  // —— 图形 + 框内文字（后画，盖住可能压线的笔画）——
-  const ordered = boxes.slice().sort((a, b) => a.y - b.y || a.x - b.x)
-  let shapeSvg = ''
-  let nodeTextSvg = ''
-  ordered.forEach((p) => {
-    const id = esc(String(p.node.id))
-    if (activity && (p.node.type === 'fork' || p.node.type === 'join')) {
-      shapeSvg += `<rect class="flow-shape activity-${p.node.type}" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="#000"/>`
-    } else if (p.kind === 'decision') {
-      shapeSvg += `<polygon class="flow-shape flow-decision" data-node-id="${id}" points="${p.cx},${p.y} ${p.x + p.w},${p.cy} ${p.cx},${p.y + p.h} ${p.x},${p.cy}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
-    } else if (activity && (p.kind === 'start' || p.kind === 'end')) {
-      shapeSvg += `<circle class="flow-shape activity-${p.kind}" data-node-id="${id}" cx="${p.cx}" cy="${p.cy}" r="14" fill="${p.kind === 'start' ? '#000' : '#fff'}" stroke="#000" stroke-width="1.5"/>`
-      if (p.kind === 'end') shapeSvg += `<circle cx="${p.cx}" cy="${p.cy}" r="9" fill="#000"/>`
-    } else if (p.kind === 'start' || p.kind === 'end') {
-      const r = p.h / 2
-      shapeSvg += `<rect class="flow-shape flow-${p.kind}" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${r}" ry="${r}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
-    } else {
-      shapeSvg += `<rect class="flow-shape flow-process" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${activity ? 10 : 0}" ry="${activity ? 10 : 0}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
-    }
-    const lh = p.fs * 1.3
-    const n = p.lines.length
-    p.lines.forEach((ln, li) => {
-      if (!ln) return
-      const ty = p.cy + (li - (n - 1) / 2) * lh + p.fs * 0.35
-      nodeTextSvg += `<text class="flow-node-label" data-node-id="${id}" x="${p.cx}" y="${ty}" font-family="${esc(p.font)}" font-size="${p.fs}" text-anchor="middle" fill="#000">${esc(ln)}</text>`
-    })
-    pts.push({ x: p.x, y: p.y, w: p.w, h: p.h })
-  })
-
+  for (const box of boxes) pts.push(box)
   let bx0 = Infinity
   let by0 = Infinity
   let bx1 = -Infinity
@@ -719,6 +740,51 @@ function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false): string 
   labelRects.forEach((p) => add(p.x, p.y, p.w, p.h))
 
   const pad = 40
-  const content = markerDef('arrow') + edgeSvg + shapeSvg + nodeTextSvg + labelSvg.join('')
-  return wrapSvg(content, bx0 - pad, by0 - pad, bx1 - bx0 + pad * 2, by1 - by0 + pad * 2)
+  return { placed, paths, bounds: { x: bx0 - pad, y: by0 - pad, width: bx1 - bx0 + pad * 2, height: by1 - by0 + pad * 2 } }
+}
+
+export function flowLine(points: FlowPoint[]) {
+  return 'M ' + points.map(([x, y]) => x + ' ' + y).join(' L ')
+}
+
+export function boxMarkup(p: FlowBox, activity = false) {
+  let shapeSvg = ''
+  let nodeTextSvg = ''
+  const id = esc(String(p.node.id))
+  if (activity && (p.node.type === 'fork' || p.node.type === 'join')) {
+    shapeSvg += `<rect class="flow-shape activity-${p.node.type}" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="#000"/>`
+  } else if (!activity && p.symbol === 'connector') {
+    shapeSvg += `<circle class="flow-shape flow-connector" data-node-id="${id}" cx="${p.cx}" cy="${p.cy}" r="${p.w / 2}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+  } else if (!activity && p.symbol !== p.kind) {
+    shapeSvg += `<path class="flow-shape flow-${p.symbol}" data-node-id="${id}" transform="translate(${p.x} ${p.y})" d="${symbolOutline(p.symbol, p.w, p.h)}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+  } else if (p.kind === 'decision') {
+    shapeSvg += `<polygon class="flow-shape flow-decision" data-node-id="${id}" points="${p.cx},${p.y} ${p.x + p.w},${p.cy} ${p.cx},${p.y + p.h} ${p.x},${p.cy}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+  } else if (activity && (p.kind === 'start' || p.kind === 'end')) {
+    shapeSvg += `<circle class="flow-shape activity-${p.kind}" data-node-id="${id}" cx="${p.cx}" cy="${p.cy}" r="14" fill="${p.kind === 'start' ? '#000' : '#fff'}" stroke="#000" stroke-width="1.5"/>`
+    if (p.kind === 'end') shapeSvg += `<circle cx="${p.cx}" cy="${p.cy}" r="9" fill="#000"/>`
+  } else if (p.kind === 'start' || p.kind === 'end') {
+    const r = p.h / 2
+    shapeSvg += `<rect class="flow-shape flow-${p.kind}" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${r}" ry="${r}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+  } else {
+    shapeSvg += `<rect class="flow-shape flow-process" data-node-id="${id}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${activity ? 10 : 0}" ry="${activity ? 10 : 0}" fill="#fff" stroke="#000" stroke-width="1.5"/>`
+  }
+  const lh = p.fs * 1.3
+  const n = p.lines.length
+  p.lines.forEach((ln, li) => {
+    if (!ln) return
+    const ty = p.cy - (p.symbol === 'document' ? p.h * .1 : 0) + (li - (n - 1) / 2) * lh + p.fs * 0.35
+    nodeTextSvg += `<text class="flow-node-label" data-node-id="${id}" x="${p.cx}" y="${ty}" font-family="${esc(p.font)}" font-size="${p.fs}" text-anchor="middle" fill="#000">${esc(ln)}</text>`
+  })
+  return shapeSvg + nodeTextSvg
+}
+
+function renderFlowSvg(nodes: DNode[], edges: Edge[], activity = false) {
+  const { paths, placed, bounds } = flowScene(nodes, edges, activity)
+  const edgeSvg = paths.map(({ edge, cls, points }) =>
+    `<path class="${cls}" data-from="${esc(edge.source)}" data-to="${esc(edge.target)}" d="${flowLine(points)}" fill="none" stroke="#000" stroke-width="1.2" marker-end="url(#arrow)"/>`
+  ).join('')
+  const labels = paths.map(({ caption: c }) => c ?
+    `<text class="flow-edge-label" x="${c.x}" y="${c.y}" font-family="sans-serif" font-size="${FLOW_EDGE_FS}" fill="#555" text-anchor="${c.anchor}">${esc(activity ? '[' + c.text + ']' : c.text)}</text>` : '').join('')
+  const shapes = [...placed.values()].sort((a, b) => a.y - b.y || a.x - b.x).map(box => boxMarkup(box, activity)).join('')
+  return wrapSvg(markerDef('arrow') + edgeSvg + shapes + labels, bounds.x, bounds.y, bounds.width, bounds.height)
 }

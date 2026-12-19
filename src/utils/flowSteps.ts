@@ -1,6 +1,6 @@
 export interface FlowState {
-  nodes: { id: string; label: string; nodeType: 'start' | 'end' | 'process' | 'decision' }[]
-  edges: { id: string; source: string; target: string; label?: string }[]
+  nodes: { id: string; label: string; nodeType: 'start' | 'end' | 'process' | 'decision'; data?: Record<string, unknown> }[]
+  edges: { id: string; source: string; target: string; label?: string; data?: Record<string, unknown> }[]
 }
 
 

@@ -2,6 +2,35 @@ import { parseMermaidActivity, splitMermaidEdgeLine } from '../src/utils/mermaid
 import assert from 'node:assert/strict'
 import { render, renderSvg } from './engine.ts'
 import { flowchartSampleJson } from '../src/data/mockData.ts'
+import { flowScene } from '../src/utils/flowSvg.ts'
+import { flowEdgeAt, flowNode, insertSymbol, linkFlow, arrangeFlow } from '../src/utils/flowEditing.ts'
+import { parseDiagram } from '../src/utils/configSerialize.ts'
+import { configToFlowState, flowchartToJson } from '../src/utils/umlEditor.ts'
+import { flowchartDrawio } from '../src/utils/drawioExport.ts'
+
+const placed = parseDiagram(JSON.stringify({
+  nodes: [{ id: 'd', type: 'decision', x: -30, y: 20 }, { id: 'a', type: 'process', x: -30, y: 120 }],
+  edges: [],
+}))
+const manual = linkFlow(placed, { source: 'd', target: 'a', sourceSide: 'bottom', targetSide: 'top' }, '是', '否')!
+const before = flowScene(manual.nodes, manual.edges)
+const at = { x: -30, y: 78 }
+const step = flowNode('inputOutput', '输入')
+step.data.nodeW = 210
+const split = insertSymbol(manual, before, step, at, '是', flowEdgeAt(before, at, 5))
+const restored = parseDiagram(flowchartToJson(configToFlowState(split)))
+const { placed: boxes, paths } = flowScene(restored.nodes, restored.edges)
+assert.equal(boxes.get(step.id)?.symbol, 'inputOutput')
+assert.equal(boxes.get(step.id)?.w, 210)
+assert.equal(boxes.get(step.id)?.cy, at.y)
+assert.equal(paths[0].caption?.text, '是')
+assert.equal(paths[0].edge.target, step.id)
+assert.equal(paths[1].edge.data?.targetSide, 'top')
+assert.ok(paths.every(p => p.points.length === 2 && p.points.every(point => point[0] === at.x)))
+assert.match(flowchartDrawio(restored.nodes, restored.edges), /shape=parallelogram/)
+assert.equal(arrangeFlow(restored).nodes[0].data.x, undefined)
+assert.equal(manual.nodes[0].data.y, 20)
+console.log('PASS manual connector insertion, branch label, shape size, saved position and draw.io symbol')
 
 // The longer rejection path must not steal the affirmative branch's main axis.
 const svg = await renderSvg({

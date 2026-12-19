@@ -135,7 +135,9 @@ def run(browser):
     for label in ['version_a', 'version_b']:
         p = page(ctx)
         tab(p, '程序流程图')
-        p.locator('section[data-step-id] input').first.fill(label)
+        p.locator('.react-flow__node[data-id="login_input"]').dblclick()
+        p.locator('.flow-edit').fill(label)
+        p.locator('.flow-edit').press('Enter')
         assert saved(p)['flowchart']['nodes'][1]['label'] == label
         if label == 'version_a':
             older = p

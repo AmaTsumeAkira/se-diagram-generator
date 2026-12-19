@@ -190,6 +190,7 @@ export function deploymentToJson(state: DeploymentState): string {
 export function configToFlowState(cfg: DiagramConfig): FlowState {
   const nodes = cfg.nodes.map((n) => ({
     id: n.id,
+    data: n.data,
     label: (n.data.label as string) || '',
     nodeType: (['start', 'end', 'process', 'decision'].includes(String(n.type))
       ? n.type
@@ -198,12 +199,12 @@ export function configToFlowState(cfg: DiagramConfig): FlowState {
   const ids = new Set(nodes.map((n) => n.id))
   const edges = cfg.edges
     .filter((e) => ids.has(String(e.source)) && ids.has(String(e.target)))
-    .map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      label: (e.data?.label as string) || (e.label as string) || undefined,
-    }))
+    .map((e) => {
+      const data = { ...e.data }
+      const label = (data.label as string) || (e.label as string) || undefined
+      delete data.label
+      return { id: e.id, source: e.source, target: e.target, label, data }
+    })
   return { nodes, edges }
 }
 
@@ -212,11 +213,12 @@ export function configToFlowState(cfg: DiagramConfig): FlowState {
  * 边的条件文字（是/否…）写**顶层 label**，渲染器按 `e.data?.label || e.label` 读取。
  */
 export function flowchartToJson(state: FlowState): string {
-  const nodes = (state.nodes || []).map((n) => ({ id: n.id, type: n.nodeType, label: n.label }))
+  const nodes = (state.nodes || []).map((n) => ({ ...n.data, id: n.id, type: n.nodeType, label: n.label }))
   const edges = (state.edges || []).map((e) => ({
     id: e.id,
     source: e.source,
     target: e.target,
+    data: e.data,
     label: e.label || '',
   }))
   return JSON.stringify({ nodes, edges }, null, 2)

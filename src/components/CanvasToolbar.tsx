@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next'
-import { Grid2X2, Expand, Shrink, PanelLeftOpen, SlidersHorizontal } from 'lucide-react'
+import { Grid2X2, Expand, Shrink, PanelLeftOpen, Shapes, SlidersHorizontal } from 'lucide-react'
 import type { ERNotation } from '../types/diagram'
 
 interface Props {
   notation?: ERNotation
+  flowchart?: boolean
   onNotation: (notation: ERNotation) => void
   mobile: boolean
   showEditor: boolean
@@ -20,15 +21,15 @@ const notations = [
 ] as const
 
 export default function CanvasToolbar({
-  notation, onNotation, mobile, showEditor, onOpenEditor, grid, onGrid, focused, onFocus,
+  notation, flowchart, onNotation, mobile, showEditor, onOpenEditor, grid, onGrid, focused, onFocus,
 }: Props) {
   const { t } = useTranslation()
   const focusLabel = t(focused ? 'toolbar.exitFocus' : 'toolbar.focus')
   return <div className="canvas-tools">
     {!focused && !showEditor && (
       <button className="tool-group open-editor" onClick={onOpenEditor} aria-controls="editor">
-        {mobile ? <SlidersHorizontal size={16} /> : <PanelLeftOpen size={17} />}
-        {t('toolbar.openEditor')}
+        {flowchart ? <Shapes size={17} /> : mobile ? <SlidersHorizontal size={16} /> : <PanelLeftOpen size={17} />}
+        {t(flowchart ? 'flowSteps.open' : 'toolbar.openEditor')}
       </button>
     )}
     {notation && <div className="tool-group er-tabs" role="group" aria-label={t('editor.erNotation')}

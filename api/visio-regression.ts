@@ -105,6 +105,19 @@ assert.equal(cell(activity.get('Noden0'), 'FillForegnd'), '#000000')
 near(activity.x('Noden6'), activity.x('Noden6-dot'))
 near(activity.y('Noden6'), activity.y('Noden6-dot'))
 
+const manualFlow = await page({
+  type: 'flowchart',
+  nodes: [
+    { id: 'doc', type: 'process', flowShape: 'document', label: '回执', x: -140, y: 100 },
+    { id: 'sub', type: 'process', flowShape: 'subprocess', label: '归档', x: 140, y: 100 },
+  ],
+  edges: [{ source: 'doc', target: 'sub', data: { sourceSide: 'right', targetSide: 'left' } }],
+})
+near(manualFlow.y('Nodedoc'), manualFlow.y('Nodesub'))
+assert.ok(manualFlow.x('Nodedoc') < manualFlow.x('Nodesub'))
+assert.ok((manualFlow.get('Nodedoc').match(/T="RelLineTo"/g)?.length ?? 0) > 10)
+assert.equal(manualFlow.get('Nodesub').match(/T="RelMoveTo"/g)?.length, 3)
+
 const flow = await page({
   type: 'flowchart',
   nodes: [

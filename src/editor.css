@@ -155,12 +155,6 @@
 .node-card .item-row:focus-within { outline: none; border-color: #aeabff; box-shadow: 0 0 0 2px #4f46e510; }
 .item-row .row-delete { color: #929db3; }
 .node-card .item-row input.border { height: 26px; padding: 0 5px; }
-.editor-scroll [data-step-id].ring-1 { border-color: var(--accent); --tw-ring-color: #817bfb; }
-.editor-scroll [data-step-id].ring-1 > div:first-child > span:first-child { background: var(--accent-soft); color: var(--accent); }
-.editor-scroll [data-step-id] button { border-radius: 7px; }
-.editor-scroll [data-step-id] input.border { font-size: 13px; }
-.editor-scroll [data-step-id] > div:first-child { margin-bottom: 5px; }
-.editor-scroll [data-step-id] > div:first-child button { padding: 4px; }
 .uml-node { padding: 10px 12px; border-radius: 11px; overflow-wrap: anywhere; }
 .uml-node-type { color: var(--muted); font-size: 12px; display: flex; gap: 4px; align-items: center; cursor: grab; user-select: none; }
 .uml-node .uml-choice { font-size: 12px; padding: 4px 10px; border-radius: 6px; }

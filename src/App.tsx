@@ -1,7 +1,7 @@
 import { downloadFile } from './utils/fileDownload'
 import { useErElkLayout } from './hooks/useErElkLayout'
 import { Undo2, Redo2, Download, Settings2, Keyboard, Grid2X2, Languages, RotateCcw, Check, Ellipsis, Upload, Eye, PanelLeftClose, BookOpen, Scale, FolderOpen, ChevronDown, LayoutTemplate, Archive } from 'lucide-react'
-import { lazy, Suspense, useState, useMemo, useEffect, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useState, useMemo, useRef, useEffect, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ReactFlowProvider } from '@xyflow/react'
 import { UseCaseDiagram, EntityAttributeDiagram } from './components/diagrams/GroupDiagram'
@@ -23,7 +23,7 @@ import { migrateWorkspace, projectJson, type Labels } from './workspace/document
 import { openWorkspace, type Repository } from './workspace/storage'
 import { listDiagramConflicts, loadSession, safeGetItem, safeSetItem } from './workspace/legacy'
 import type { ERNotation } from './types/diagram'
-import { configToFlowState } from './utils/umlEditor'
+import type { FlowTools } from './utils/flowEditing'
 import { parseEditorDiagram } from './utils/editorInput'
 import { initialConfigs } from './data/initialConfigs'
 import { parseDiagram, TAB_KEYS } from './utils/configSerialize'
@@ -85,7 +85,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
   const editorOpen = !focused && (mobile ? mobileEditor : desktopEditor)
   const setEditor = mobile ? setMobileEditor : setDesktopEditor
   const { page, base, active, navigate, guide, showGuide, closeGuide } = useDiagramPage()
-  const [flowSteps, setFlowSteps] = useState<Record<string, string | null>>({})
+  const flowTools = useRef<FlowTools>(null)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const toggleLang = () => { const next = i18n.language === 'zh' ? 'en' : 'zh'; i18n.changeLanguage(next); safeSetItem('lang', next) }
 
@@ -123,7 +123,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
     try {
       if (draft && draft.base !== current.contentId && !confirmStale(en)) return false
       workspace.applyPatch({ [active]: parseEditorDiagram(active, json) })
-      if (active !== 'flowchart' && !options?.keepEditorOpen) setMobileEditor(false)
+      if (!options?.keepEditorOpen) setMobileEditor(false)
       return true
     } catch {
       alert(t('import.jsonError'))
@@ -132,12 +132,6 @@ function Workbench({ repository, session }: { repository: Repository; session: R
   }
 
   const erState = useMemo(() => configToERState(configs.er), [configs.er])
-  const flowState = useMemo(() => configToFlowState(configs.flowchart), [configs.flowchart])
-  const flowId = workspace.open.flowchart.id
-  const selectedFlowStep = flowSteps[flowId]
-  const setSelectedFlowStep = (id: string | null) => setFlowSteps(previous => ({ ...previous, [flowId]: id }))
-  const flowSelection = flowState.nodes.some((node) => node.id === selectedFlowStep) ? selectedFlowStep : flowState.nodes.find((node) => node.nodeType === 'process')?.id || flowState.nodes[0]?.id || null
-
   // ====== Modal state ======
   const [panel, setPanel] = useState<'projects' | 'templates' | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -281,7 +275,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
             </button>
             <DocumentEditor key={current.id + '-' + (active === 'er' || active === 'flowchart' ? workspace.epoch : current.contentId + '-' + workspace.epoch)}
               scope={workspace.scope} config={current.config} onApply={handleApply}
-              selectedFlowStep={flowSelection} onSelectFlowStep={setSelectedFlowStep}
+              flowTools={flowTools}
               attributeMode={erNotation === 'attribute'} localModel={localModel} mergeMn={mergeMn}
               onLocalModelChange={enabled => {
                 setLocalModel(enabled)
@@ -299,7 +293,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
             <EditorFooter key={base + page} base={base} path={base + pagePath(page)} />
           </aside>
           <div className="workspace-canvas" data-grid={showGrid} inert={mobile && editorOpen}>
-            <CanvasToolbar notation={active === 'er' ? erNotation : undefined} onNotation={changeErNotation}
+            <CanvasToolbar flowchart={active === 'flowchart'} notation={active === 'er' ? erNotation : undefined} onNotation={changeErNotation}
               showEditor={editorOpen} onOpenEditor={() => setEditor(true)} mobile={mobile}
               grid={showGrid} onGrid={() => setShowGrid(!showGrid)} focused={focused} onFocus={() => setFocused(!focused)} />
             <div className="canvas-content" key={current.id}>
@@ -356,11 +350,11 @@ function Workbench({ repository, session }: { repository: Repository; session: R
                 {active === 'deployment' && configs.deployment.nodes.length === 0 && (
                   <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addDeploymentHint')}</div>
                 )}
-                {active === 'flowchart' && configs.flowchart.nodes.length > 0 && (
-                  <FlowchartDiagram nodes={configs.flowchart.nodes} edges={configs.flowchart.edges} selectedNodeId={flowSelection} onNodeSelect={setSelectedFlowStep} />
-                )}
-                {active === 'flowchart' && configs.flowchart.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.flowNoNodes')}</div>
+                {active === 'flowchart' && (
+                  <FlowchartDiagram config={configs.flowchart} tools={flowTools} onChange={next => {
+                    workspace.commit(new Map([[current.id, next]]))
+                    setMobileEditor(false)
+                  }} />
                 )}
               </Suspense>
             </div>
@@ -389,7 +383,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
       {showShortcuts && (
         <ModalFrame title={t('shortcuts.title')} icon={Keyboard} width={405} onClose={() => setShowShortcuts(false)}>
           <div className="space-y-3">
-            {(t('shortcuts.list', { returnObjects: true }) as { keys: string; desc: string }[]).map(s => (
+            {(t(active === 'flowchart' ? 'shortcuts.flow' : 'shortcuts.list', { returnObjects: true }) as { keys: string; desc: string }[]).map(s => (
               <div key={s.keys} className="flex items-center justify-between gap-2 text-sm">
                 <span className="text-slate-600">{s.desc}</span>
                 <kbd className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs text-slate-700">{s.keys}</kbd>

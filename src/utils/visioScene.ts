@@ -11,7 +11,7 @@ export interface NodeBox extends Point {
   label: string
   w: number
   h: number
-  kind?: 'rectangle' | 'capsule' | 'diamond' | 'ellipse' | 'text'
+  kind?: 'rectangle' | 'capsule' | 'diamond' | 'ellipse' | 'text' | 'inputOutput' | 'document' | 'subprocess'
   fontSize?: number
   underline?: boolean
   bold?: boolean

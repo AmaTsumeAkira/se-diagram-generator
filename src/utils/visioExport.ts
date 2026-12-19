@@ -3,7 +3,7 @@ import type { ERNotation } from '../types/diagram'
 import JSZip from 'jszip'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
-import { rankOfFlow } from './layout'
+import { flowScene } from './flowSvg'
 import { textWidth } from './diagramGeometry'
 import { caption, edgeLabel, sequenceScene, umlScene } from './visioScene'
 import type { NodeBox, EdgeLine, Point } from './visioScene'
@@ -175,6 +175,28 @@ function capsuleGeometry(rxRel: number, segments = 16): string {
   return section('Geometry', rows.join(''))
 }
 
+
+function boxGeometry(b: NodeBox) {
+  if (b.kind === 'capsule') return capsuleGeometry(b.h / 2 / Math.max(1, b.w))
+  if (b.kind === 'diamond') return diamondGeometry()
+  if (b.kind === 'ellipse') return ellipseGeometry()
+  const path = (points: [number, number][], start = 1) => points.map(([x, y], i) =>
+    row(i ? 'RelLineTo' : 'RelMoveTo', start + i, cell('X', x) + cell('Y', 1 - y))).join('')
+  const closed = (rows: string) => section('Geometry', cell('NoFill', 0) + cell('NoLine', 0) + rows)
+  if (b.kind === 'inputOutput') return closed(path([[.14, 0], [1, 0], [.86, 1], [0, 1], [.14, 0]]))
+  if (b.kind === 'subprocess') return closed(path([[0,0],[1,0],[1,1],[0,1],[0,0]]) +
+    path([[.09,0],[.09,1]], 6) + path([[.91,0],[.91,1]], 8))
+  if (b.kind === 'document') {
+    // Sample the same cubic wave as the SVG using the numeric rows understood by libvisio.
+    const outline: [number, number][] = [[0,0],[1,0],[1,.86]]
+    for (let i = 1; i <= 24; i++) {
+      const t = i / 24, u = 1 - t
+      outline.push([u ** 3 + 3 * u * t * (.62 * u + .38 * t), .86 + 1.44 * u * t * (t - u)])
+    }
+    return closed(path([...outline, [0,0]]))
+  }
+  return rectGeometry()
+}
 
 // ====== 包内容 ======
 
@@ -564,13 +586,7 @@ async function emitVisio(
         vy(b.y + b.h / 2),
         b.w / PX_PER_INCH,
         b.h / PX_PER_INCH,
-        b.kind === 'capsule'
-          ? capsuleGeometry(b.h / 2 / Math.max(1, b.w))
-          : b.kind === 'diamond'
-            ? diamondGeometry()
-            : b.kind === 'ellipse'
-              ? ellipseGeometry()
-              : rectGeometry(),
+        boxGeometry(b),
         boxStyle(b),
         b,
       ),
@@ -631,119 +647,19 @@ export async function exportToVisio(
   return emitVisio(boxes, lines, diagramName, filename)
 }
 
-/**
- * 程序流程图 → .vsdx。
- *
- * 布局用与 drawio 相同的 rankOfFlow：从 start 出发分层、自顶向下、层内居中。
- */
 export async function flowchartVisio(nodes: DNode[], edges: Edge[]): Promise<VisioFile> {
-  const H_GAP = 60
-  const V_GAP = 70
-  const rank = rankOfFlow(nodes, edges)
-
-  const sizeOf = (n: DNode) => {
-    const label = String(n.data?.label ?? '')
-    const tw = textWidth(label, 14)
-    switch (String(n.type ?? '')) {
-      case 'start':
-      case 'end':
-        return { w: Math.max(100, Math.round(tw) + 44), h: 40, kind: 'capsule' as const }
-      case 'decision': {
-        const w = Math.max(120, Math.round(tw * 2) + 20)
-        return { w, h: Math.max(64, Math.round(w * 0.6)), kind: 'diamond' as const }
-      }
-      default:
-        return { w: Math.max(120, Math.round(tw) + 40), h: 50, kind: undefined }
+  const { placed, paths } = flowScene(nodes, edges)
+  const kinds = { start: 'capsule', end: 'capsule', process: 'rectangle', decision: 'diamond', connector: 'ellipse',
+    inputOutput: 'inputOutput', document: 'document', subprocess: 'subprocess' } as const
+  const boxes: NodeBox[] = [...placed.values()].map(({ node, x, y, w, h, fs, symbol }) =>
+    ({ id: node.id, label: node.data.label, x, y, w, h, fontSize: fs, kind: kinds[symbol] }))
+  const lines: EdgeLine[] = paths.map(({ points, caption: label }, i) => {
+    if (label) {
+      const shift = label.anchor === 'middle' ? 0 : (label.anchor === 'start' ? 1 : -1) * textWidth(label.text, 10) / 2
+      boxes.push(caption('branch' + i, label.text, label.x + shift, label.y - 3, 10))
     }
-  }
-
-  const sizes = new Map<string, { w: number; h: number; kind?: 'capsule' | 'diamond' }>()
-  nodes.forEach((n) => sizes.set(n.id, sizeOf(n)))
-
-  const byRank = new Map<number, string[]>()
-  nodes.forEach((n) => {
-    const r = rank.get(n.id) ?? 0
-    const list = byRank.get(r)
-    if (list) list.push(n.id)
-    else byRank.set(r, [n.id])
+    return { id: 'e' + i, points: points.map(([x, y]) => ({ x, y })), arrow: 'filled' }
   })
-  const ranks = [...byRank.keys()].sort((a, b) => a - b)
-
-  const rowInfo = new Map<number, { y: number; h: number; w: number }>()
-  let cursorY = 0
-  for (const r of ranks) {
-    const ids = byRank.get(r)!
-    const h = Math.max(30, ...ids.map((id) => sizes.get(id)!.h))
-    const w = ids.reduce((sum, id) => sum + sizes.get(id)!.w, 0) + (ids.length - 1) * H_GAP
-    rowInfo.set(r, { y: cursorY, h, w })
-    cursorY += h + V_GAP
-  }
-  const maxRowW = Math.max(1, ...[...rowInfo.values()].map((i) => i.w))
-
-  const boxes: NodeBox[] = []
-  for (const r of ranks) {
-    const ids = byRank.get(r)!
-    const info = rowInfo.get(r)!
-    let x = (maxRowW - info.w) / 2
-    ids.forEach((id) => {
-      const s = sizes.get(id)!
-      const n = nodes.find((nd) => nd.id === id)!
-      boxes.push({
-        id,
-        label: String(n.data?.label ?? ''),
-        x,
-        y: info.y + (info.h - s.h) / 2,
-        w: s.w,
-        h: s.h,
-        kind: s.kind,
-      })
-      x += s.w + H_GAP
-    })
-  }
-
-  // 正向连线先向下走，回边在节点外侧单独分配通道，避免反穿判断框。
-  const boxById = new Map(boxes.map((b) => [b.id, b]))
-  const lines: EdgeLine[] = []
-  let returnLane = maxRowW + 36
-  edges.forEach((e, i) => {
-    const s = boxById.get(e.source)
-    const t = boxById.get(e.target)
-    if (!s || !t) return
-    const label = edgeLabel(e)
-    const scx = s.x + s.w / 2
-    const tcx = t.x + t.w / 2
-    const scy = s.y + s.h / 2
-    const tcy = t.y + t.h / 2
-    let points: Point[]
-    if (tcy > scy + 1) {
-      const a = { x: scx, y: s.y + s.h }, b = { x: tcx, y: t.y }
-      const y = (a.y + b.y) / 2
-      points = Math.abs(tcx - scx) < 1 ? [a, b] : [a, { x: scx, y }, { x: tcx, y }, b]
-    } else if (tcy < scy - 1 || s === t) {
-      const x = returnLane
-      const start = { x: s.x + s.w, y: scy }
-      const end = { x: t.x + t.w, y: tcy }
-      if (s === t) {
-        const y = t.y - 28
-        points = [start, { x, y: scy }, { x, y }, { x: tcx, y }, { x: tcx, y: t.y }]
-      } else {
-        points = [start, { x, y: scy }, { x, y: tcy }, end]
-      }
-      if (label) boxes.push(caption(`branch${i}`, label, (start.x + x) / 2, scy - 14))
-      returnLane += 32
-    } else {
-      const right = tcx >= scx
-      points = [{ x: right ? s.x + s.w : s.x, y: scy }, { x: right ? t.x : t.x + t.w, y: tcy }]
-    }
-    lines.push({ id: `e${i}`, points, arrow: 'filled' })
-    if (label && tcy >= scy - 1 && s !== t) {
-      const a = points[0], b = points.at(-1)!
-      const text = caption(`branch${i}`, label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 14)
-      if (Math.abs(a.x - b.x) < 1) text.x = a.x + 5
-      boxes.push(text)
-    }
-  })
-
   return emitVisio(boxes, lines, '程序流程图', '程序流程图')
 }
 
