@@ -15,12 +15,16 @@ export interface DiagramTypeDoc {
   nodeTypes: NodeTypeDoc[]
   edgeData: Record<string, string>
   notes: string[]
+  /** Optional text inputs accepted by the same render endpoint. */
+  quick?: string
+  mermaid?: string
   example: DiagramSpec
 }
 
 export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   usecase: {
     type: 'usecase',
+    quick: '"Property Manager" "Register ticket" "Update ticket"\n业主 提交报修 查看进度',
     label: '用例图',
     nodeTypes: [
       { type: 'actor', data: { label: '参与者名称' } },
@@ -46,6 +50,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   },
   structure: {
     type: 'structure',
+    quick: '报修系统\n管理员 分派报修单\n业主 提交报修 查询进度',
     label: '功能结构图',
     nodeTypes: [{ type: 'rectangle', data: { label: '模块名', vertical: '叶子节点是否竖排（true/false）' } }],
     edgeData: { label: '可选' },
@@ -65,6 +70,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   },
   entity: {
     type: 'entity',
+    quick: '报修单 单号 提交时间 状态\n业主 姓名 联系方式',
     label: '实体属性图',
     nodeTypes: [
       { type: 'rectangle', data: { label: '实体名' } },
@@ -135,6 +141,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   },
   sequence: {
     type: 'sequence',
+    mermaid: 'sequenceDiagram\nactor A as 业主\nparticipant B as 平台\nA->>B: 申请报修\nB-->>A: 返回工单号',
     label: '时序图',
     nodeTypes: [
       {
@@ -155,6 +162,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   },
   class: {
     type: 'class',
+    mermaid: 'classDiagram\nclass User {\n+String name\n+submit()\n}\nUser "1" --> "*" Ticket : submits',
     label: '类图',
     nodeTypes: [
       {
@@ -187,6 +195,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   },
   activity: {
     type: 'activity',
+    mermaid: 'flowchart TD\nS([开始]) --> A{已通过?}\nA -->|是| E([结束])\nA -->|否| B[修改] --> A',
     label: '活动图',
     nodeTypes: [
       { type: 'start', data: { label: '开始' } },
@@ -215,6 +224,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   },
   deployment: {
     type: 'deployment',
+    mermaid: 'graph TD\nweb[前端] -->|HTTPS| api[服务]\napi -->|SQL| db[(数据库)]',
     label: '部署图',
     nodeTypes: [
       { type: 'server', data: { label: '服务器名', technology: '可选，技术栈' } },
@@ -242,6 +252,7 @@ export const CATALOG: Record<DiagramType, DiagramTypeDoc> = {
   },
   flowchart: {
     type: 'flowchart',
+    mermaid: 'flowchart TD\nS([开始]) --> A[提交] --> E([结束])',
     label: '程序流程图',
     nodeTypes: [
       { type: 'start', data: { label: '开始（胶囊）' } },

@@ -2,15 +2,16 @@ import { uid } from '../../utils/uid'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Trash2, ChevronDown, CornerUpLeft, GitBranch, Circle, Square, Flag } from 'lucide-react'
-import type { FlowState } from './NodeEditor'
-import { insertFlowStep, removeFlowStep } from '../../utils/flowSteps'
+import { useEditorInput } from '../../hooks/useEditorDraft'
+import { parseMermaidInput } from '../../utils/mermaidInput'
+import { confirmMermaidWarnings } from './mermaidConfirmation'
+import { insertFlowStep, removeFlowStep, type FlowState } from '../../utils/flowSteps'
 
 type Props = {
   state: FlowState
   onChange: (state: FlowState) => void
   selected?: string | null
   onSelect?: (id: string) => void
-  parseMermaid: (text: string) => FlowState | null
 }
 
 
@@ -40,13 +41,13 @@ function DestinationPicker({ nodes, value, onChange, label, placeholder, searchL
   </div>
 }
 
-export default function FlowStepsEditor({ state, onChange, selected, onSelect, parseMermaid }: Props) {
-  const { t } = useTranslation()
+export default function FlowStepsEditor({ state, onChange, selected, onSelect }: Props) {
+  const { t, i18n } = useTranslation()
   const [adding, setAdding] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
-  const [code, setCode] = useState('')
+  const [code, setCode] = useEditorInput('mermaid', '')
   const [error, setError] = useState('')
-  const [draftConditions, setDraftConditions] = useState<Record<string, string>>({})
+  const [draftConditions, setDraftConditions] = useEditorInput<Record<string, string>>('flow.conditions', {})
   const activeId = state.nodes.some((node) => node.id === selected) ? selected : state.nodes.find((node) => node.nodeType === 'process')?.id || state.nodes[0]?.id
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -67,6 +68,15 @@ export default function FlowStepsEditor({ state, onChange, selected, onSelect, p
     onChange(next)
     setAdding(null)
     onSelect?.(id)
+  }
+  const importMermaid = () => {
+    const result = parseMermaidInput('flowchart', code, i18n.language)
+    if (!result) { setError(word('importError')); return }
+    setError('')
+    if (!confirmMermaidWarnings(result.warnings, i18n.language)) return
+    onChange(result.state)
+    setDraftConditions({})
+    setCode('')
   }
   const routeEditor = (source: string, edge: FlowState['edges'][number] | undefined, label?: string) => {
     const target = edge?.target || ''
@@ -144,7 +154,7 @@ export default function FlowStepsEditor({ state, onChange, selected, onSelect, p
       <p className="my-3 text-xs leading-5 text-gray-500">{word('mermaidHint')}</p>
       <textarea className={`${control} h-32 font-mono text-xs`} aria-label="Mermaid" placeholder={'flowchart TD\n  A[输入账号密码] --> B{验证通过？}\n  B -->|是| C[进入首页]'} value={code} onChange={(event) => setCode(event.target.value)} />
       {error && <p role="alert" className="mt-2 text-xs text-red-600">{error}</p>}
-      <button className={`${button} mt-2`} onClick={() => { const parsed = parseMermaid(code); if (!parsed) { setError(word('importError')); return } onChange(parsed); setError(''); setCode('') }}>{word('import')}</button>
+      <button className={`${button} mt-2`} onClick={importMermaid}>{word('import')}</button>
       <details className="mt-3 border-t border-gray-100 pt-3"><summary className="cursor-pointer text-xs text-gray-500">{word('allConnections')}</summary>
         {state.edges.map((edge) => <div key={edge.id} className="mt-2 space-y-1 border-b border-gray-100 pb-2 text-xs">
           <p className="break-words">{name(edge.source)} → {name(edge.target)}</p>

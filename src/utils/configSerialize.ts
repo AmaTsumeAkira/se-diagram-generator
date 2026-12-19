@@ -236,7 +236,7 @@ export function normalizeUseCaseConfig(cfg: ConfigLike): ConfigLike {
       if (usedIds.has(id)) {
         let k = 1
         let candidate = `${src.id}__${actor.id}`
-        while (usedIds.has(candidate)) candidate = `${src.id}__${actor.id}_${++k}`
+        while (usedIds.has(candidate) || firstById.has(candidate)) candidate = `${src.id}__${actor.id}_${++k}`
         id = candidate
       }
       usedIds.add(id)
@@ -301,7 +301,7 @@ export function normalizeEntityConfig(cfg: ConfigLike): ConfigLike {
       if (usedIds.has(id)) {
         let k = 1
         let candidate = `${src.id}__${entity.id}`
-        while (usedIds.has(candidate)) candidate = `${src.id}__${entity.id}_${++k}`
+        while (usedIds.has(candidate) || firstById.has(candidate)) candidate = `${src.id}__${entity.id}_${++k}`
         id = candidate
       }
       usedIds.add(id)

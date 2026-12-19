@@ -1,3 +1,6 @@
+import { downloadFile } from '../../utils/fileDownload'
+import { useEditorDraft, useEditorInput } from '../../hooks/useEditorDraft'
+import { useDraftReplacement } from './useDraftReplacement'
 import ApplyBar from './ApplyBar'
 import SqlSuggestions from './SqlSuggestions'
 import type { InferredRelationship } from '../../utils/sqlInference'
@@ -16,9 +19,8 @@ import { erSystemJson } from '../../data/mockData'
 import { getApiKey, isAiSqlEnabled, saveAiSqlEnabled } from '../../utils/aiSettings'
 import { suggestCenter } from '../../utils/erLayout'
 import { fieldsToText } from '../../utils/erFields'
-import { configToERState, erToJson, layoutErState, syncAttributeMoves, type ERState } from '../../utils/erEditor'
+import { labelKey, type LabelReview, configToERState, erToJson, finalizeErDraft, layoutErState, syncAttributeMoves, type ERState } from '../../utils/erEditor'
 import { attributeStructure } from '../../utils/erAttributeMove'
-import { parseDiagram } from '../../utils/configSerialize'
 
 interface Props {
   state?: ERState
@@ -30,12 +32,18 @@ interface Props {
   onMergeMnChange?: (enabled: boolean) => void
 }
 
+function centerFor(state: ERState | undefined, preferred: string) {
+  return preferred !== 'auto' && state?.entities.some(entity => entity.id === preferred) ? preferred : 'auto'
+}
+
 export default function EREditor({ state: initial, onApply, attributeMode, mergeMn, onMergeMnChange, localModel, onLocalModelChange }: Props) {
   const { t, i18n } = useTranslation()
   const [showEntities, setShowEntities] = useState(true)
   const [showRelations, setShowRelations] = useState(true)
   const [state, setState] = useState<ERState>(initial || { entities: [], relationships: [] })
-  const [sqlText, setSqlText] = useState('')
+  const [sqlText, setSqlText] = useEditorInput('er.sql', '')
+  const [labelReview, setLabelReview] = useEditorInput<LabelReview>('er.modelReview', {})
+  const modelLabels = state.relationships.filter(rel => typeof labelReview[labelKey(rel)] === 'string').length
   const [word, setWord] = useState<
     | { status: 'working' }
     | { status: 'error'; message: string }
@@ -54,12 +62,17 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
   const [aiEnabled, setAiEnabled] = useState(isAiSqlEnabled)
   const hasKey = !!getApiKey()
   const useAi = aiEnabled && hasKey
-  const [centerId, setCenterId] = useState('auto')
+  const [preferredCenter, setCenterId] = useEditorInput('er.center', 'auto')
+  const centerId = centerFor(state, preferredCenter)
   const [parsePreview, setParsePreview] = useState<{
     tables: number; relations: number; source: string; warnings: string[]
-    predictor?: RolePredictor; modelLabels: number; fallback: boolean
+    predictor?: RolePredictor; fallback: boolean
     suggestions: InferredRelationship[]; selected: Set<string>; snapshot?: string
   } | null>(null)
+
+  const confirmReplacement = useDraftReplacement()
+  const serialize = () => erToJson(state)
+  useEditorDraft({ state, centerId }, serialize, { state: initial, centerId: centerFor(initial, preferredCenter) })
 
   // App 已去掉 key={er-...-configVersion} 的重挂载，改为受控同步：
   // 外部配置变化（应用修改 / 撤销 / 导入）时刷新实体与关系，
@@ -70,11 +83,13 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
     if (initialRef.current === initial) return
     const previous = initialRef.current
     initialRef.current = initial
+    // DocumentEditor has already merged pending fields and position-only edits.
+    // Generating the same SQL twice may also explicitly replace an edited form.
+    setState(initial || { entities: [], relationships: [] })
     if (initial && previous && attributeStructure(previous) === attributeStructure(initial)) {
-      setState(draft => syncAttributeMoves(draft, initial))
       setParsePreview(p => p?.snapshot && p.snapshot === erToJson(previous)
         ? { ...p, snapshot: erToJson(initial) } : p)
-    } else setState(initial || { entities: [], relationships: [] })
+    }
   }, [initial])
 
   // 切换图表或撤销后，旧的异步 SQL 结果不能覆盖新配置。
@@ -83,7 +98,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
     const controller = new AbortController()
     parseController.current = controller
     return () => controller.abort()
-  }, [initial, sqlText, state, useAi, localModel])
+  }, [initial, sqlText, state, useAi, localModel, centerId])
 
   const changeSql = (text: string) => {
     sqlReader.current?.abort()
@@ -105,11 +120,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
       const file = await buildSqlDocx(sqlText, i18n.resolvedLanguage === 'en' ? 'en' : 'zh')
       if (job.signal.aborted) return
       const blob = new Blob([new Uint8Array(file.bytes)], { type: DOCX_MIME })
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(blob)
-      link.download = file.filename
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+      downloadFile(file.filename, blob)
       setWord({ status: 'done', tables: file.tableCount, columns: file.columnCount, warnings: file.warnings })
     } catch (err) {
       if (!job.signal.aborted) setWord({ status: 'error', message: err instanceof Error ? err.message : t('editor.sqlWordError') })
@@ -119,6 +130,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
   const handleParseSql = async (approved: string[] = []) => {
     const signal = parseController.current?.signal
     if (!signal || signal.aborted) return
+    if (!approved.length && !confirmReplacement()) return
     setParseError('')
     setParsePreview(null)
     setIsParsing(true)
@@ -127,7 +139,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
       let warnings: string[] = []
       let suggestions: InferredRelationship[] = []
       let predictor: RolePredictor | undefined
-      let modelLabels = 0
+      let labels: LabelReview = {}
       let next: ERState
       if (useAi) {
         const { generateERFromAI } = await import('../../utils/aiService')
@@ -136,8 +148,8 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
         if (!apiKey) throw new Error(t('editor.erAiNoKey'))
         next = await generateERFromAI(sqlText, apiKey, true, signal)
       } else {
-        const [{ parseSql, sqlToERConfig }, { inferRelationships, applyInferredRelationships }] = await Promise.all([
-          import('../../utils/sqlParser'), import('../../utils/sqlInference'),
+        const [{ parseSql }, { inferRelationships, applyInferredRelationships }, { sqlWithReview }] = await Promise.all([
+          import('../../utils/sqlParser'), import('../../utils/sqlInference'), import('../../utils/sqlLabelReview'),
         ])
         if (signal.aborted) return
         const result = parseSql(sqlText)
@@ -150,15 +162,9 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
         if (signal.aborted) return
         if (!approved.length) suggestions = inferRelationships(result, predictor)
         const model = approved.length ? applyInferredRelationships(result, approved, predictor) : result
-        const { nodes, edges } = sqlToERConfig(model, {
-          mergeManyToMany: false,
-          predictRole: predictor && ((name, comment) => {
-            const verb = predictor?.(name, comment)
-            if (verb) modelLabels++
-            return verb
-          }),
-        })
-        next = configToERState(parseDiagram(JSON.stringify({ nodes, edges })))
+        const generated = sqlWithReview(model, predictor)
+        labels = generated.review
+        next = configToERState(generated.config)
         if (approved.length) next = syncAttributeMoves(next, state)
       }
       if (signal.aborted) return
@@ -168,9 +174,10 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
       const snapshot = erToJson(next)
       // A phone shows either the canvas or the editor. Keep review actions visible.
       if (!onApply(snapshot, { keepEditorOpen: !!suggestions.length || !!warnings.length })) return
+      setLabelReview(labels)
       if (!fixedCenter) setCenterId('auto')
       setParsePreview({ tables: next.entities.length, relations: next.relationships.length,
-        predictor, modelLabels, fallback: !!localModel && !useAi && !predictor,
+        predictor, fallback: !!localModel && !useAi && !predictor,
         source: useAi ? 'AI' : 'Local', warnings, suggestions, selected: new Set(), snapshot: suggestions.length ? snapshot : undefined })
     } catch (err) {
       if (!signal.aborted) setParseError(err instanceof Error ? err.message : t('editor.sqlParseError'))
@@ -277,6 +284,11 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
   // A confirmation may never overwrite a field draft or edits made since the SQL preview.
   const review = parsePreview?.suggestions.length && !useAi &&
     state.entities.every(e => e.fieldsText === undefined) && parsePreview.snapshot === erToJson(state) ? parsePreview : null
+  const apply = () => {
+    if (review?.selected.size) return handleParseSql([...review.selected])
+    try { onApply(finalizeErDraft(serialize(), centerId)) }
+    catch { setParseError(t('import.jsonError')) }
+  }
 
   return (
     <div className="er-editor">
@@ -376,9 +388,15 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
           <div role="status" className="er-message er-success" title={parsePreview.source}>
             <CheckCircle2 size={15} />
             {t('editor.sqlPreview')} · {parsePreview.tables} {t('editor.sqlTables')} · {parsePreview.relations} {t('editor.sqlRelations')}
-            {parsePreview.modelLabels > 0 && ' · ' + t('editor.localLabels', { count: parsePreview.modelLabels })}
           </div>
         )}
+        {modelLabels > 0 && <button type="button" className="er-message er-review" onClick={() => {
+          setShowRelations(true)
+          requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#er-relation-list [data-model-label] .er-name input')?.focus())
+        }}>
+          <Cpu size={14} />{t('editor.localLabels', { count: modelLabels })}
+          <span>{t('editor.reviewLabels')}</span>
+        </button>}
         {parsePreview?.fallback && <div role="status" className="er-message er-warning">
           <Info size={14} />{t('editor.localModelFallback')}
         </div>}
@@ -465,7 +483,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
                 placeholder={t('editor.erFieldsPlaceholder')}
                 value={ent.fieldsText ?? fieldsToText(ent.fields)}
                 spellCheck={false}
-                onChange={(e) => updateEntity(ent.id, { fieldsText: e.target.value })}
+                onChange={(e) => updateEntity(ent.id, { fieldsText: e.target.value === fieldsToText(ent.fields) ? undefined : e.target.value })}
               />
             </div>
           ))}
@@ -484,7 +502,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
           </div>
           <div id="er-relation-list" hidden={!showRelations} className="er-card-list">
             {state.relationships.map(rel => (
-              <div key={rel.id} className="er-card">
+              <div key={rel.id} className="er-card" data-model-label={labelReview[labelKey(rel)] || undefined}>
                 <div className="er-row er-name">
                   <Diamond size={15} />
                   <input
@@ -497,6 +515,12 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
                     <Trash2 size={14} />
                   </button>
                 </div>
+                {typeof labelReview[labelKey(rel)] === 'string' && <div className="er-row er-label-review">
+                  <span>{t('editor.suggestedName')}</span>
+                  <button type="button" onClick={() => updateRelation(rel.id, { label: labelReview[labelKey(rel)] })}>
+                    {t('editor.useRuleName', { name: labelReview[labelKey(rel)] })}
+                  </button>
+                </div>}
                 <div className="er-relation-grid">
                   {(rel.source === rel.target || rel.sourceRole || rel.targetRole) && (
                     <>
@@ -537,8 +561,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
 
       <ApplyBar disabled={isParsing}
         label={review?.selected.size ? t('editor.inferredAdd', { count: review.selected.size }) : undefined}
-        onApply={() => review?.selected.size ? handleParseSql([...review.selected]) :
-          onApply(erToJson(centerId === 'auto' ? state : layoutErState(state, centerId)))} />
+        onApply={apply} />
     </div>
   )
 }

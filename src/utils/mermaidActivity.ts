@@ -1,4 +1,4 @@
-import { uid } from './uid'
+import { readMermaidSource, unwrapLabel, type ReportIssue } from './mermaidSource'
 
 export interface ActivityState {
   nodes: {
@@ -18,7 +18,7 @@ export interface ActivityState {
  * 拆一行 Mermaid 连线：返回各节点片段与每段箭头上的 |guard|
  * 支持一行链式 `A -->|是| B --> C`，且不会把 `|HTTPS| server[服务器]` 当成节点。
  */
-export function splitMermaidEdgeLine(line: string): { parts: string[]; guards: (string | undefined)[] } | null {
+export function splitMermaidEdgeLine(line: string, onSpecialArrow?: () => void): { parts: string[]; guards: (string | undefined)[] } | null {
   // Match only outside node shapes. Both "-- 否 -->" and "-->|否|" can
   // occur in the same chain. Never consume a second arrow as part of a label.
   const arrow = /(?:--[ \t]+((?:(?!-->|==>|-\.->).)+?)[ \t]+--+>|--+>|==+>|-\.->|--x|-x)(?:[ \t]*\|([^|]*)\|)?/y
@@ -34,8 +34,10 @@ export function splitMermaidEdgeLine(line: string): { parts: string[]; guards: (
     arrow.lastIndex = i
     const match = arrow.exec(line)
     if (!match) continue
+    if (match[0].startsWith('=') || /^-\.|^--?x/.test(match[0])) onSpecialArrow?.()
     parts.push(line.slice(start, i).trim())
-    guards.push((match[1] ?? match[2])?.trim())
+    const guard = (match[1] ?? match[2])?.trim()
+    guards.push(guard ? unwrapLabel(guard) : guard)
     start = arrow.lastIndex
     i = start - 1
   }
@@ -44,65 +46,76 @@ export function splitMermaidEdgeLine(line: string): { parts: string[]; guards: (
   return { parts, guards }
 }
 
-export function mermaidLines(code: string) {
-  // Rich text copied from chat can encode indentation and Markdown hard breaks.
-  return code.split(/\r?\n/).map(line => line
-    .replace(/^(?:\s|&#(?:x0*20|0*32|x0*a0|0*160);|&nbsp;)+/i, '')
-    .trimEnd().replace(/\\$/, '').trimEnd().replace(/;$/, '')).filter(Boolean)
+export { mermaidLines } from './mermaidSource'
+
+/** Both graph-based importers must treat malformed links and subgraphs identically. */
+export function readGraph(
+  code: string,
+  node: (ref: string, line: number) => string | null,
+  report?: ReportIssue,
+) {
+  const lines = readMermaidSource(code, 'graph', report)
+  if (!lines) return null
+  const edges: ActivityState['edges'] = []
+  let groups = 0
+  for (const { text, line } of lines) {
+    if (/^subgraph\s/i.test(text)) {
+      groups++
+      report?.(line, 'group')
+      continue
+    }
+    if (text === 'end') {
+      if (!groups) return null
+      groups--
+      continue
+    }
+    if (/^(?:direction|style|classDef|class|cssClass|click|linkStyle)\s/i.test(text)) {
+      report?.(line, 'presentation')
+      continue
+    }
+    const split = splitMermaidEdgeLine(text, () => report?.(line, 'arrow'))
+    if (!split) {
+      if (!node(text, line)) report?.(line, 'unsupported')
+      continue
+    }
+    // Parse each endpoint exactly once, including shared intermediate nodes.
+    let source = node(split.parts[0], line)
+    if (!source) return null
+    for (const [i, guard] of split.guards.entries()) {
+      const target = node(split.parts[i + 1], line)
+      if (!target) return null
+      edges.push({ id: 'edge_' + edges.length, source, target, guard })
+      source = target
+    }
+  }
+  return groups ? null : edges
 }
 
-export function parseMermaidActivity(code: string): ActivityState | null {
-  const lines = mermaidLines(code)
-  if (lines.length === 0) return null
-
-  let startIdx = lines.findIndex((l) => /^(flowchart|graph)\s+(TD|TB|BT|LR|RL)/i.test(l))
-  if (startIdx === -1) return null
-  startIdx += 1
-
+export function parseMermaidActivity(code: string, report?: ReportIssue): ActivityState | null {
   const nodes: ActivityState['nodes'] = []
-  const edges: ActivityState['edges'] = []
   const byName = new Map<string, ActivityState['nodes'][number]>()
-  const parseNodeRef = (ref: string) => {
-    const match = ref.trim().match(/^(\w+)(?:\(\[(.+?)\]\)|\[(.+?)\]|\{(.+?)\}|\(\((.+?)\)\))?$/)
+  const parseNodeRef = (ref: string, line: number) => {
+    const match = ref.trim().match(/^([\p{L}\p{N}_-]+)(?:\(\[(.+?)\]\)|\[(.+?)\]|\{(.+?)\}|\(\((.+?)\)\)|\((.+?)\))?$/u)
     if (!match) return null
-    const [, name, capsule, action, decision, circle] = match
+    const [, name, capsule, action, decision, circle, rounded] = match
     let node = byName.get(name)
     if (!node) {
-      node = { id: uid(), label: name, nodeType: 'action' }
+      node = { id: 'node_' + nodes.length, label: name, nodeType: 'action' }
       byName.set(name, node)
       nodes.push(node)
     }
     // A bare reference may precede the declaration. Upgrade in place to preserve edge IDs.
-    const label = capsule ?? action ?? decision ?? circle
+    const label = capsule ?? action ?? decision ?? circle ?? rounded
     if (label !== undefined) {
-      node.label = label
+      node.label = unwrapLabel(label)
       node.nodeType = capsule ? 'start' : decision ? 'decision' : 'action'
+      if (circle || rounded) report?.(line, 'shape')
     }
     return node.id
   }
 
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-
-    // 非节点关键字行
-    if (/^(?:%%|end$|(?:subgraph|direction|style|classDef|class|cssClass|click|linkStyle)\s)/i.test(line)) continue
-
-    const split = splitMermaidEdgeLine(line)
-    if (!split) {
-      // 只声明、不连线的节点也要保留
-      parseNodeRef(line)
-      continue
-    }
-
-    const { parts, guards } = split
-    for (let p = 0; p < parts.length - 1; p++) {
-      const srcId = parseNodeRef(parts[p])
-      const tgtId = parseNodeRef(parts[p + 1])
-      // A partial graph would silently replace the current diagram on import.
-      if (!srcId || !tgtId) return null
-      edges.push({ id: uid(), source: srcId, target: tgtId, guard: guards[p] })
-    }
-  }
+  const edges = readGraph(code, parseNodeRef, report)
+  if (!edges) return null
 
   // Refine start/end：≥1 个 ([...]) 时首个为 start、末个为 end，
   // 中间的药丸节点一律降级为 action（原实现让中间节点都停留在 start，活动图会出现多个开始节点）

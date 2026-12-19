@@ -33,6 +33,22 @@ for (const route of centered) {
 }
 console.log('PASS midpoint ports with perpendicular exits')
 
+// The south/south pair follows 15 discarded port pairs. Their original
+// indices break a near tie between the preferred fan and the shorter detour.
+function fixedPortRoute(y: number) {
+  const pair = [
+    { id: 'a', x: 0, y: 0, w: 112, h: 44 },
+    { id: 'b', x: 315, y: 0, w: 112, h: 44 },
+  ]
+  const fan = [[56, 44], [56, y], [371, y], [371, 44]]
+  return routeRelations(pair, [{
+    id: 'ab', srcId: 'a', tgtId: 'b', label: '', srcCard: '', tgtCard: '', sourceSide: 'SOUTH', targetSide: 'SOUTH',
+  }], { routeOnly: true, separateOverlaps: true, skipCards: true, fanLines: new Map([['ab', fan]]) })[0].points
+}
+assert.deepEqual(fixedPortRoute(402), [[56, 44], [56, 402], [371, 402], [371, 44]])
+assert.deepEqual(fixedPortRoute(403), [[56, 44], [56, 68], [371, 68], [371, 44]])
+console.log('PASS fixed ports preserve candidate order and fan preference')
+
 // Crossings near a foreign endpoint must not disappear when common stubs are ignored.
 const w = estimateEntityWidth('A')
 const nearEndpoint = {

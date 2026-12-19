@@ -228,3 +228,46 @@
 @media (prefers-reduced-motion: no-preference) {
   .canvas-loading { animation: spin .8s linear infinite; }
 }
+
+.project-picker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-left: 24px;
+  padding: 5px 10px;
+  color: var(--accent);
+  background: #f6f7fd;
+  border: 1px solid #e5e8f5;
+  border-radius: 9px;
+  text-align: left;
+}
+.project-picker:hover { background: var(--accent-soft); border-color: #cdd2f8; }
+.project-picker svg { flex: none; }
+.project-picker span { min-width: 78px; max-width: min(16vw, 185px); line-height: 1.35; }
+.project-picker :is(small, b) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-picker small { color: var(--muted); font-size: 11px; }
+.project-picker b { color: var(--ink); font-size: 13px; font-weight: 600; }
+.project-picker i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #d97706; }
+@media(max-width: 1100px) {
+  .project-picker { margin-left: 14px; gap: 6px; }
+  .project-picker span { min-width: 56px; max-width: 110px; }
+  .contact-action span { display: none; }
+}
+@media(max-width: 930px) {
+  .templates-action { display: none; }
+  .project-picker span { max-width: 90px; }
+}
+@media(max-width: 760px) {
+  .project-picker { padding: 7px; margin-left: 9px; height: 34px; }
+  .project-picker span, .project-picker svg:last-child { display:none; }
+}
+@media(max-width: 410px) {
+  .project-picker { margin-left: 3px; }
+  .brand { flex: none; }
+}
+@media(max-width: 355px) {
+  .project-picker { position: relative; }
+  .project-picker i { position: absolute; right: 1px; top: 1px; }
+  .app-bar { padding-inline: 5px; }
+  .app-bar .toolbar-icon, .app-bar .toolbar-action { width: 31px; }
+}

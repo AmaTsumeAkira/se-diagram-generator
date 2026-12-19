@@ -184,3 +184,21 @@
   .editor-hide { top: 6px; }
   .editor-footer { display: none; }
 }
+
+.draft-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 5px 17px;
+  background: #fff8e7;
+  color: #845116;
+  font-size: 12px;
+}
+.draft-state button {
+  flex: none;
+  padding: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

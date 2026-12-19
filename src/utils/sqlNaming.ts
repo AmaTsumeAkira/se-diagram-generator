@@ -163,7 +163,7 @@ for (const [word, concept] of Object.entries(TABLE_WORDS)) {
 const roles = aliasIndex(ROLE_ALIASES)
 const bridgeVerbs = aliasIndex(BRIDGE_ALIASES)
 const verbs = new Set([...roles.values(), ...bridgeVerbs.values(), ...Object.values(RELATIONS).flatMap(row => Object.values(row))])
-const people = new Set('用户 会员 管理员 客户 员工 主管 人员 账户 学生 教师 医生 患者 读者 作者 商家 司机 快递员 住客 乘客 导师 应聘者 客服 业主 租户'.split(' '))
+const people = new Set('用户 会员 管理员 客户 员工 主管 人员 账户 学生 教师 医生 患者 读者 作者 商家 司机 快递员 住客 乘客 导师 应聘者 客服 业主 所有者 租户 维修人员'.split(' '))
 
 function nounParts(name: string) {
   const cleaned = baseOf(name).replace(/(?:基本信息|基础信息|详细信息|信息|数据|主)?表$/, '')
@@ -219,6 +219,7 @@ const fieldClues = [
   ['借阅', 'book_id copy_id 图书编号', 'borrowed_at borrow_date due_date 借阅日期'],
   ['员工', 'employee_no emp_no 工号', 'employee_name dept_id department_id 员工姓名'],
   ['消息', 'sender_id 发件人', 'recipient_id receiver_id 收件人', 'content body 消息内容'],
+  ['报修单', 'facility_id equipment_id 设施编号', 'technician_id repairman_id 维修人员编号', 'fault_description repair_no repair_status 故障描述 报修单号'],
 ].map(([concept, ...groups]) => ({ concept, groups: groups.map(group => group.split(' ')) }))
 
 function fieldConcept(table: SemanticTable) {
@@ -251,6 +252,35 @@ function explicitVerb(comment?: string): string | undefined {
   return named?.[1] ?? (verbs.has(text) ? text : undefined)
 }
 
+// A retired or multi-purpose role is not evidence for any single action. Check
+// the whole annotation before shortening it to the text preceding parentheses.
+export function unsafeRoleHint(column: string, comment?: string) {
+  return [column, comment].some(value => {
+    if (!value) return false
+    const text = sqlNameParts(value.normalize('NFKC')).join('_')
+    return /废弃|停用|弃用|已删除|外部|外系统|第三方|旧系统|老系统|原系统|历史|已失效|不再使用|非|[或与和/、;|&]|(?:^|[^提])及/.test(text) ||
+      /(?:^|[^a-z])(?:deprecated|disabled|obsolete|inactive|external|legacy|archived|old|historical|history|or|and|not)(?:$|[^a-z])/.test(text) ||
+      /(?:状态|时间|日期|金额|方式|姓名|电话|邮箱|地址|类型|意见|结果|标记)(?:_?id|编号)?$/.test(text) ||
+      /(?:^|_)(?:status|time|timestamp|date|at|name|phone|email|amount|flag|type|count)(?:_id)?$/.test(text) ||
+      /[人者方员户师][,(].+[人者方员户师]/.test(text)
+  })
+}
+
+// A bare actor name (teacher_id, 医生编号, etc.) carries no specific action.
+export function isBareActor(value: string) {
+  const stem = fieldStem(value)
+  const concept = concepts.get(stem) ?? concepts.get(singular(stem))
+  return !!concept && people.has(concept) && !roles.has(stem)
+}
+
+/** Model inference is optional, even when a deferred predictor throws. */
+export function predictRoleSafely(predict: RolePredictor, column: string, comment?: string) {
+  try {
+    const action = predict(column, comment)
+    if (action && Object.hasOwn(ROLE_ALIASES, action)) return action
+  } catch { /* Use only the deterministic evidence. */ }
+}
+
 function roleVerb(stem: string, parent: string | undefined, child: string | undefined, self: boolean) {
   if (!stem) return
   if (/^(?:parent|pid|parent_.+|父级.*|上级.*)$/.test(stem) && self) {
@@ -272,8 +302,10 @@ function roleVerb(stem: string, parent: string | undefined, child: string | unde
   }
   // publisher_id referencing a publishing house is not a person posting a message.
   if (parent && !people.has(parent)) return
-  const role = stem.replace(/(?:_(?:user|employee|staff|admin|account|member|person|customer)|_?(?:用户|员工|人员))$/, '')
+  if (parent && isBareActor(stem) && noun(stem) === parent) return
+  const role = stem.replace(/(?:_(?:user|employee|staff|admin|account|member|person|customer)|_?(?:用户|员工|人员|管理员|专员|员))$/, '')
   const context = child && ROLE_CONTEXT[child]
+  if (context && Object.hasOwn(context, stem)) return context[stem]
   if (context && Object.hasOwn(context, role)) return context[role]
   return roles.get(stem) ?? roles.get(role)
 }
@@ -294,12 +326,25 @@ function pairVerb(parent?: string, child?: string): string | undefined {
 /** SQL direction is always referenced table → referencing table. Never derive an edge from a verb. */
 function nameForeignKey(column: string, parent: string | undefined, comment: string | undefined, child: string | undefined,
   self: boolean, predict?: RolePredictor, suggestedRole?: string) {
+  const explicit = explicitVerb(comment)
+  if (explicit) return explicit
+  const actor = !!parent && people.has(parent)
+  if ((!parent || actor) && unsafeRoleHint(column, comment)) return '关联'
   const stem = column.includes(',') ? '' : fieldStem(column)
   const hint = comment && !/废弃|停用|弃用|已删除|deprecated/i.test(comment)
     ? fieldStem(comment.split(/[（(,，;；]/, 1)[0]) : ''
-  return explicitVerb(comment) ?? roleVerb(stem, parent, child, self) ?? roleVerb(hint, parent, child, self) ??
-    suggestedRole ?? pairVerb(parent ?? noun(stem) ?? noun(hint), child) ??
-    (!self && parent && people.has(parent) ? predict?.(column, comment) : undefined) ?? '关联'
+  const byName = roleVerb(stem, parent, child, self)
+  const byNote = roleVerb(hint, parent, child, self)
+  if (byName && byNote && byName !== byNote) return '关联'
+  if (byName) return byName
+  if (byNote) return byNote
+  // A role such as secondary_reviewer_id is more specific than the generic
+  // pair users → orders. Apply the same order for declared and suggested FKs.
+  if (!self && actor && predict) {
+    const action = suggestedRole ?? predictRoleSafely(predict, column, comment)
+    if (action) return action
+  }
+  return pairVerb(parent ?? noun(stem) ?? noun(hint), child) ?? '关联'
 }
 
 export function resolveRelationLabel(column: string, refTable?: string, columnComment?: string, childTable?: string): string {

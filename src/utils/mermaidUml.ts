@@ -1,6 +1,6 @@
+import { readMermaidSource, unwrapLabel, type ReportIssue } from './mermaidSource'
 import type { Edge } from '@xyflow/react'
-import { uid } from './uid'
-import { mermaidLines, splitMermaidEdgeLine } from './mermaidActivity'
+import { readGraph } from './mermaidActivity'
 
 export interface SequenceState {
   participants: {
@@ -41,304 +41,210 @@ export interface DeploymentState {
 
 // ====== Mermaid Parser ======
 
-// Name pattern: supports Chinese, Japanese, Korean + ASCII word chars
-const NAME_RE = '[\\u4e00-\\u9fff\\u3040-\\u309f\\u30a0-\\u30ff\\uac00-\\ud7af\\w]+'
+export function parseMermaidSequence(code: string, report?: ReportIssue): SequenceState | null {
+  const lines = readMermaidSource(code, 'sequence', report)
+  if (!lines) return null
 
-export function parseMermaidSequence(code: string): SequenceState | null {
-  const lines = mermaidLines(code)
-  if (lines.length === 0) return null
-
-  // Find sequenceDiagram block
-  let startIdx = lines.findIndex((l) => l.startsWith('sequenceDiagram'))
-  if (startIdx === -1) {
-    startIdx = 0
-  } else {
-    startIdx += 1
+  const participants: SequenceState['participants'] = []
+  const messages: SequenceState['messages'] = []
+  const byName = new Map<string, SequenceState['participants'][number]>()
+  const getOrCreate = (name: string) => {
+    const existing = byName.get(name)
+    if (existing) return existing
+    const actor = { id: 'participant_' + participants.length, label: name, participantType: 'system' as const }
+    byName.set(name, actor)
+    participants.push(actor)
+    return actor
   }
 
-  const participants: { id: string; label: string; participantType: 'actor' | 'system' | 'database' }[] = []
-  const messages: { id: string; source: string; target: string; label: string; messageType: 'sync' | 'async' | 'return' }[] = []
-  const nameToId = new Map<string, string>()
-
-  const getOrCreateParticipant = (name: string): string => {
-    if (nameToId.has(name)) return nameToId.get(name)!
-    const id = uid()
-    nameToId.set(name, id)
-    participants.push({ id, label: name, participantType: 'system' })
-    return id
-  }
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-
-    // Skip block keywords (with optional labels like "alt 验证成功")
-    if (/^(loop|alt|opt|par|else|end|break|critical|rect|box)\b/.test(line)) continue
-
-    // participant / actor declaration: "participant 客户端" or "participant Alice as A"
-    const partRe = new RegExp(`^(participant|actor)\\s+(${NAME_RE})(?:\\s+as\\s+(.+))?$`)
-    const partMatch = line.match(partRe)
-    if (partMatch) {
-      const name = partMatch[2]
-      const alias = partMatch[3]?.trim() || name
-      const id = getOrCreateParticipant(name)
-      const participant = participants.find(item => item.id === id)!
-      participant.label = alias
-      participant.participantType = partMatch[1] === 'actor' ? 'actor' : 'system'
+  // Frames are not native primitives in this editor. Preserve branch/loop semantics
+  // visibly on each message and tell callers which lines needed this conversion.
+  const frames: { kind: string; caption: string }[] = []
+  const participant = /^(participant|actor)\s+([\p{L}\p{N}_-]+)(?:\s+as\s+(.+))?$/u
+  const message = /^([\p{L}\p{N}_-]+?)\s*(--?>>|-->|->|--?\)|--?x)\s*([+-]?)\s*([\p{L}\p{N}_-]+)\s*:\s*(.+)$/u
+  for (const { text, line } of lines) {
+    const declaration = text.match(participant)
+    if (declaration) {
+      const [, kind, name, alias] = declaration
+      const actor = getOrCreate(name)
+      actor.label = unwrapLabel(alias?.trim() || name)
+      actor.participantType = kind === 'actor' ? 'actor' : 'system'
       continue
     }
-
-    // Note line: skip
-    if (/^Note\b/i.test(line)) continue
-
-    // autonumber: skip
-    if (/^autonumber\b/i.test(line)) continue
-
-    // activate/deactivate: skip
-    if (/^(activate|deactivate)\b/i.test(line)) continue
-
-    // Message line: "客户端->>服务器: 发送登录请求" / "数据库-->>服务器: 返回数据" / "A-)B: 异步"
-    // 箭头取最长优先，避免 --> 被 -> 抢先匹配
-    const msgRe = new RegExp(`^(${NAME_RE})\\s*(--?>>|-->|->>|->|--\\)|-\\)|--x|-x)\\s*[+-]?\\s*(${NAME_RE})\\s*:\\s*(.+)$`)
-    const msgMatch = line.match(msgRe)
-    if (msgMatch) {
-      const src = msgMatch[1]
-      const arrow = msgMatch[2]
-      const tgt = msgMatch[3]
-      const label = msgMatch[4].trim()
-
-      let messageType: 'sync' | 'async' | 'return' = 'sync'
-      if (arrow.includes(')')) messageType = 'async'
-      else if (arrow.startsWith('--')) messageType = 'return'
-
-      const srcId = getOrCreateParticipant(src)
-      const tgtId = getOrCreateParticipant(tgt)
-      messages.push({ id: uid(), source: srcId, target: tgtId, label, messageType })
+    const msg = text.match(message)
+    if (msg) {
+      const [, from, arrow, activation, to, body] = msg
+      if (activation) report?.(line, 'activation')
+      if (arrow.endsWith('x')) report?.(line, 'arrow')
+      const messageType = arrow.includes(')') ? 'async' : arrow.startsWith('--') ? 'return' : 'sync'
+      const prefix = frames.map(frame => frame.caption).join('')
+      messages.push({ id: 'message_' + messages.length, source: getOrCreate(from).id, target: getOrCreate(to).id,
+        label: prefix + body.trim(), messageType })
+      continue
     }
+    const frame = text.match(/^(loop|alt|opt|par|break|critical|rect|box)(?:\s|$)/)
+    if (frame) {
+      const styleOnly = frame[1] === 'rect' || frame[1] === 'box'
+      frames.push({ kind: frame[1], caption: styleOnly ? '' : '[' + text + '] ' })
+      report?.(line, styleOnly ? 'presentation' : 'fragment')
+      continue
+    }
+    if (text === 'end') {
+      if (!frames.pop()) return null
+      continue
+    }
+    const branch = text.match(/^(else|and|option)(?:\s|$)/)
+    if (branch) {
+      const current = frames.at(-1)
+      if (!current || current.kind !== (branch[1] === 'else' ? 'alt' : branch[1] === 'and' ? 'par' : 'critical')) return null
+      current.caption = '[' + text + '] '
+      report?.(line, 'fragment')
+      continue
+    }
+    if (/^(?:Note|autonumber)\b/i.test(text)) report?.(line, 'note')
+    else if (/^(?:activate|deactivate)\b/i.test(text)) report?.(line, 'activation')
+    else report?.(line, 'unsupported')
   }
 
-  if (participants.length === 0) return null
+  if (!participants.length || frames.length) return null
   return { participants, messages }
 }
 
-export function parseMermaidClass(code: string): {
-  classes: { id: string; label: string; attributes: string[]; methods: string[]; isAbstract?: boolean; stereotype?: string; type?: 'class' | 'interface' | 'enum' }[]
-  relations: { id: string; source: string; target: string; relationType: string; label?: string; sourceMultiplicity?: string; targetMultiplicity?: string }[]
-} | null {
-  const lines = mermaidLines(code)
-  if (lines.length === 0) return null
-
-  let startIdx = lines.findIndex((l) => l.startsWith('classDiagram'))
-  if (startIdx === -1) return null
-  startIdx += 1
-
-  const classes: { id: string; label: string; attributes: string[]; methods: string[]; isAbstract?: boolean; stereotype?: string; type?: 'class' | 'interface' | 'enum' }[] = []
-  const relations: { id: string; source: string; target: string; relationType: string; label?: string; sourceMultiplicity?: string; targetMultiplicity?: string }[] = []
-  const nameToId = new Map<string, string>()
-
-  const getOrCreateClass = (name: string): string => {
-    if (nameToId.has(name)) return nameToId.get(name)!
-    const id = uid()
-    nameToId.set(name, id)
-    classes.push({ id, label: name, attributes: [], methods: [] })
-    return id
-  }
-
-  const applyStereotype = (clsId: string, kind: string) => {
-    const cls = classes.find((c) => c.id === clsId)
-    if (!cls) return
-    const k = kind.toLowerCase()
-    if (k === 'interface') { cls.type = 'interface'; cls.stereotype = 'interface' }
-    else if (k === 'abstract') { cls.isAbstract = true; cls.stereotype = 'abstract' }
-    else if (k === 'enum' || k === 'enumeration') { cls.type = 'enum'; cls.stereotype = 'enum' }
-  }
-
-  let currentClassId: string | null = null
-
-  // 关系模式：第三个元素表示是否需要交换 source/target（继承和实现的箭头指向父类或接口）
-  const relationPatterns: [RegExp, string, boolean][] = [
-    [/\s*<\|--\s*/, 'inheritance', true],
-    [/\s*--\|>\s*/, 'inheritance', false],
-    [/\s*\*--\s*/, 'composition', false],
-    [/\s*--\*\s*/, 'composition', true],
-    [/\s*o--\s*/, 'aggregation', false],
-    [/\s*--o\s*/, 'aggregation', true],
-    [/\s*<\|\.\.\s*/, 'implementation', true],
-    [/\s*\.\.\|>\s*/, 'implementation', false],
-    [/\s*\.\.>\s*/, 'dependency', false],
-    [/\s*<\.\.\s*/, 'dependency', true],
-    [/\s*-->\s*/, 'association', false],
-    [/\s*<--\s*/, 'association', true],
-    [/\s*--\s*/, 'association', false],
-  ]
-
-  const nameOnlyRe = new RegExp(`^(${NAME_RE})$`)
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-
-    // "class Animal" / "class Animal {"
-    const classStartMatch = line.match(new RegExp(`^class\\s+(${NAME_RE})\\s*(\\{)?\\s*$`))
-    if (classStartMatch) {
-      const cid = getOrCreateClass(classStartMatch[1])
-      // 只有带 { 才进入成员块；`class X` 只是声明
-      currentClassId = classStartMatch[2] ? cid : null
-      continue
-    }
-
-    // 类块结束
-    if (line === '}' || line.startsWith('}')) {
-      currentClassId = null
-      continue
-    }
-
-    // <<interface>> X / <<abstract>> X / 块内 <<interface>>
-    const stereoLine = line.match(/^<<\s*(interface|abstract|enum|enumeration)\s*>>\s*(.*)$/i)
-    if (stereoLine) {
-      const target = stereoLine[2].trim()
-      let cid: string | null
-      if (target) {
-        const t = target.match(nameOnlyRe)
-        cid = t ? getOrCreateClass(t[1]) : getOrCreateClass(target)
-      } else {
-        cid = currentClassId
-      }
-      if (cid) applyStereotype(cid, stereoLine[1])
-      continue
-    }
-
-    // 块内成员
-    if (currentClassId) {
-      const cls = classes.find((c) => c.id === currentClassId)
-      if (cls) {
-        // 方法：带括号（方法名允许中文）
-        if (/^[+#-]?\s*[^()]+\([^)]*\)\s*.*$/.test(line)) {
-          cls.methods.push(line.trim())
-          continue
-        }
-        cls.attributes.push(line.trim())
-        continue
-      }
-    }
-
-    // 独立声明行（不连线）：直接登记，避免关系行里同名节点重复
-    // 这些是 Mermaid 的非类声明关键字，不能当类名登记
-    if (/^(direction|note|style|classDef|cssClass|click|linkStyle)\b/i.test(line)) continue
-    const bare = line.match(nameOnlyRe)
-    if (bare) { getOrCreateClass(bare[1]); continue }
-
-    // "ClassName : member"（成员单独成行，Mermaid 另一种常见写法）
-    const memberLine = line.match(new RegExp(`^(${NAME_RE})\\s*:\\s*(.+)$`))
-    if (memberLine) {
-      const cid = getOrCreateClass(memberLine[1])
-      const cls = classes.find((c) => c.id === cid)
-      const member = memberLine[2].trim()
-      if (cls) {
-        if (/\([^)]*\)/.test(member)) cls.methods.push(member)
-        else cls.attributes.push(member)
-      }
-      continue
-    }
-
-    // 关系行：两侧都必须是类名（支持中文）
-    let foundRelation = false
-    for (const [pattern, relType, swap] of relationPatterns) {
-      const relRe = new RegExp(String.raw`^(${NAME_RE})(?:\s+"([^"]+)")?${pattern.source}(?:"([^"]+)"\s+)?(${NAME_RE})(?:\s*:\s*(.+))?$`)
-      const relMatch = line.match(relRe)
-      if (relMatch) {
-        const [, left, leftCount, rightCount, right, caption] = relMatch
-        const [srcName, tgtName] = swap ? [right, left] : [left, right]
-        const [sourceMultiplicity, targetMultiplicity] = swap ? [rightCount, leftCount] : [leftCount, rightCount]
-        const relLabel = caption?.trim() || undefined
-        const srcId = getOrCreateClass(srcName)
-        const tgtId = getOrCreateClass(tgtName)
-        relations.push({ id: uid(), source: srcId, target: tgtId, relationType: relType, label: relLabel, sourceMultiplicity, targetMultiplicity })
-        foundRelation = true
-        break
-      }
-    }
-    if (foundRelation) continue
-  }
-
-  if (classes.length === 0) return null
-  return { classes, relations }
+export interface MermaidClassState {
+  classes: {
+    id: string
+    label: string
+    attributes: string[]
+    methods: string[]
+    isAbstract?: boolean
+    stereotype?: string
+    type?: 'class' | 'interface' | 'enum'
+  }[]
+  relations: {
+    id: string
+    source: string
+    target: string
+    relationType: string
+    label?: string
+    sourceMultiplicity?: string
+    targetMultiplicity?: string
+  }[]
 }
 
-export function parseMermaidDeployment(code: string): DeploymentState | null {
-  const lines = mermaidLines(code)
-  if (lines.length === 0) return null
+// The domain model always points inheritance and implementation at the base
+// class/interface. When reversing an arrow we must also swap its multiplicities.
+const relationTypes: Record<string, [string, boolean]> = {
+  '<|--': ['inheritance', true], '--|>': ['inheritance', false],
+  '*--': ['composition', false], '--*': ['composition', true],
+  'o--': ['aggregation', false], '--o': ['aggregation', true],
+  '<|..': ['implementation', true], '..|>': ['implementation', false],
+  '..>': ['dependency', false], '<..': ['dependency', true],
+  '-->': ['association', false], '<--': ['association', true], '--': ['association', false],
+}
 
-  let startIdx = lines.findIndex((l) => /^(flowchart|graph)\s+(TD|TB|BT|LR|RL)/i.test(l))
-  if (startIdx === -1) return null
-  startIdx += 1
-
-  const nodes: DeploymentState['nodes'] = []
-  const edges: DeploymentState['edges'] = []
-  const nameToId = new Map<string, string>()
-
-  // Parse a node reference like "server[Web服务器]", "db[(MySQL)]"
-  const parseNodeRef = (ref: string): string | null => {
-    ref = ref.trim()
-    if (!ref) return null
-
-    const push = (nodeId: string, nodeType: DeploymentState['nodes'][number]['nodeType'], rawLabel: string) => {
-      const id = nameToId.get(nodeId) ?? uid()
-      const [label, technology] = rawLabel.split(':::', 2)
-      const existing = nodes.find(node => node.id === id)
-      if (existing) Object.assign(existing, { label, nodeType, technology })
-      else {
-        nameToId.set(nodeId, id)
-        nodes.push({ id, label, nodeType, technology })
-      }
-      return id
-    }
-
-    // [(text)] → database node
-    let m = ref.match(/^(\w+)\[\((.+?)\)\]$/)
-    if (m) return push(m[1], 'database', m[2])
-
-    // [text] → server node
-    m = ref.match(/^(\w+)\[(.+?)\]$/)
-    if (m) return push(m[1], 'server', m[2])
-
-    // ((text)) → component（圆形节点）
-    m = ref.match(/^(\w+)\(\((.+?)\)\)$/)
-    if (m) return push(m[1], 'component', m[2])
-
-    // (text) → node（圆角节点）
-    m = ref.match(/^(\w+)\((.+?)\)$/)
-    if (m) return push(m[1], 'node', m[2])
-
-    // {text} → artifact（菱形/六边形按制品处理）
-    m = ref.match(/^(\w+)\{(.+?)\}$/)
-    if (m) return push(m[1], 'artifact', m[2])
-
-    // Bare ID → server node
-    m = ref.match(/^(\w+)$/)
-    if (m) return nameToId.get(m[1]) ?? push(m[1], 'server', m[1])
-
-    return null
+export function parseMermaidClass(code: string, report?: ReportIssue): MermaidClassState | null {
+  const lines = readMermaidSource(code, 'class', report)
+  if (!lines) return null
+  type ClassNode = MermaidClassState['classes'][number]
+  const classes: ClassNode[] = []
+  const relations: MermaidClassState['relations'] = []
+  const byName = new Map<string, ClassNode>()
+  const getOrCreate = (name: string) => {
+    const existing = byName.get(name)
+    if (existing) return existing
+    const cls: ClassNode = { id: 'class_' + classes.length, label: name, attributes: [], methods: [] }
+    byName.set(name, cls)
+    classes.push(cls)
+    return cls
   }
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-    if (/^(subgraph|end|direction|style|classDef|class|cssClass|click|linkStyle|%%)\b/i.test(line)) continue
-
-    const split = splitMermaidEdgeLine(line)
-    if (!split) {
-      // 只声明不连线的节点
-      parseNodeRef(line)
+  const stereotype = (cls: ClassNode, kind: string) => {
+    const k = kind.toLowerCase()
+    if (k === 'interface') cls.type = cls.stereotype = 'interface'
+    else if (k === 'abstract') { cls.isAbstract = true; cls.stereotype = 'abstract' }
+    else if (k === 'enum' || k === 'enumeration') cls.type = cls.stereotype = 'enum'
+    else cls.stereotype = kind
+  }
+  const member = (cls: ClassNode, value: string) => {
+    const item = value.trim()
+    if (!item) return
+    const mark = item.match(/^<<\s*([^<>]+?)\s*>>$/)
+    if (mark) stereotype(cls, mark[1])
+    else if (/\([^)]*\)/.test(item)) cls.methods.push(item)
+    else cls.attributes.push(item)
+  }
+  let current: ClassNode | undefined
+  for (const { text, line } of lines) {
+    const decl = text.match(/^class\s+([\p{L}\p{N}_]+)(?:\["([^"]+)"\])?\s*(?:\{(.*))?$/u)
+    if (decl) {
+      if (current) return null
+      const cls = getOrCreate(decl[1])
+      if (decl[2]) cls.label = decl[2]
+      if (decl[3] !== undefined) current = cls
+      else continue
+    }
+    if (current) {
+      const body = (decl?.[3] ?? text).trim()
+      const closed = body.endsWith('}')
+      for (const item of (closed ? body.slice(0, -1) : body).split(';')) member(current, item)
+      if (closed) current = undefined
       continue
     }
-    const { parts, guards } = split
-    for (let p = 0; p < parts.length - 1; p++) {
-      const srcId = parseNodeRef(parts[p])
-      const tgtId = parseNodeRef(parts[p + 1])
-      if (!srcId || !tgtId) return null
-      const label = guards[p]
-      edges.push({ id: uid(), source: srcId, target: tgtId, ...(label ? { label } : {}) })
+    const mark = text.match(/^<<\s*([^<>]+?)\s*>>\s*([\p{L}\p{N}_]+)$/u)
+    if (mark) {
+      stereotype(getOrCreate(mark[2]), mark[1])
+      continue
     }
+    if (/^(direction|note|style|classDef|cssClass|click|linkStyle)\s/i.test(text)) {
+      report?.(line, /^note\b/i.test(text) ? 'note' : 'presentation')
+      continue
+    }
+    const single = text.match(/^([\p{L}\p{N}_]+)(?:\s*:\s*(.+))?$/u)
+    if (single) {
+      const cls = getOrCreate(single[1])
+      if (single[2]) member(cls, single[2])
+      continue
+    }
+    const edge = text.match(/^([\p{L}\p{N}_]+)(?:\s+"([^"]+)")?\s*(<\|--|--\|>|\*--|--\*|o--|--o|<\|\.\.|\.\.\|>|\.\.>|<\.\.|-->|<--|--)\s*(?:"([^"]+)"\s+)?([\p{L}\p{N}_]+)(?:\s*:\s*(.+))?$/u)
+    if (!edge) {
+      report?.(line, 'unsupported')
+      continue
+    }
+    const [, left, leftCount, arrow, rightCount, right, caption] = edge
+    const [relationType, swap] = relationTypes[arrow]
+    const [source, target] = swap ? [right, left] : [left, right]
+    relations.push({
+      id: 'relation_' + relations.length, relationType, label: caption?.trim(),
+      source: getOrCreate(source).id, target: getOrCreate(target).id,
+      sourceMultiplicity: swap ? rightCount : leftCount, targetMultiplicity: swap ? leftCount : rightCount,
+    })
   }
+  return classes.length && !current ? { classes, relations } : null
+}
 
-  if (nodes.length === 0) return null
+export function parseMermaidDeployment(code: string, report?: ReportIssue): DeploymentState | null {
+  const nodes: DeploymentState['nodes'] = []
+  const byName = new Map<string, DeploymentState['nodes'][number]>()
+  const parseNodeRef = (ref: string) => {
+    const match = ref.match(/^([\p{L}\p{N}_-]+)(?:\[\((.+?)\)\]|\[(.+?)\]|\(\((.+?)\)\)|\((.+?)\)|\{(.+?)\})?$/u)
+    if (!match) return null
+    const [, name, database, server, component, rounded, artifact] = match
+    let node = byName.get(name)
+    if (!node) {
+      node = { id: 'node_' + nodes.length, label: name, nodeType: 'server' }
+      byName.set(name, node)
+      nodes.push(node)
+    }
+    const raw = database ?? server ?? component ?? rounded ?? artifact
+    if (raw !== undefined) {
+      const [label, ...technology] = unwrapLabel(raw).split(':::')
+      node.label = label
+      node.technology = technology.length ? technology.join(':::') : undefined
+      node.nodeType = database ? 'database' : component ? 'component' : rounded ? 'node' : artifact ? 'artifact' : 'server'
+    }
+    return node.id
+  }
+  const parsed = readGraph(code, parseNodeRef, report)
+  if (!parsed || !nodes.length) return null
+  const edges = parsed.map(({ guard, ...edge }) => ({ ...edge, ...(guard ? { label: guard } : {}) }))
   return { nodes, edges }
 }

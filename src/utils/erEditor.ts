@@ -1,5 +1,6 @@
 import type { AttributeOffset, ERField, JunctionRelation } from '../types/diagram'
 import { parseDiagram, type ConfigLike } from './configSerialize'
+import { parseEditorDiagram } from './editorInput'
 import { compactChenLayout } from './erCompactLayout'
 import { parseFieldsText } from './erFields'
 import { layoutErEntities } from './erLayout'
@@ -21,7 +22,7 @@ export interface ERState {
     fields?: ERField[]
     junction?: boolean
     junctionRelation?: JunctionRelation
-    /** Keep spaces, blank lines and the caret intact until Apply. Never persisted. */
+    /** Keep the exact text in this tab's draft only, never in the committed drawing. */
     fieldsText?: string
   }[]
   relationships: {
@@ -43,6 +44,13 @@ export interface ERState {
     sourceCardAt?: { x: number; y: number }
     targetCardAt?: { x: number; y: number }
   }[]
+}
+
+type Relation = ERState['relationships'][number]
+export type LabelReview = Record<string, string>
+
+export function labelKey(rel: Relation) {
+  return JSON.stringify([rel.diamondId ?? rel.id, rel.source, rel.target, rel.label])
 }
 
 export function configToERState(cfg: ConfigLike): ERState {
@@ -72,6 +80,26 @@ export function configToERState(cfg: ConfigLike): ERState {
     }
   })
   return { entities, relationships }
+}
+
+/** The draft JSON already includes the edited fields. Keep the original fields as
+ * the reference for matching moves when the user changes the raw text again.
+ * Only pass a base with the same content revision as the draft. */
+export function restoreERForm(cfg: ConfigLike, fields?: Record<string, string>, base?: ConfigLike): ERState {
+  const form = configToERState(cfg)
+  if (!fields) return form
+  const original = base && new Map(base.nodes.filter(n => n.type === 'erEntity').map(n => [n.id, n.data]))
+  for (const entity of form.entities) {
+    const text = fields[entity.id]
+    if (typeof text !== 'string') continue
+    entity.fieldsText = text
+    if (!original) continue
+    const table = original.get(entity.id)
+    entity.fields = table?.fields
+    entity.junction = table?.junction === true || undefined
+    entity.junctionRelation = table?.label === entity.label ? table.junctionRelation : undefined
+  }
+  return form
 }
 
 function withFieldMoves(fields: ERField[] | undefined, previous: ERField[] = []) {
@@ -143,6 +171,16 @@ export function chenProjection(state: ERState): ERState {
 export function erToJson(state: ERState, clearAttributeMoves = false): string {
   const nodes: Record<string, unknown>[] = []
   const edges: Record<string, unknown>[] = []
+  // Full paths use e_<relation id> for routing. Never let an automatically named
+  // half-edge reuse one of those IDs or another pair containing underscores.
+  const edgeIds = new Set(state.relationships.filter(rel => (rel.line?.length ?? 0) >= 2).map(rel => 'e_' + rel.id))
+  function halfEdgeId(source: string, target: string) {
+    const base = `e_${source}_${target}`
+    let id = base, suffix = 1
+    while (edgeIds.has(id)) id = `${base}_${++suffix}`
+    edgeIds.add(id)
+    return id
+  }
   state.entities.forEach((ent) => {
     const fields = ent.fieldsText === undefined ? ent.fields : withFieldMoves(parseFieldsText(ent.fieldsText), ent.fields)
     nodes.push({
@@ -169,13 +207,13 @@ export function erToJson(state: ERState, clearAttributeMoves = false): string {
     } else {
       // 自动布局：实体->菱形 / 菱形->实体 两段
       edges.push({
-        id: `e_${rel.source}_${diamondId}`,
+        id: halfEdgeId(rel.source, diamondId),
         source: rel.source,
         target: diamondId,
         data: { sourceCard: rel.sourceCard, sourceRole: rel.sourceRole, targetCard: '' },
       })
       edges.push({
-        id: `e_${diamondId}_${rel.target}`,
+        id: halfEdgeId(diamondId, rel.target),
         source: diamondId,
         target: rel.target,
         data: { sourceCard: '', targetCard: rel.targetCard, targetRole: rel.targetRole },
@@ -208,4 +246,12 @@ export function layoutErState(s: ERState, center: string): ERState {
       return { ...e, x: p?.x, y: p?.y }
     }),
   }
+}
+
+/** Drafts retain edits immediately, but pinning a center should only run once at Apply time. */
+export function finalizeErDraft(json: string, centerId: unknown): string {
+  if (typeof centerId !== 'string' || !centerId || centerId === 'auto') return json
+  const state = configToERState(parseEditorDiagram('er', json))
+  if (!state.entities.some(entity => entity.id === centerId)) return json
+  return erToJson(layoutErState(state, centerId))
 }

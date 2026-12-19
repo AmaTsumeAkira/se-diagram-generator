@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { safeGetItem, safeSetItem } from '../hooks/useDiagramPersistence'
+import { safeGetItem, safeSetItem } from '../workspace/legacy'
 import { parseVisitStats, recordVisit, type VisitStats } from '../utils/visitStats'
 
 function cachedStats(key: string) {

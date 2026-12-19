@@ -1,0 +1,2686 @@
+[
+  {
+    "domain": "港区冷链",
+    "table": "yard_handover",
+    "column": "crewRef",
+    "comment": "交接双方共用，依旧单据方向确定",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "storage_invoice",
+    "column": "issuedById",
+    "comment": "这张堆存费发票是谁开的",
+    "accept": [
+      "开具",
+      "开票",
+      "出具",
+      "开立"
+    ],
+    "family": "开具"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "customs_batch",
+    "column": "xid_2",
+    "comment": "旧关联系统预留位",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "seal_photo",
+    "column": "uploader_id",
+    "comment": "",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "quay_power_request",
+    "column": "applicant_id",
+    "comment": "",
+    "accept": [
+      "申请",
+      "申报"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "last_mile_run",
+    "column": "deliveryDriverId",
+    "comment": "负责把冻品送到门店的司机",
+    "accept": [
+      "配送",
+      "送货",
+      "运送",
+      "派送",
+      "送达",
+      "运输"
+    ],
+    "family": "配送"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "release_notice",
+    "column": "sent_by",
+    "comment": "放行电子回执的发送人",
+    "accept": [
+      "发送",
+      "发出",
+      "发放"
+    ],
+    "family": "发送"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "power_log",
+    "column": "ref_uid",
+    "comment": "断电告警解除时间，精确到分钟",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "cargo_exception",
+    "column": "dutyUid",
+    "comment": "在码头系统中办理货损异议的经办人",
+    "accept": [
+      "处理",
+      "经办",
+      "处置",
+      "办理",
+      "受理"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "seal_check",
+    "column": "uploaded_by",
+    "comment": "最终核准交箱的关务主管",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "gate_receipt",
+    "column": "cashier_id",
+    "comment": "在闸口收取押箱款的当班出纳",
+    "accept": [
+      "收取",
+      "收款",
+      "收费",
+      "收缴"
+    ],
+    "family": "收取"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "reefer_booking",
+    "column": "contactUid",
+    "comment": "订舱联络人",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "chiller_service",
+    "column": "tech_uid",
+    "comment": "动手修好压缩机的冷机工",
+    "accept": [
+      "维修",
+      "修理",
+      "修复",
+      "检修",
+      "修好"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "drayage_job",
+    "column": "truck_allocator_id",
+    "comment": "为短驳任务分配车辆的调度员",
+    "accept": [
+      "分配",
+      "调配",
+      "指派",
+      "分派",
+      "调度"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "reefer_manifest",
+    "column": "openedByUid",
+    "comment": "为本航次新建舱单的理货员",
+    "accept": [
+      "创建",
+      "新建",
+      "建立",
+      "建档",
+      "录入"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "plug_in_charge",
+    "column": "payerUid",
+    "comment": "实际付清接电费的货代",
+    "accept": [
+      "支付",
+      "付款",
+      "缴费",
+      "缴纳",
+      "付费"
+    ],
+    "family": "支付"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "berth_bulletin",
+    "column": "publishedBy",
+    "comment": "",
+    "accept": [
+      "发布",
+      "公布",
+      "刊发"
+    ],
+    "family": "发布"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "stowage_plan",
+    "column": "last_amended_by",
+    "comment": "最后一次改动冷箱配载图的是谁",
+    "accept": [
+      "修改",
+      "修订",
+      "更改",
+      "编辑",
+      "更新",
+      "调整"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "港区冷链",
+    "table": "temp_alert",
+    "column": "smsRecipientId",
+    "comment": "冷柜超温短信送到哪位值班员手里",
+    "accept": [
+      "接收",
+      "收到",
+      "收取"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "folio_catalog",
+    "column": "catalogueCreatorId",
+    "comment": "最初建立此卷著录卡的馆员",
+    "accept": [
+      "创建",
+      "建立",
+      "新建",
+      "建档",
+      "编目",
+      "著录"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "binding_notes",
+    "column": "revised_by_id",
+    "comment": "校改装帧说明的版本责任人",
+    "accept": [
+      "修改",
+      "修订",
+      "校改",
+      "编辑",
+      "更改",
+      "更新"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "legacy_annotation",
+    "column": "u_key",
+    "comment": "对应前系统的账户编码",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "deposit_packet",
+    "column": "received_by",
+    "comment": "接收寄存原件并在封套上签名的库管",
+    "accept": [
+      "接收",
+      "签收",
+      "收取",
+      "收件"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "restoration_course",
+    "column": "host_uid",
+    "comment": "具体承办本期装裱研习班的馆员",
+    "accept": [
+      "承办",
+      "举办",
+      "组织",
+      "主办"
+    ],
+    "family": "承办"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "scan_queue",
+    "column": "actor_ref",
+    "comment": "扫描进度，待上传或已上传",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "apprentice_log",
+    "column": "mentorUserId",
+    "comment": "亲自指导学徒配浆糊的师傅",
+    "accept": [
+      "指导",
+      "带教",
+      "辅导",
+      "传授"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "volume_movement",
+    "column": "readerRef",
+    "comment": "借出时记借阅人，交回时记还书人",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "scroll_checkout",
+    "column": "returned_by_user",
+    "comment": "把手卷交还书库的借书人",
+    "accept": [
+      "归还",
+      "交还",
+      "返还",
+      "还书",
+      "退还"
+    ],
+    "family": "归还"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "folio_grant",
+    "column": "approvedById",
+    "comment": "提出原件复制申请的研究者",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "rubbing_scan",
+    "column": "operatorRef",
+    "comment": "将拓片高清原图传到馆内资源库的人",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "donation_history",
+    "column": "originalOwnerId",
+    "comment": "旧藏家",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "open_catalogue",
+    "column": "web_editor_uid",
+    "comment": "把整理好的书目正式发布到馆网的人",
+    "accept": [
+      "发布",
+      "公布",
+      "刊发",
+      "上线"
+    ],
+    "family": "发布"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "repair_proposal",
+    "column": "submittedById",
+    "comment": "",
+    "accept": [
+      "提交",
+      "递交",
+      "报送"
+    ],
+    "family": "提交"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "rare_book_access",
+    "column": "authorized_by",
+    "comment": "同意善本出库的终审签批人",
+    "accept": [
+      "审批",
+      "批准",
+      "授权",
+      "核准",
+      "签批"
+    ],
+    "family": "审批"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "collation_sheet",
+    "column": "proofReviewerId",
+    "comment": "核对校勘底稿、给出复核意见的编校",
+    "accept": [
+      "审核",
+      "复核",
+      "审查",
+      "校核",
+      "核对",
+      "校对"
+    ],
+    "family": "审核"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "facsimile_loan",
+    "column": "reader_uid",
+    "comment": "本次借阅影印本的读者",
+    "accept": [
+      "借阅",
+      "借用",
+      "借",
+      "借书"
+    ],
+    "family": "借阅"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "deacidifier_ticket",
+    "column": "repairedBy",
+    "comment": "",
+    "accept": [
+      "维修",
+      "修复",
+      "修理",
+      "检修"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "古籍保护",
+    "table": "expert_visit",
+    "column": "inviter_uid",
+    "comment": "给纸张鉴定专家发出邀约的馆方人员",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "track_possession",
+    "column": "permitApproverId",
+    "comment": "有权批准夜间封锁作业的人",
+    "accept": [
+      "审批",
+      "批准",
+      "核准",
+      "审定"
+    ],
+    "family": "审批"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "service_diagram",
+    "column": "editUserId",
+    "comment": "修订末班车交路的行车计划员",
+    "accept": [
+      "修改",
+      "编辑",
+      "修订",
+      "更新",
+      "更改",
+      "调整"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "ticket_topup",
+    "column": "paidByUser",
+    "comment": "本次充值的实际付款账户",
+    "accept": [
+      "支付",
+      "付款",
+      "付费",
+      "充值"
+    ],
+    "family": "支付"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "train_hold",
+    "column": "staff_idx",
+    "comment": "扣车开始及解除时刻",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "headway_record",
+    "column": "user_link",
+    "comment": "",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "fare_gate_fault",
+    "column": "fix_tech_uid",
+    "comment": "负责检修故障闸机的机电技师",
+    "accept": [
+      "维修",
+      "检修",
+      "修理",
+      "修复"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "lost_item_claim",
+    "column": "handledBy",
+    "comment": "",
+    "accept": [
+      "处理",
+      "办理",
+      "经办",
+      "处置",
+      "受理"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "shift_message",
+    "column": "msg_sender_uid",
+    "comment": "",
+    "accept": [
+      "发送",
+      "发出",
+      "发信"
+    ],
+    "family": "发送"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "escort_service",
+    "column": "companionId",
+    "comment": "行动不便乘客的随行亲友",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "route_conflict",
+    "column": "resolvedByUserId",
+    "comment": "本次进路冲突由谁排解",
+    "accept": [
+      "解决",
+      "处理",
+      "排解",
+      "化解",
+      "消除",
+      "排除",
+      "解除"
+    ],
+    "family": "解决"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "dispatch_order",
+    "column": "ackReceiverId",
+    "comment": "确认收到调度命令的司机",
+    "accept": [
+      "接收",
+      "签收",
+      "确认",
+      "收到"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "crew_roster",
+    "column": "shiftAsgnByUid",
+    "comment": "为司机分派当日值乘任务的派班员",
+    "accept": [
+      "分配",
+      "分派",
+      "指派",
+      "排班",
+      "派班"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "trip_refund",
+    "column": "reviewedById",
+    "comment": "签收退款凭证的乘客",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "signal_incident",
+    "column": "rpt_by_uid",
+    "comment": "向控制中心提交初报的值班站长",
+    "accept": [
+      "提交",
+      "上报",
+      "报送",
+      "报告",
+      "填报"
+    ],
+    "family": "提交"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "platform_case",
+    "column": "cctv_uploaded_by",
+    "comment": "",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "excess_fare",
+    "column": "clerkUid",
+    "comment": "服务台实收补票差额的站务员",
+    "accept": [
+      "收取",
+      "收款",
+      "收费",
+      "补收"
+    ],
+    "family": "收取"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "station_key_log",
+    "column": "duty_user_id",
+    "comment": "领取钥匙或归还钥匙时均填此栏",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "cab_training",
+    "column": "coach_id",
+    "comment": "在驾驶室现场带教见习司机的师傅",
+    "accept": [
+      "指导",
+      "带教",
+      "辅导",
+      "培训"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "轨道交通",
+    "table": "station_advisory",
+    "column": "publisher_user_id",
+    "comment": "面向乘客发布临时跳停公告的人员",
+    "accept": [
+      "发布",
+      "公布",
+      "刊发"
+    ],
+    "family": "发布"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "pump_overhaul",
+    "column": "mechanicUid",
+    "comment": "拆修泵站叶轮的机修工",
+    "accept": [
+      "维修",
+      "修理",
+      "检修",
+      "修复",
+      "拆修"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "pump_dispatch",
+    "column": "received_by_uid",
+    "comment": "将派泵通知发往各站的人员",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "meter_receipt",
+    "column": "operator_id",
+    "comment": "缴费人或收款人",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "sluice_register",
+    "column": "entryBy",
+    "comment": "第一次为斗门建档的渠管员",
+    "accept": [
+      "创建",
+      "建档",
+      "建立",
+      "新建",
+      "录入",
+      "登记"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "sluice_snapshot",
+    "column": "usrExt",
+    "comment": "扩展信息第六项",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "rotation_plan",
+    "column": "allocated_by",
+    "comment": "把轮灌时段分给各支渠的配水员",
+    "accept": [
+      "分配",
+      "调配",
+      "安排",
+      "分派"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "canal_hearing",
+    "column": "organizerUid",
+    "comment": "具体承办本次灌溉听证会的工作人员",
+    "accept": [
+      "承办",
+      "组织",
+      "举办",
+      "经办"
+    ],
+    "family": "承办"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "well_parcel",
+    "column": "contractHolderId",
+    "comment": "井旁地块的承包户",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "seepage_report",
+    "column": "submitter_id",
+    "comment": "",
+    "accept": [
+      "提交",
+      "报送",
+      "递交",
+      "上报"
+    ],
+    "family": "提交"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "meter_photo",
+    "column": "picUploaderUid",
+    "comment": "把水表底数照片上传到计量平台的抄表员",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "reservoir_release",
+    "column": "signoffId",
+    "comment": "签批本次开闸放水的分管负责人",
+    "accept": [
+      "审批",
+      "批准",
+      "签批",
+      "核准"
+    ],
+    "family": "审批"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "canal_fee",
+    "column": "tollCollectorUid",
+    "comment": "向农户收取本季水费的水管员",
+    "accept": [
+      "收取",
+      "收费",
+      "收款",
+      "收缴",
+      "征收"
+    ],
+    "family": "收取"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "water_dispute",
+    "column": "mediator_id",
+    "comment": "已成功化解两村争水纠纷的调解员",
+    "accept": [
+      "解决",
+      "化解",
+      "调解",
+      "处理"
+    ],
+    "family": "解决"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "quota_sheet",
+    "column": "checked_by_uid",
+    "comment": "对各村用水定额进行复核的水利员",
+    "accept": [
+      "审核",
+      "复核",
+      "核对",
+      "核查",
+      "校核",
+      "审查"
+    ],
+    "family": "审核"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "drought_relief",
+    "column": "requestedByUid",
+    "comment": "向管理站申请抗旱用水的户代表",
+    "accept": [
+      "申请",
+      "申报",
+      "请求"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "water_meeting",
+    "column": "invite_by_uid",
+    "comment": "邀请各用水户代表来议水的人",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "flood_warning",
+    "column": "warn_sms_by",
+    "comment": "向沿岸村落发送预警短信的防汛员",
+    "accept": [
+      "发送",
+      "发出",
+      "推送"
+    ],
+    "family": "发送"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "irrigation_bill",
+    "column": "fee_paid_by",
+    "comment": "",
+    "accept": [
+      "支付",
+      "缴费",
+      "付款",
+      "缴纳",
+      "付费"
+    ],
+    "family": "支付"
+  },
+  {
+    "domain": "灌区水利",
+    "table": "flow_adjustment",
+    "column": "account_no",
+    "comment": "用水计划审批状态",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "tissue_report",
+    "column": "amendedBy",
+    "comment": "修改镜下描述的病理医师",
+    "accept": [
+      "修改",
+      "修订",
+      "编辑",
+      "更正",
+      "更改",
+      "更新"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "sample_transfer",
+    "column": "specimenRcvdBy",
+    "comment": "在检验窗口签收蜡块的实验员",
+    "accept": [
+      "接收",
+      "签收",
+      "收取",
+      "收件"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "external_consult",
+    "column": "requestor_uid",
+    "comment": "为疑难病例提出会诊申请的主治医师",
+    "accept": [
+      "申请",
+      "提请",
+      "请求",
+      "发起"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "slide_recall",
+    "column": "returnedBy",
+    "comment": "将外借玻片归还病理科的医师",
+    "accept": [
+      "归还",
+      "交还",
+      "返还",
+      "退还",
+      "送还"
+    ],
+    "family": "归还"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "pathology_finding",
+    "column": "reviewerId",
+    "comment": "",
+    "accept": [
+      "审核",
+      "复核",
+      "审查",
+      "评审"
+    ],
+    "family": "审核"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "sample_rack",
+    "column": "extUserId",
+    "comment": "取自院内基础字典",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "case_distribution",
+    "column": "caseAssignedBy",
+    "comment": "",
+    "accept": [
+      "分配",
+      "指派",
+      "分派"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "residency_case",
+    "column": "preceptorUid",
+    "comment": "带教住院医师判读切片的上级医师",
+    "accept": [
+      "指导",
+      "带教",
+      "辅导"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "consult_reply",
+    "column": "reply_sndr_uid",
+    "comment": "把会诊意见发回送检科室的人",
+    "accept": [
+      "发送",
+      "发出",
+      "回复",
+      "反馈"
+    ],
+    "family": "发送"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "multidisciplinary_round",
+    "column": "invitingDoctorId",
+    "comment": "发起本次院外专家邀请的医生",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "slide_review",
+    "column": "applicant_id",
+    "comment": "复核切片并签署复核意见的医师",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "slide_image",
+    "column": "digitizer_uid",
+    "comment": "将切片全景影像上传至会诊云的技师",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "consult_file",
+    "column": "created_by_user_id",
+    "comment": "",
+    "accept": [
+      "创建",
+      "建立",
+      "新建",
+      "建档"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "specimen_route",
+    "column": "courierUid",
+    "comment": "把标本从病区送往中心实验室的配送员",
+    "accept": [
+      "配送",
+      "运送",
+      "送达",
+      "递送",
+      "派送",
+      "转运"
+    ],
+    "family": "配送"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "diagnostic_certificate",
+    "column": "certIssuerUid",
+    "comment": "开具病理诊断证明的医师",
+    "accept": [
+      "开具",
+      "出具",
+      "签发",
+      "开立"
+    ],
+    "family": "开具"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "consult_archive",
+    "column": "staffUid",
+    "comment": "开具报告的医生或签收报告的医生",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "visit_link",
+    "column": "guardian_id",
+    "comment": "受检者的监护人",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "round_schedule",
+    "column": "aux_ref",
+    "comment": "预计会诊开始时间",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "病理会诊",
+    "table": "slide_exception",
+    "column": "processor_user_id",
+    "comment": "负责处理染色异常记录的质控人员",
+    "accept": [
+      "处理",
+      "处置",
+      "经办",
+      "办理"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "公益助学",
+    "table": "camp_program",
+    "column": "local_host_uid",
+    "comment": "负责承办本地夏令营的项目官员",
+    "accept": [
+      "承办",
+      "举办",
+      "组织",
+      "经办"
+    ],
+    "family": "承办"
+  },
+  {
+    "domain": "公益助学",
+    "table": "school_supply_run",
+    "column": "deliveredBy",
+    "comment": "把文具送到乡村教学点的志愿者",
+    "accept": [
+      "配送",
+      "派送",
+      "递送",
+      "送达",
+      "运送",
+      "送货"
+    ],
+    "family": "配送"
+  },
+  {
+    "domain": "公益助学",
+    "table": "homework_session",
+    "column": "tutorUid",
+    "comment": "课后指导孩子完成作业的志愿者",
+    "accept": [
+      "指导",
+      "辅导",
+      "教学",
+      "带教"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "公益助学",
+    "table": "travel_subsidy",
+    "column": "applicantUid",
+    "comment": "申请返乡路费补助的学生",
+    "accept": [
+      "申请",
+      "申报"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "公益助学",
+    "table": "scholarship_grant",
+    "column": "approved_by_uid",
+    "comment": "",
+    "accept": [
+      "审批",
+      "批准",
+      "核准",
+      "审定"
+    ],
+    "family": "审批"
+  },
+  {
+    "domain": "公益助学",
+    "table": "pair_letter",
+    "column": "party_id",
+    "comment": "通信双方之一",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "公益助学",
+    "table": "donation_receipt",
+    "column": "receipt_issuer_id",
+    "comment": "为捐赠人开具公益事业捐赠票据的人员",
+    "accept": [
+      "开具",
+      "开票",
+      "出具",
+      "签发",
+      "开立"
+    ],
+    "family": "开具"
+  },
+  {
+    "domain": "公益助学",
+    "table": "stipend_payment",
+    "column": "cash_collector_id",
+    "comment": "本次转账的实际付款人",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "公益助学",
+    "table": "fund_disclosure",
+    "column": "board_member_id",
+    "comment": "向理事会递交资金使用报告的成员",
+    "accept": [
+      "提交",
+      "递交",
+      "报送",
+      "呈交",
+      "上报"
+    ],
+    "family": "提交"
+  },
+  {
+    "domain": "公益助学",
+    "table": "grant_household",
+    "column": "siblingUid",
+    "comment": "同户在读兄弟姐妹",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "公益助学",
+    "table": "donation_box",
+    "column": "collector_id",
+    "comment": "活动现场负责收取善款的义工",
+    "accept": [
+      "收取",
+      "收款",
+      "接收",
+      "收缴",
+      "收集"
+    ],
+    "family": "收取"
+  },
+  {
+    "domain": "公益助学",
+    "table": "volunteer_roster",
+    "column": "relRef",
+    "comment": "",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "公益助学",
+    "table": "aid_archive",
+    "column": "submissionDeadlineRef",
+    "comment": "材料提交截止日期",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "公益助学",
+    "table": "winter_coat",
+    "column": "parcelReceiverId",
+    "comment": "签收冬衣包裹的驻校老师",
+    "accept": [
+      "接收",
+      "签收",
+      "收取",
+      "收件"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "公益助学",
+    "table": "award_list",
+    "column": "posted_by_id",
+    "comment": "将获助名单公示在官网的工作人员",
+    "accept": [
+      "发布",
+      "公示",
+      "公布",
+      "张贴"
+    ],
+    "family": "发布"
+  },
+  {
+    "domain": "公益助学",
+    "table": "charity_walk",
+    "column": "invited_by",
+    "comment": "主动邀请同行者参加义走的志愿者",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "公益助学",
+    "table": "gift_order",
+    "column": "orderPayerId",
+    "comment": "",
+    "accept": [
+      "支付",
+      "付款",
+      "付费"
+    ],
+    "family": "支付"
+  },
+  {
+    "domain": "公益助学",
+    "table": "aid_assessment",
+    "column": "checkedBy",
+    "comment": "负责审查家庭情况材料的家访员",
+    "accept": [
+      "审核",
+      "审查",
+      "核查",
+      "复核",
+      "核实"
+    ],
+    "family": "审核"
+  },
+  {
+    "domain": "公益助学",
+    "table": "sponsorship_pair",
+    "column": "matchCreatedBy",
+    "comment": "第一次建立结对记录的社工",
+    "accept": [
+      "创建",
+      "建立",
+      "新建",
+      "录入",
+      "建档"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "精密制造",
+    "table": "offset_history",
+    "column": "lastEditedById",
+    "comment": "",
+    "accept": [
+      "修改",
+      "编辑",
+      "更改",
+      "更新",
+      "修订"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "精密制造",
+    "table": "tool_return",
+    "column": "borrowedBy",
+    "comment": "负责修理这把刀具的技师",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "精密制造",
+    "table": "deviation_waiver",
+    "column": "approverUserId",
+    "comment": "",
+    "accept": [
+      "审批",
+      "批准",
+      "核准",
+      "审定"
+    ],
+    "family": "审批"
+  },
+  {
+    "domain": "精密制造",
+    "table": "spindle_breakdown",
+    "column": "maintenance_worker_id",
+    "comment": "实际检修机床主轴的人",
+    "accept": [
+      "维修",
+      "检修",
+      "修复",
+      "修理"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "精密制造",
+    "table": "tooling_card",
+    "column": "authorUid",
+    "comment": "最早创建该套工装履历卡的工艺员",
+    "accept": [
+      "创建",
+      "新建",
+      "建立",
+      "建档",
+      "编制"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "精密制造",
+    "table": "process_change",
+    "column": "submitted_by_uid",
+    "comment": "把工序变更单提交到评审环节的人",
+    "accept": [
+      "提交",
+      "递交",
+      "报送"
+    ],
+    "family": "提交"
+  },
+  {
+    "domain": "精密制造",
+    "table": "blueprint_copy",
+    "column": "borrower_user_id",
+    "comment": "借阅受控纸质图样的钳工",
+    "accept": [
+      "借阅",
+      "借用",
+      "借"
+    ],
+    "family": "借阅"
+  },
+  {
+    "domain": "精密制造",
+    "table": "shift_swap",
+    "column": "shiftLeadId",
+    "comment": "交班班长或接班班长",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "精密制造",
+    "table": "line_replenishment",
+    "column": "milkRunDriverId",
+    "comment": "沿线向各工位配送料盒的牵引车司机",
+    "accept": [
+      "配送",
+      "送料",
+      "运送",
+      "派送",
+      "送货"
+    ],
+    "family": "配送"
+  },
+  {
+    "domain": "精密制造",
+    "table": "fixture_tag",
+    "column": "r17uid",
+    "comment": "原始标签第十七栏",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "精密制造",
+    "table": "machine_profile",
+    "column": "assetOwnerUid",
+    "comment": "设备产权人",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "精密制造",
+    "table": "routing_version",
+    "column": "last_mod_time_ref",
+    "comment": "最近修改时间",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "精密制造",
+    "table": "bench_task",
+    "column": "dispatcherUid",
+    "comment": "把加工单分派到操作工名下的调度",
+    "accept": [
+      "分配",
+      "分派",
+      "指派",
+      "派单",
+      "调度"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "精密制造",
+    "table": "first_article",
+    "column": "qa_reviewer_uid",
+    "comment": "审核首件检验记录的质量工程师",
+    "accept": [
+      "审核",
+      "复核",
+      "审查",
+      "评审"
+    ],
+    "family": "审核"
+  },
+  {
+    "domain": "精密制造",
+    "table": "fit_issue",
+    "column": "resolved_by",
+    "comment": "消除配合间隙超差问题的工艺师",
+    "accept": [
+      "解决",
+      "处理",
+      "消除",
+      "排除",
+      "修复"
+    ],
+    "family": "解决"
+  },
+  {
+    "domain": "精密制造",
+    "table": "rework_request",
+    "column": "requested_by_id",
+    "comment": "提出返工申请的班组长",
+    "accept": [
+      "申请",
+      "提请",
+      "请求"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "精密制造",
+    "table": "gauge_loan",
+    "column": "toolRtnByUid",
+    "comment": "将量规还回工具室的领用人",
+    "accept": [
+      "归还",
+      "交还",
+      "返还",
+      "退还",
+      "送还"
+    ],
+    "family": "归还"
+  },
+  {
+    "domain": "精密制造",
+    "table": "nonconformance",
+    "column": "handler_uid",
+    "comment": "",
+    "accept": [
+      "处理",
+      "办理",
+      "经办",
+      "处置"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "精密制造",
+    "table": "turning_lesson",
+    "column": "instructor_id",
+    "comment": "指导新工调整车刀角度的师傅",
+    "accept": [
+      "指导",
+      "带教",
+      "辅导",
+      "教授",
+      "培训"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "book_circulation",
+    "column": "borrowerId",
+    "comment": "",
+    "accept": [
+      "借阅",
+      "借书",
+      "借用",
+      "借"
+    ],
+    "family": "借阅"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "book_drop",
+    "column": "intakeClerkUid",
+    "comment": "在社区驿站接收读者捐书的馆员",
+    "accept": [
+      "接收",
+      "收取",
+      "签收",
+      "接纳",
+      "收书"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "stop_schedule",
+    "column": "route_editor_uid",
+    "comment": "调整书车停靠顺序的馆员",
+    "accept": [
+      "修改",
+      "编辑",
+      "调整",
+      "更新",
+      "更改",
+      "修订"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "mobile_branch",
+    "column": "creator_uid",
+    "comment": "",
+    "accept": [
+      "创建",
+      "建立",
+      "新建"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "branch_migration",
+    "column": "userId",
+    "comment": "",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "overdue_fine",
+    "column": "fine_collected_by",
+    "comment": "",
+    "accept": [
+      "收取",
+      "收款",
+      "收费",
+      "收缴"
+    ],
+    "family": "收取"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "stop_notice",
+    "column": "published_by_uid",
+    "comment": "对外公布新一季停靠站点的管理员",
+    "accept": [
+      "发布",
+      "公布",
+      "公示",
+      "刊发"
+    ],
+    "family": "发布"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "book_checkin",
+    "column": "returner_uid",
+    "comment": "亲自还书的读者，可代他人归还",
+    "accept": [
+      "归还",
+      "还书",
+      "交还",
+      "返还",
+      "代还"
+    ],
+    "family": "归还"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "library_card",
+    "column": "requestedBy",
+    "comment": "为自己申请流动借书证的读者",
+    "accept": [
+      "申请",
+      "申办",
+      "请求"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "reader_feedback",
+    "column": "deskUserId",
+    "comment": "办理读者投诉的服务台当班人",
+    "accept": [
+      "处理",
+      "办理",
+      "处置",
+      "经办",
+      "受理"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "story_hour",
+    "column": "guestInvitedBy",
+    "comment": "邀请绘本作者来讲故事的阅读推广员",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "reading_festival",
+    "column": "eventLeadUid",
+    "comment": "承办本届街区读书节的分馆联络员",
+    "accept": [
+      "承办",
+      "组织",
+      "举办",
+      "主办"
+    ],
+    "family": "承办"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "kiosk_repair",
+    "column": "repairerId",
+    "comment": "",
+    "accept": [
+      "维修",
+      "修理",
+      "修复",
+      "检修"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "card_application",
+    "column": "submittedBy",
+    "comment": "批准本次发证的馆长",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "family_card",
+    "column": "relative_uid",
+    "comment": "主卡持有人的直系亲属",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "doorstep_delivery",
+    "column": "courier_user_id",
+    "comment": "将预约图书送上门的配送员",
+    "accept": [
+      "配送",
+      "派送",
+      "递送",
+      "送达",
+      "运送",
+      "送书"
+    ],
+    "family": "配送"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "book_swap",
+    "column": "memberUid",
+    "comment": "换书一方，两端都用同一列记录",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "hold_lifecycle",
+    "column": "loanStatusUid",
+    "comment": "当前借阅状态",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "流动图书馆",
+    "table": "hold_reminder",
+    "column": "outbound_uid",
+    "comment": "向预约读者发出到书短信的工作人员",
+    "accept": [
+      "发送",
+      "发出",
+      "推送",
+      "通知"
+    ],
+    "family": "发送"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "poster_proof",
+    "column": "artReviewerId",
+    "comment": "审看宣传海报并给出修改意见的美术总监",
+    "accept": [
+      "审核",
+      "审查",
+      "审阅",
+      "评审",
+      "审看"
+    ],
+    "family": "审核"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "call_sheet",
+    "column": "sentByUserId",
+    "comment": "",
+    "accept": [
+      "发送",
+      "发出"
+    ],
+    "family": "发送"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "wardrobe_exchange",
+    "column": "actorUid",
+    "comment": "戏服借还人员",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "venue_rent",
+    "column": "payee_uid",
+    "comment": "负责收取场租的剧场财务",
+    "accept": [
+      "收取",
+      "收款",
+      "收费"
+    ],
+    "family": "收取"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "script_loan",
+    "column": "cast_uid",
+    "comment": "本次从剧务室借阅剧本的演员",
+    "accept": [
+      "借阅",
+      "借用",
+      "借"
+    ],
+    "family": "借阅"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "ticket_settlement",
+    "column": "paymentStateRef",
+    "comment": "票款是否已支付",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "box_office_order",
+    "column": "buyerPayUid",
+    "comment": "代观众支付票款的团购经办人",
+    "accept": [
+      "支付",
+      "付款",
+      "付费",
+      "代付"
+    ],
+    "family": "支付"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "costume_checkout",
+    "column": "returned_by_id",
+    "comment": "",
+    "accept": [
+      "归还",
+      "交还",
+      "返还",
+      "退还"
+    ],
+    "family": "归还"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "tour_stop",
+    "column": "hostUserId",
+    "comment": "落地承办巡演这一站的制作人",
+    "accept": [
+      "承办",
+      "举办",
+      "组织"
+    ],
+    "family": "承办"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "cue_list",
+    "column": "change_uid",
+    "comment": "改写灯光提示单的灯光师",
+    "accept": [
+      "修改",
+      "编辑",
+      "改写",
+      "修订",
+      "更改",
+      "更新"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "press_photo",
+    "column": "uploadedBy",
+    "comment": "核准对外使用剧照的出品人",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "audition_clip",
+    "column": "uploaded_by_uid",
+    "comment": "把试镜片段传上选角系统的演员",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "guest_pass",
+    "column": "inviterId",
+    "comment": "",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "show_clash",
+    "column": "resolver_uid",
+    "comment": "已协调解决两台戏撞期的排演统筹",
+    "accept": [
+      "解决",
+      "协调",
+      "处理",
+      "化解"
+    ],
+    "family": "解决"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "rehearsal_draft",
+    "column": "createdBy",
+    "comment": "最初建立这张排练单的舞台监督",
+    "accept": [
+      "创建",
+      "新建",
+      "建立",
+      "编制",
+      "录入"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "playbill",
+    "column": "postedByUserId",
+    "comment": "在公众号刊发本周节目单的编辑",
+    "accept": [
+      "发布",
+      "刊发",
+      "发表",
+      "推送",
+      "公布"
+    ],
+    "family": "发布"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "movement_rehearsal",
+    "column": "coachUid",
+    "comment": "为群演做形体指导的老师",
+    "accept": [
+      "指导",
+      "辅导",
+      "教学",
+      "培训"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "understudy_pair",
+    "column": "understudyUid",
+    "comment": "本角色的替补演员",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "小剧场演出",
+    "table": "auditorium_zone",
+    "column": "legacyUserKey",
+    "comment": "历史对应关系",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "山地救援",
+    "table": "winch_log",
+    "column": "repairTechId",
+    "comment": "实际修理救援绞盘的装备技师",
+    "accept": [
+      "维修",
+      "修理",
+      "检修",
+      "修复"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "山地救援",
+    "table": "beacon_alert",
+    "column": "receivedByUid",
+    "comment": "最早收到求救信号的守台员",
+    "accept": [
+      "接收",
+      "收到",
+      "接听",
+      "接报"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "山地救援",
+    "table": "air_support",
+    "column": "approvalUserId",
+    "comment": "在起飞前批准调动直升机的指挥员",
+    "accept": [
+      "审批",
+      "批准",
+      "核准",
+      "签批"
+    ],
+    "family": "审批"
+  },
+  {
+    "domain": "山地救援",
+    "table": "shelter_cache",
+    "column": "personFk",
+    "comment": "",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "山地救援",
+    "table": "weather_window",
+    "column": "pub_time_uid",
+    "comment": "预警信息发布时间",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "山地救援",
+    "table": "airlift_record",
+    "column": "approvedBy",
+    "comment": "向指挥中心递交转运申请的人",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "山地救援",
+    "table": "radio_checkout",
+    "column": "gearReturnedBy",
+    "comment": "将借用的对讲机交还队库的队员",
+    "accept": [
+      "归还",
+      "交还",
+      "返还",
+      "退还",
+      "送还"
+    ],
+    "family": "归还"
+  },
+  {
+    "domain": "山地救援",
+    "table": "supply_request",
+    "column": "applicant_uid",
+    "comment": "",
+    "accept": [
+      "申请",
+      "申报"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "山地救援",
+    "table": "search_operation",
+    "column": "logCreatorUid",
+    "comment": "为此次搜救新建行动日志的人",
+    "accept": [
+      "创建",
+      "新建",
+      "建立",
+      "建档",
+      "录入"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "山地救援",
+    "table": "field_sitrep",
+    "column": "filedBy",
+    "comment": "从前线向指挥部报送搜救简报的记录员",
+    "accept": [
+      "提交",
+      "报送",
+      "上报",
+      "递交",
+      "呈报"
+    ],
+    "family": "提交"
+  },
+  {
+    "domain": "山地救援",
+    "table": "team_broadcast",
+    "column": "radio_operator_id",
+    "comment": "向各搜索小组发送集合指令的报务员",
+    "accept": [
+      "发送",
+      "发出",
+      "传达",
+      "下达"
+    ],
+    "family": "发送"
+  },
+  {
+    "domain": "山地救援",
+    "table": "ridge_resupply",
+    "column": "runner_uid",
+    "comment": "把补给物资送到山脊营地的队员",
+    "accept": [
+      "配送",
+      "运送",
+      "送达",
+      "递送",
+      "派送",
+      "输送"
+    ],
+    "family": "配送"
+  },
+  {
+    "domain": "山地救援",
+    "table": "distress_call",
+    "column": "handled_by_user_id",
+    "comment": "",
+    "accept": [
+      "处理",
+      "处置",
+      "办理",
+      "经办",
+      "受理"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "山地救援",
+    "table": "search_grid",
+    "column": "sectorAssignedBy",
+    "comment": "将搜索网格分配给各分队的人",
+    "accept": [
+      "分配",
+      "分派",
+      "指派",
+      "调配"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "山地救援",
+    "table": "comms_outage",
+    "column": "fixed_by_uid",
+    "comment": "排除通信盲区中继中断故障的队员",
+    "accept": [
+      "解决",
+      "排除",
+      "修复",
+      "处理",
+      "抢修",
+      "维修"
+    ],
+    "family": "解决"
+  },
+  {
+    "domain": "山地救援",
+    "table": "rope_drill",
+    "column": "trainerUid",
+    "comment": "现场指导队员架设绳索系统的教练",
+    "accept": [
+      "指导",
+      "培训",
+      "带教",
+      "辅导"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "山地救援",
+    "table": "gps_track",
+    "column": "track_uploaded_by",
+    "comment": "",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "山地救援",
+    "table": "equipment_transfer",
+    "column": "side_uid",
+    "comment": "调入或调出方的值班员",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "山地救援",
+    "table": "call_tree",
+    "column": "emergency_contact_id",
+    "comment": "失联者的紧急联系人",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "service_packet",
+    "column": "recipientId",
+    "comment": "寄出本批文书的发件人",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "defense_brief",
+    "column": "submitted_by",
+    "comment": "",
+    "accept": [
+      "提交",
+      "递交",
+      "呈交",
+      "报送"
+    ],
+    "family": "提交"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "fee_invoice",
+    "column": "invIssuedBy",
+    "comment": "为当事人开具仲裁费发票的会计",
+    "accept": [
+      "开具",
+      "开票",
+      "出具",
+      "开立"
+    ],
+    "family": "开具"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "filing_fee",
+    "column": "paid_by",
+    "comment": "",
+    "accept": [
+      "支付",
+      "付款",
+      "缴纳",
+      "缴费",
+      "付费"
+    ],
+    "family": "支付"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "recusal_motion",
+    "column": "applicantId",
+    "comment": "请求仲裁员回避的申请人",
+    "accept": [
+      "申请",
+      "提请",
+      "请求"
+    ],
+    "family": "申请"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "mediation_letter",
+    "column": "user_no",
+    "comment": "发件人／收件人",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "witness_call",
+    "column": "invitationSenderId",
+    "comment": "邀请专家证人出席听证的仲裁员",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "docket_assignment",
+    "column": "assigner_id",
+    "comment": "",
+    "accept": [
+      "分配",
+      "分派",
+      "指派"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "panel_record",
+    "column": "alternateMemberId",
+    "comment": "候补仲裁员",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "arbitration_case",
+    "column": "caseOfficerUid",
+    "comment": "承办此案的仲裁员",
+    "accept": [
+      "承办",
+      "经办",
+      "办理",
+      "处理",
+      "审理"
+    ],
+    "family": "承办"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "service_objection",
+    "column": "handlerUserId",
+    "comment": "登记后实际办理送达异议的人员",
+    "accept": [
+      "处理",
+      "办理",
+      "经办",
+      "处置"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "service_return",
+    "column": "recipient_uid",
+    "comment": "签收送达文书的当事人",
+    "accept": [
+      "接收",
+      "签收",
+      "收件",
+      "收取"
+    ],
+    "family": "接收"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "case_index",
+    "column": "registeredByUid",
+    "comment": "首次建立仲裁案卷的立案秘书",
+    "accept": [
+      "创建",
+      "建立",
+      "建档",
+      "登记",
+      "立案",
+      "新建",
+      "录入"
+    ],
+    "family": "创建"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "advance_receipt",
+    "column": "fundsReceivedBy",
+    "comment": "实际收取预缴仲裁费的财务人员",
+    "accept": [
+      "收取",
+      "收款",
+      "收费",
+      "接收"
+    ],
+    "family": "收取"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "archive_circulation",
+    "column": "borrowedById",
+    "comment": "借阅往年案卷的仲裁秘书",
+    "accept": [
+      "借阅",
+      "借用",
+      "借",
+      "调阅"
+    ],
+    "family": "借阅"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "hearing_minutes",
+    "column": "last_mod_by",
+    "comment": "",
+    "accept": [
+      "修改",
+      "编辑",
+      "更改",
+      "更新",
+      "修订"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "motion_history",
+    "column": "submit_status_ref",
+    "comment": "申请提交后所处的状态",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "evidence_bundle",
+    "column": "fileUploaderUid",
+    "comment": "把整组证据扫描件上传到案卷库的人",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "商事仲裁",
+    "table": "case_attachment",
+    "column": "correlationUid",
+    "comment": "档案平台映射值",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "facility_booking",
+    "column": "edited_by_uid",
+    "comment": "最后调整预约时段的实验员",
+    "accept": [
+      "修改",
+      "编辑",
+      "调整",
+      "更新",
+      "更改",
+      "修订"
+    ],
+    "family": "修改"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "repair_request",
+    "column": "approved_by",
+    "comment": "申请仪器报修的实验员",
+    "accept": [],
+    "family": "拒识-线索冲突"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "open_day",
+    "column": "invitedById",
+    "comment": "",
+    "accept": [
+      "邀请",
+      "邀约"
+    ],
+    "family": "邀请"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "after_hours_access",
+    "column": "permit_granted_by",
+    "comment": "批准夜间上机申请的平台主管",
+    "accept": [
+      "审批",
+      "批准",
+      "核准",
+      "授权"
+    ],
+    "family": "审批"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "training_day",
+    "column": "undertaker_uid",
+    "comment": "实际承办本次用户培训会的技术员",
+    "accept": [
+      "承办",
+      "组织",
+      "举办",
+      "经办"
+    ],
+    "family": "承办"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "induction_record",
+    "column": "labCoachRef",
+    "comment": "现场指导新用户首次上机的老师",
+    "accept": [
+      "指导",
+      "辅导",
+      "带教",
+      "培训"
+    ],
+    "family": "指导"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "diagnostic_run",
+    "column": "resolutionFlagUid",
+    "comment": "故障是否已解决",
+    "accept": [],
+    "family": "拒识-时间状态"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "booking_issue",
+    "column": "resolved_by_id",
+    "comment": "",
+    "accept": [
+      "解决",
+      "处理"
+    ],
+    "family": "解决"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "loan_history",
+    "column": "borrowOrReturnUid",
+    "comment": "借阅人或归还人",
+    "accept": [],
+    "family": "拒识-多义动作"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "access_tag",
+    "column": "extUid",
+    "comment": "",
+    "accept": [],
+    "family": "拒识-信息不足"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "instrument_fee",
+    "column": "pmtUserId",
+    "comment": "结清本次上机费的经费经办人",
+    "accept": [
+      "支付",
+      "付款",
+      "缴费",
+      "付费",
+      "缴纳",
+      "结算"
+    ],
+    "family": "支付"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "usage_statement",
+    "column": "issued_by_user_id",
+    "comment": "开具机时使用证明的人",
+    "accept": [
+      "开具",
+      "出具",
+      "开立",
+      "签发"
+    ],
+    "family": "开具"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "raw_spectrum",
+    "column": "data_uploaded_by",
+    "comment": "把原始光谱数据上传到共享盘的课题组成员",
+    "accept": [
+      "上传"
+    ],
+    "family": "上传"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "project_link",
+    "column": "piUserId",
+    "comment": "课题负责人",
+    "accept": [],
+    "family": "拒识-静态关系"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "maintenance_notice",
+    "column": "publisherId",
+    "comment": "向全校发布停机通知的管理员",
+    "accept": [
+      "发布",
+      "公布",
+      "刊发"
+    ],
+    "family": "发布"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "calibration_query",
+    "column": "handledByUserId",
+    "comment": "",
+    "accept": [
+      "处理",
+      "办理",
+      "经办",
+      "处置",
+      "受理"
+    ],
+    "family": "处理"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "detector_fault",
+    "column": "repair_uid",
+    "comment": "对探测器进行维修的工程师",
+    "accept": [
+      "维修",
+      "修理",
+      "检修",
+      "修复"
+    ],
+    "family": "维修"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "access_quiz",
+    "column": "reviewedBy",
+    "comment": "",
+    "accept": [
+      "审核",
+      "审查",
+      "复核",
+      "评审",
+      "审阅"
+    ],
+    "family": "审核"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "beamline_slot",
+    "column": "slotAllocatorId",
+    "comment": "按项目分配光束线机时的协调员",
+    "accept": [
+      "分配",
+      "调配",
+      "分派",
+      "安排"
+    ],
+    "family": "分配"
+  },
+  {
+    "domain": "科研仪器共享",
+    "table": "manual_log",
+    "column": "borrowerUid",
+    "comment": "从仪器室借阅操作手册的人",
+    "accept": [
+      "借阅",
+      "借用",
+      "借"
+    ],
+    "family": "借阅"
+  }
+]

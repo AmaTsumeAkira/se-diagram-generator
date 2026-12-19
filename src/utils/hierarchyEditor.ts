@@ -1,14 +1,26 @@
-import type { Node } from '@xyflow/react'
+import type { Edge, Node } from '@xyflow/react'
 import type { DiagramConfig, DiagramNodeData } from '../types/diagram'
+import { uid } from './uid'
 
 export const DEFAULT_FONT_FAMILY = 'SimSun'
 export const DEFAULT_FONT_SIZE = 14
 
-export interface TreeNode {
+interface Item {
   id: string
   label: string
+  data?: Record<string, unknown>
+}
+
+/** Keep non-editable metadata without duplicating the label in the draft. */
+function item({ id, data }: Node<DiagramNodeData>): Item {
+  const { label, ...rest } = data
+  return { id, label, data: rest }
+}
+
+export interface TreeNode extends Item {
   vertical: boolean
   children: TreeNode[]
+  incoming?: Edge[]
   fontSize?: number
   fontFamily?: string
   spacing?: number
@@ -17,17 +29,14 @@ export interface TreeNode {
 export interface EntityState {
   fontFamily?: string
   fontSize?: number
-  entities: {
-    id: string
-    label: string
-    attributes: { id: string; label: string }[]
-  }[]
+  entities: (Item & { attributes: (Item & { edge?: Edge })[] })[]
+  extraEdges?: Edge[]
   /**
    * 未被任何实体引用的椭圆节点（例如历史数据里被孤立、或手工删除实体后残留的属性）。
    * 由 App 从配置里挑出来注入，编辑器里可查看 / 删除；应用时原样写回为无连线节点，
    * 避免「看不见 → 编辑一次就被静默删除」。
    */
-  unlinkedAttributes?: { id: string; label: string }[]
+  unlinkedAttributes?: Item[]
 }
 
 /**
@@ -45,14 +54,16 @@ export function configToTreeState(cfg: DiagramConfig): { roots: TreeNode[] } {
   const nodeMap = new Map<string, Node<DiagramNodeData>>()
   for (const n of cfg.nodes) if (!nodeMap.has(n.id)) nodeMap.set(n.id, n)
 
-  const childrenMap = new Map<string, string[]>()
+  const childrenMap = new Map<string, Map<string, Edge[]>>()
   for (const e of cfg.edges) {
     const source = String(e.source)
     const target = String(e.target)
     if (!nodeMap.has(source) || !nodeMap.has(target)) continue
-    const list = childrenMap.get(source) || []
-    if (!list.includes(target)) list.push(target)
-    childrenMap.set(source, list)
+    const children = childrenMap.get(source) ?? new Map<string, Edge[]>()
+    const incoming = children.get(target) ?? []
+    incoming.push(e)
+    children.set(target, incoming)
+    childrenMap.set(source, children)
   }
 
   const styleSource = cfg.nodes[0]?.data
@@ -65,27 +76,21 @@ export function configToTreeState(cfg: DiagramConfig): { roots: TreeNode[] } {
 
   function build(id: string, depth: number): TreeNode {
     visited.add(id)
-    const node = nodeMap.get(id)
-    const children = (childrenMap.get(id) || [])
-      .filter((cid) => nodeMap.has(cid))
-      .map((cid) => visited.has(cid)
-        // 已访问过的子节点（共享子节点 / 环的回边）：浅拷贝成叶子 ——
-        // 既保留这条边（否则「应用修改」会把 p2→shared 静默删掉），又不会无限递归。
-        // 编辑器用「父级维度编辑态键」区分两处副本，treeToJson 会按 id 去重节点但保留每条边。
-        ? {
-            id: cid,
-            label: nodeMap.get(cid)?.data.label ?? cid,
-            vertical: nodeMap.get(cid)?.data.vertical ?? depth + 1 >= 2,
-            children: [] as TreeNode[],
-          }
-        : build(cid, depth + 1))
+    const node = nodeMap.get(id)!
+    const children = Array.from(childrenMap.get(id) ?? [], ([cid, incoming]) => {
+      // A shared child or cycle appears again as a leaf. Its original edges still belong here.
+      const target = nodeMap.get(cid)!
+      const child = visited.has(cid)
+        ? { ...item(target), vertical: target.data.vertical ?? depth + 1 >= 2, children: [] }
+        : build(cid, depth + 1)
+      return { ...child, incoming }
+    })
     return {
-      id,
-      label: node?.data.label ?? id,
-      vertical: node?.data.vertical ?? depth >= 2,
-      fontSize: depth === 0 ? ((node?.data.fontSize as number) || fontSize) : undefined,
-      fontFamily: depth === 0 ? ((node?.data.fontFamily as string) || fontFamily) : undefined,
-      spacing: depth === 0 ? ((node?.data.spacing as number) || spacing) : undefined,
+      ...item(node),
+      vertical: node.data.vertical ?? depth >= 2,
+      fontSize: depth === 0 ? node.data.fontSize || fontSize : undefined,
+      fontFamily: depth === 0 ? node.data.fontFamily || fontFamily : undefined,
+      spacing: depth === 0 ? node.data.spacing || spacing : undefined,
       children,
     }
   }
@@ -104,6 +109,28 @@ export function configToTreeState(cfg: DiagramConfig): { roots: TreeNode[] } {
   return { roots }
 }
 
+/** A shared subtree is expanded only at its first occurrence. If that branch is
+ * deleted, expand it at the next surviving reference, without following cycles. */
+export function removeTreeNode(roots: TreeNode[], id: string): TreeNode[] {
+  const children = new Map<string, Map<string, TreeNode>>()
+  function collect(node: TreeNode) {
+    const list = children.get(node.id) ?? new Map<string, TreeNode>()
+    children.set(node.id, list)
+    for (const child of node.children) {
+      if (child.id !== id) list.set(child.id, child)
+      collect(child)
+    }
+  }
+  roots.forEach(collect)
+  const visited = new Set<string>()
+  function expand(node: TreeNode): TreeNode {
+    if (visited.has(node.id)) return { ...node, children: [] }
+    visited.add(node.id)
+    return { ...node, children: Array.from(children.get(node.id)!.values(), expand) }
+  }
+  return roots.filter(root => root.id !== id).map(expand)
+}
+
 /**
  * 森林 → JSON：遍历全部根，输出所有节点与边。
  * 与原单根实现保持一致：只有根节点带 fontSize / fontFamily / spacing。
@@ -116,15 +143,16 @@ export function treeToJson(roots: TreeNode[], fontSize = DEFAULT_FONT_SIZE, spac
   function walk(node: TreeNode, isRoot = false) {
     if (!seenNodes.has(node.id)) {
       seenNodes.add(node.id)
-      const n: Record<string, unknown> = { id: node.id, type: 'rectangle', label: node.label, vertical: node.vertical }
+      const n: Record<string, unknown> = { ...node.data, id: node.id, type: 'rectangle', label: node.label, vertical: node.vertical }
       if (isRoot) { n.fontSize = node.fontSize || fontSize; n.fontFamily = node.fontFamily || fontFamily; n.spacing = node.spacing || spacing }
       nodes.push(n)
     }
     node.children.forEach((child) => {
-      const eid = `e_${node.id}_${child.id}`
-      if (!seenEdges.has(eid)) {
-        seenEdges.add(eid)
-        edges.push({ id: eid, source: node.id, target: child.id })
+      const pair = JSON.stringify([node.id, child.id])
+      if (!seenEdges.has(pair)) {
+        seenEdges.add(pair)
+        if (child.incoming?.length) edges.push(...child.incoming)
+        else edges.push({ id: uid(), source: node.id, target: child.id })
       }
       walk(child)
     })
@@ -134,88 +162,66 @@ export function treeToJson(roots: TreeNode[], fontSize = DEFAULT_FONT_SIZE, spac
 }
 
 export function configToEntityState(cfg: DiagramConfig): EntityState {
-  const firstById = new Map<string, Node<DiagramNodeData>>()
-  for (const n of cfg.nodes) if (!firstById.has(n.id)) firstById.set(n.id, n)
-
-  const entities: Node<DiagramNodeData>[] = []
-  const seenEntity = new Set<string>()
-  for (const n of cfg.nodes) {
-    if (n.type !== 'rectangle' || seenEntity.has(n.id)) continue
-    seenEntity.add(n.id)
-    entities.push(n)
+  const entities: EntityState['entities'] = []
+  const attributes = new Map<string, Item>()
+  const seen = new Set<string>()
+  for (const node of cfg.nodes) {
+    if (seen.has(node.id)) continue
+    seen.add(node.id)
+    if (node.type === 'rectangle') entities.push({ ...item(node), attributes: [] })
+    if (node.type === 'ellipse') attributes.set(node.id, item(node))
   }
-
-  const styleSource = cfg.nodes[0]?.data
-  const usedAttributeIds = new Set<string>()
-  const stateEntities = entities.map((ent) => {
-    const seen = new Set<string>()
-    const attributes: { id: string; label: string }[] = []
-    // 按该实体的出边顺序收集属性（列表顺序 = 图上顺序），同 id 只保留一条
-    for (const e of cfg.edges) {
-      if (String(e.source) !== ent.id) continue
-      const target = String(e.target)
-      if (seen.has(target)) continue
-      const node = firstById.get(target)
-      if (!node || node.type !== 'ellipse') continue
-      seen.add(target)
-      usedAttributeIds.add(target)
-      attributes.push({ id: node.id, label: (node.data.label as string) || '' })
+  const byEntity = new Map(entities.map(ent => [ent.id, ent]))
+  const extraEdges: Edge[] = []
+  const linked = new Set<string>()
+  const usedBy = new Map<string, Set<string>>()
+  for (const edge of cfg.edges) {
+    const owner = byEntity.get(edge.source)
+    const attr = attributes.get(edge.target)
+    if (!owner || !attr) {
+      extraEdges.push(edge)
+      continue
     }
-    return {
-      id: ent.id,
-      label: ent.data.label,
-      attributes,
-    }
-  })
-
-  // 未被任何实体引用的椭圆：保留并在编辑器「未关联属性」区块里可管理，不再静默删除
-  const unlinkedAttributes: { id: string; label: string }[] = []
-  const seenUnlinked = new Set<string>()
-  for (const n of cfg.nodes) {
-    if (n.type !== 'ellipse' || usedAttributeIds.has(n.id) || seenUnlinked.has(n.id)) continue
-    seenUnlinked.add(n.id)
-    unlinkedAttributes.push({ id: n.id, label: (n.data.label as string) || '' })
+    const attached = usedBy.get(owner.id) ?? new Set<string>()
+    if (attached.has(attr.id)) continue
+    attached.add(attr.id)
+    usedBy.set(owner.id, attached)
+    owner.attributes.push({ ...attr, edge })
+    linked.add(attr.id)
   }
-
+  const style = cfg.nodes[0]?.data
   return {
-    fontFamily: styleSource?.fontFamily || DEFAULT_FONT_FAMILY,
-    fontSize: styleSource?.fontSize || DEFAULT_FONT_SIZE,
-    entities: stateEntities,
-    unlinkedAttributes,
+    fontFamily: style?.fontFamily || DEFAULT_FONT_FAMILY,
+    fontSize: style?.fontSize || DEFAULT_FONT_SIZE,
+    entities,
+    unlinkedAttributes: [...attributes.values()].filter(attr => !linked.has(attr.id)),
+    extraEdges,
   }
 }
 
 export function entityToJson(state: EntityState): string {
   const nodes: Record<string, unknown>[] = []
-  const edges: Record<string, unknown>[] = []
+  const edges: Edge[] = []
   const fontFamily = state.fontFamily || DEFAULT_FONT_FAMILY
   const fontSize = state.fontSize || DEFAULT_FONT_SIZE
   const emitted = new Set<string>()
-  state.entities.forEach((ent) => {
-    if (!emitted.has(ent.id)) {
-      emitted.add(ent.id)
-      nodes.push({ id: ent.id, type: 'rectangle', label: ent.label, fontFamily, fontSize })
-    }
-    const seenAttr = new Set<string>()
-    ent.attributes.forEach((a, i) => {
-      // 同一个属性 id 被多个实体引用（共享属性）时节点只输出一次，
-      // 否则每应用一次就多一份节点，连续应用会指数膨胀；
-      // 但每条 (实体 → 属性) 的连线仍要保留，否则共享属性会只剩一条边。
-      if (!seenAttr.has(a.id)) {
-        seenAttr.add(a.id)
-        if (!emitted.has(a.id)) {
-          emitted.add(a.id)
-          nodes.push({ id: a.id, type: 'ellipse', label: a.label, rx: 45, ry: 18, fontFamily, fontSize })
-        }
-      }
-      edges.push({ id: `e_${ent.id}_${i}`, source: ent.id, target: a.id })
-    })
-  })
-  // 未被任何实体引用的椭圆：原样输出为无连线节点（可见即可删）
-  ;(state.unlinkedAttributes || []).forEach((a) => {
+  function attribute(a: Item) {
     if (emitted.has(a.id)) return
     emitted.add(a.id)
-    nodes.push({ id: a.id, type: 'ellipse', label: a.label, rx: 45, ry: 18, fontFamily, fontSize })
-  })
+    nodes.push({ rx: 45, ry: 18, ...a.data, id: a.id, type: 'ellipse', label: a.label, fontFamily, fontSize })
+  }
+  for (const ent of state.entities) {
+    if (emitted.has(ent.id)) continue
+    emitted.add(ent.id)
+    nodes.push({ ...ent.data, id: ent.id, type: 'rectangle', label: ent.label, fontFamily, fontSize })
+    for (const attr of ent.attributes) {
+      attribute(attr)
+      edges.push(attr.edge ?? { id: uid(), source: ent.id, target: attr.id })
+    }
+  }
+  for (const a of state.unlinkedAttributes ?? []) attribute(a)
+  for (const edge of state.extraEdges ?? []) {
+    if (emitted.has(edge.source) && emitted.has(edge.target)) edges.push(edge)
+  }
   return JSON.stringify({ nodes, edges }, null, 2)
 }

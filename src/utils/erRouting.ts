@@ -494,6 +494,12 @@ function byIdToInput(box: Box): ERBoxInput {
   return { id: box.id, x: box.x, y: box.y, w: box.r - box.x, h: box.b - box.y }
 }
 
+const matchesSide = (point: number[], box: Box, side: ERRelationInput['sourceSide']) => !side ||
+  (side === 'NORTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.y) < 0.5 :
+    side === 'SOUTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.b) < 0.5 :
+    side === 'EAST' ? Math.abs(point[0] - box.r) < 0.5 && Math.abs(point[1] - box.cy) < 0.5 :
+    Math.abs(point[0] - box.x) < 0.5 && Math.abs(point[1] - box.cy) < 0.5)
+
 /** Multiple links may use distinct ports on one face. Check every segment, including interior bends. */
 export function hasOrthogonalAnchors(points: number[][], source: ERBoxInput, target: ERBoxInput): boolean {
   const outward = ([x, y]: number[], [nx, ny]: number[], box: ERBoxInput) => {
@@ -739,6 +745,7 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
       trunk?: { axis: 'x' | 'y'; coord: number }
       /** 策略优先级代价：外绕等"兜底"方案应排在直线/干线之后 */
       penalty?: number
+      order?: number
     }
     const candidates: Cand[] = []
     const foreignSegments = placedSegs.all()
@@ -878,12 +885,20 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
       ]
       const xs = [...new Set([S.cx, T.cx, (S.cx + T.cx) / 2, ...boxes.flatMap((box) => [box.x - 60, box.x - 36, box.r + 36, box.r + 60])])]
       const ys = [...new Set([S.cy, T.cy, (S.cy + T.cy) / 2, ...boxes.flatMap((box) => [box.y - 60, box.y - 36, box.b + 36, box.b + 60])])]
-      for (const source of ports(S)) for (const target of ports(T)) {
+      // Port stubs preserve both endpoints through dedupe. Skip incompatible
+      // pairs as a block while keeping the original index used to score ties.
+      let order = candidates.length
+      const targets = ports(T)
+      for (const source of ports(S)) for (const target of targets) {
+        if (!matchesSide(source.p, S, rel.sourceSide) || !matchesSide(target.p, T, rel.targetSide)) {
+          order += 2 + xs.length + ys.length
+          continue
+        }
         const a = source.stub, b = target.stub
-        candidates.push({ pts: [source.p, a, [a[0], b[1]], b, target.p] })
-        candidates.push({ pts: [source.p, a, [b[0], a[1]], b, target.p] })
-        for (const x of xs) candidates.push({ pts: [source.p, a, [x, a[1]], [x, b[1]], b, target.p] })
-        for (const y of ys) candidates.push({ pts: [source.p, a, [a[0], y], [b[0], y], b, target.p] })
+        candidates.push({ order: order++, pts: [source.p, a, [a[0], b[1]], b, target.p] })
+        candidates.push({ order: order++, pts: [source.p, a, [b[0], a[1]], b, target.p] })
+        for (const x of xs) candidates.push({ order: order++, pts: [source.p, a, [x, a[1]], [x, b[1]], b, target.p] })
+        for (const y of ys) candidates.push({ order: order++, pts: [source.p, a, [a[0], y], [b[0], y], b, target.p] })
       }
     }
 
@@ -908,14 +923,20 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
       })) continue
       if (opts.avoidDiamonds && pts.length > 2 && pts.slice(1).some((point, i) => Math.abs(point[0] - pts[i][0]) + Math.abs(point[1] - pts[i][1]) < 14)) continue
       if (!validPorts(pts, byIdToInput(S), byIdToInput(T))) continue
-      const matchesSide = (point: number[], box: Box, side: ERRelationInput['sourceSide']) => !side ||
-        (side === 'NORTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.y) < 0.5 :
-          side === 'SOUTH' ? Math.abs(point[0] - box.cx) < 0.5 && Math.abs(point[1] - box.b) < 0.5 :
-          side === 'EAST' ? Math.abs(point[0] - box.r) < 0.5 && Math.abs(point[1] - box.cy) < 0.5 :
-          Math.abs(point[0] - box.x) < 0.5 && Math.abs(point[1] - box.cy) < 0.5)
       if (!matchesSide(pts[0], S, rel.sourceSide) || !matchesSide(pts[pts.length - 1], T, rel.targetSide)) continue
-      const hits = obstacleIndex.count(pts, obs) + diamondIndex.count(pts, new Set()) + endpointIndex.count(pts, new Set())
+      const length = pts.slice(1).reduce((sum, point, i) => sum + Math.abs(point[0] - pts[i][0]) + Math.abs(point[1] - pts[i][1]), 0)
+      const first = pts[0], next = pts[1], last = pts[pts.length - 1], previous = pts[pts.length - 2]
+      const pointsAway = ((next[0] - first[0]) * (T.cx - S.cx) + (next[1] - first[1]) * (T.cy - S.cy) < 0 ? 80 : 0) +
+        ((previous[0] - last[0]) * (S.cx - T.cx) + (previous[1] - last[1]) * (S.cy - T.cy) < 0 ? 80 : 0)
       const bends = pts.length - 2
+      const orderCost = (c.order ?? idx) * (opts.spreadAnchors ? 0.5 : 0.001)
+      // Other terms can only raise the score, apart from the optional 3-point
+      // reuse bonus. Skip expensive overlap and crossing scans for losing paths.
+      const bonus = separateOverlaps ? 0 : 3
+      if (bends * 14 + length * 0.15 + pointsAway + orderCost - bonus + (c.penalty ?? 0) >= bestScore) continue
+      const solidCost = solidIndex.count(pts, obs) * 1000000
+      if (solidCost - bonus + (c.penalty ?? 0) >= bestScore) continue
+      const hits = obstacleIndex.count(pts, obs) + diamondIndex.count(pts, new Set()) + endpointIndex.count(pts, new Set())
       let shared = 0
       const tk = c.trunk
       if (tk) {
@@ -934,12 +955,8 @@ function routeRelationsOnce(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts
         nearbyLength += Math.max(0, nearby)
       }
       const crossings = placedSegs.count(pts)
-      const length = pts.slice(1).reduce((sum, point, i) => sum + Math.abs(point[0] - pts[i][0]) + Math.abs(point[1] - pts[i][1]), 0)
-      const first = pts[0], next = pts[1], last = pts[pts.length - 1], previous = pts[pts.length - 2]
-      const pointsAway = ((next[0] - first[0]) * (T.cx - S.cx) + (next[1] - first[1]) * (T.cy - S.cy) < 0 ? 80 : 0) +
-        ((previous[0] - last[0]) * (S.cx - T.cx) + (previous[1] - last[1]) * (S.cy - T.cy) < 0 ? 80 : 0)
       const score =
-        solidIndex.count(pts, obs) * 1000000 + hits * (opts.routeOnly ? 40 : 10000) + nearbyLength * 10 + bends * 14 + length * 0.15 + pointsAway + idx * (opts.spreadAnchors ? 0.5 : 0.001) - (separateOverlaps ? 0 : shared * 3) +
+        solidCost + hits * (opts.routeOnly ? 40 : 10000) + nearbyLength * 10 + bends * 14 + length * 0.15 + pointsAway + orderCost - (separateOverlaps ? 0 : shared * 3) +
         overlap * LANE_PENALTY + overlapGlobalLen * OVERLAP_LEN_WEIGHT * ((opts.avoidDiamonds || opts.routeOnly) ? 20 : 1) + crossings * CROSS_PENALTY +
         (c.penalty ?? 0)
       if (score < bestScore) {

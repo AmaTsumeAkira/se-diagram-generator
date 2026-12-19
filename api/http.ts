@@ -1,9 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createLayoutPool, LayoutBusy, LayoutTimeout } from './er-pool.ts'
 import { CATALOG, NOTATION_DOC } from './catalog.ts'
-import { InputError, inspectSql, MIME, render, renderSqlDocx } from './engine.ts'
+import { InputError, inspectMermaid, inspectSql, MIME, render, renderSqlDocx } from './engine.ts'
 
 const sqlDocxPath = '/api/v1/sql/docx'
+const mermaidInspectPath = '/api/v1/mermaid/inspect'
 
 // Supply an ASCII fallback for clients that cannot decode UTF-8 download names.
 function docxDownloadName(filename: string) {
@@ -35,7 +36,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, pool: ReturnTyp
   if (req.method === 'GET' && pathname === '/health') return json(res, 200, { ok: true, service: 'se-diagram-api' })
   if (req.method === 'GET' && pathname === '/') return json(res, 200, {
     catalog: 'GET /api/v1/catalog', render: 'POST /api/v1/render', sample: '/api/v1/examples/flowchart.png',
-    inspectSql: 'POST /api/v1/er/inspect', sqlDocx: `POST ${sqlDocxPath}`,
+    inspectMermaid: 'POST ' + mermaidInspectPath, inspectSql: 'POST /api/v1/er/inspect', sqlDocx: `POST ${sqlDocxPath}`,
     formats: Object.keys(MIME), example: CATALOG.flowchart.example,
   })
   if (req.method === 'GET' && pathname === '/api/v1/catalog') {
@@ -45,11 +46,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, pool: ReturnTyp
   const example = pathname.match(/^\/api\/v1\/examples\/(\w+)\.(\w+)$/)
   if (req.method === 'GET' && example && Object.hasOwn(CATALOG, example[1])) {
     input = { ...CATALOG[example[1] as keyof typeof CATALOG].example, format: example[2], notation: searchParams.get('notation') ?? 'chen' }
-  } else if (pathname === '/api/v1/render' || pathname === '/api/v1/er/inspect' || pathname === sqlDocxPath) {
+  } else if (pathname === '/api/v1/render' || pathname === '/api/v1/er/inspect' || pathname === mermaidInspectPath || pathname === sqlDocxPath) {
     if (req.method !== 'POST') return json(res, 405, { error: '请使用 POST' })
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
       return json(res, 415, { error: '需要 Content-Type: application/json' })
     input = await readBody(req)
+    if (pathname === mermaidInspectPath) return json(res, 200, inspectMermaid(input))
     if (pathname === '/api/v1/er/inspect') return json(res, 200, inspectSql(input))
   } else return json(res, 404, { error: '接口不存在' })
   const start = performance.now()

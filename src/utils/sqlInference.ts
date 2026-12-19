@@ -1,5 +1,5 @@
 import type { SqlColumn, SqlForeignKey, SqlParseResult, SqlTable } from './sqlParser'
-import { createRelationNamer, singular, sqlNameParts, TABLE_WORDS } from './sqlNaming'
+import { createRelationNamer, predictRoleSafely, singular, sqlNameParts, TABLE_WORDS, unsafeRoleHint } from './sqlNaming'
 import type { RolePredictor } from './sqlRoleModel'
 
 /** Suggestions are never part of parseSql. Only explicitly accepted IDs may change the model. */
@@ -98,11 +98,11 @@ function targetLookup(tables: SqlTable[], isActor: (name: string) => boolean, pr
     const self = tableStem(child.name).replace(prefix, '')
     if ((hierarchy.test(self) && /^(?:parent|父级|上级)$/.test(stem)) ||
         (person.test(self) && /^(?:manager|supervisor|上级)$/.test(stem))) return { table: child, evidence: 'hierarchy' }
-    if (people.length !== 1 || child === people[0]) return
+    if (!soleActor || child === people[0]) return
     if (role.test(stem)) return { table: people[0], evidence: 'role' }
     // Never use the model to break ties, invent a key type or bypass an explicit FK.
-    if (predict && soleActor && !column.isPrimaryKey) {
-      const suggestedRole = predict(column.name, column.comment)
+    if (predict && !column.isPrimaryKey) {
+      const suggestedRole = predictRoleSafely(predict, column.name, column.comment)
       if (suggestedRole) return { table: people[0], evidence: 'model', suggestedRole }
     }
   }
@@ -131,17 +131,20 @@ export function inferRelationships(parsed: SqlParseResult, predict?: RolePredict
       const target = lookup(stem, child, column, !key)
       if (!target || target.table.primaryKeys.length !== 1) continue
       const parent = target.table
+      if (namer.isActor(parent.name) && unsafeRoleHint(column.name, column.comment)) continue
       const pk = parent.columns.find(c => c.isPrimaryKey)
       const type = keyType(column.type)
       if (!pk || pk === column || !identifier(pk.name) || !type || type !== keyType(pk.type)) continue
       const evidence = column.name.toLowerCase() === 'uid' ? 'abbreviation' : target.evidence
       const [reason, reasonEn] = reasons[evidence]
+      const label = namer.foreignKey(column.name, parent.name, column.comment, child.name, target.suggestedRole)
+      if (label === '关联' && (evidence === 'role' || evidence === 'model')) continue
       result.push({
         id: JSON.stringify([child.name, column.name, parent.name, pk.name]),
         childTable: child.name, column: column.name, parentTable: parent.name, refColumn: pk.name,
         confidence: evidence === 'name' ? 'high' : 'medium', reason, reasonEn,
         cardinality: singleUnique(child, column) ? '1:1' : '1:N',
-        label: namer.foreignKey(column.name, parent.name, column.comment, child.name, target.suggestedRole),
+        label,
       })
     }
   }

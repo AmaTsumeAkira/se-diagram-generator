@@ -34,22 +34,33 @@ export function beatsBaseline(next: ErLayoutQuality, base: ErLayoutQuality) {
 
 export function gridRanker(weights: number[]): GridRefiner {
   return (baseline, first, remaining, place) => {
-    if (!Array.isArray(weights) || weights.length !== 6 || !weights.every(Number.isFinite)) return
+    if (!Array.isArray(weights) || weights.length !== 6 || !Array.from(weights).every(Number.isFinite)) return
     const base = measureErLayout(baseline)
-    if (base.violations || (!base.bends && !base.crossings)) return
+    if (base.violations) return
+    // A straight drawing can still span too many cells. Let it try one shorter
+    // arrangement without spending the full search budget on an easy case.
+    const budget = base.bends || base.crossings ? 4 : 1
     const predict = (xs: number[]) => xs.reduce((s, x, i) => s + weights[i] * x, 0)
     const threshold = predict(gridFeatures(first))
+    if (!Number.isFinite(threshold)) return
     const ranked = []
     const seen = new Set<string>()
     for (const choice of remaining) {
       const features = gridFeatures(choice)
+      // Apply the cheap geometry checks before filling the shortlist. Otherwise
+      // a high-scoring but unusable candidate can displace a feasible one.
+      const [crossings, indirect, turns, , , extent] = features
+      if (crossings > base.crossings || indirect > base.indirectRelations || turns > base.bends ||
+        (extent * 100) ** 2 > base.area * 1.15) continue
       const score = predict(features)
-      if (score >= threshold || seen.has(features.join())) continue
-      seen.add(features.join())
+      if (!Number.isFinite(score) || score >= threshold) continue
+      const key = features.join()
+      if (seen.has(key)) continue
+      seen.add(key)
       ranked.push({ choice, score })
     }
     let best = baseline, quality = base
-    for (const { choice } of ranked.sort((a, b) => a.score - b.score).slice(0, 4)) {
+    for (const { choice } of ranked.sort((a, b) => a.score - b.score).slice(0, budget)) {
       const candidate = place(choice)
       if (!candidate) continue
       const next = measureErLayout(candidate)

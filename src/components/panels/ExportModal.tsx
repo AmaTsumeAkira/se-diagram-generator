@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { downloadFile, safeFilename } from '../../utils/fileDownload'
+import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, Boxes, Download, FileCode2, ImageDown, Images, LoaderCircle, MousePointer2, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
 import ModalFrame from './ModalFrame'
@@ -29,12 +30,15 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
   const [fullUrl, setFullUrl] = useState('')
   const [splitUrls, setSplitUrls] = useState<string[]>([])
   const [splitLabels, setSplitLabels] = useState<string[]>([])
+  const [zipping, setZipping] = useState(false)
+  const splitJob = useRef<AbortSignal | null>(null)
   const [loading, setLoading] = useState(true)
 
   const [previewFailed, setPreviewFailed] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
+    splitJob.current = signal
     async function preview() {
       setLoading(true)
       setPreviewFailed(false)
@@ -43,7 +47,13 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
       const svg = buildSvg(active, config.nodes, config.edges, erNotation)
       if (!svg) throw new Error('Empty diagram')
       const full = await svgToPng(svg, signal)
+      if (signal.aborted) return
+      // The full image is usable even when one of the smaller previews fails.
+      setFullUrl(full.url)
+      setPngScale(full.scale)
+      setLoading(false)
       const groups = buildExportGroups(active, config.nodes, config.edges)
+      setSplitLabels(groups.map(g => g.owner?.data.label ?? t(active === 'usecase' ? 'editor.unlinkedUseCases' : 'editor.unlinkedAttributes')))
       const urls: string[] = []
       for (const group of groups) {
         const part = groups.length === 1 ? full :
@@ -51,11 +61,7 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
         urls.push(part.url)
       }
       if (signal.aborted) return
-      setFullUrl(full.url)
-      setPngScale(full.scale)
-      setSplitLabels(groups.map(g => g.owner?.data.label ?? t(active === 'usecase' ? 'editor.unlinkedUseCases' : 'editor.unlinkedAttributes')))
       setSplitUrls(urls)
-      setLoading(false)
     }
     preview().catch(error => {
       if (signal.aborted) return
@@ -66,32 +72,19 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
     return () => controller.abort()
   }, [active, config.nodes, config.edges, erNotation, t])
 
-  const download = (url: string, name: string, ext = 'png') => {
-    const anchor = document.createElement('a')
-    anchor.download = `${name}.${ext}`
-    anchor.href = url
-    anchor.click()
-  }
-
-  const downloadBlob = (blob: Blob, name: string, ext: string) => {
-    const url = URL.createObjectURL(blob)
-    download(url, name, ext)
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-
   const downloadEditable = async (format: 'svg' | 'drawio' | 'vsdx') => {
     setExportError(false)
     try {
       if (format === 'vsdx') {
         setMakingVisio(true)
         const { blob, name } = await buildVisio(active, config.nodes, config.edges, erNotation)
-        downloadBlob(blob, name.slice(0, -5), format)
+        downloadFile(name, blob)
       } else {
         const render = format === 'svg' ? buildSvg : buildDrawio
         const text = render(active, config.nodes, config.edges, erNotation)
         if (!text) throw new Error('Empty diagram')
         const type = format === 'svg' ? 'image/svg+xml' : 'application/xml'
-        downloadBlob(new Blob([text], { type }), `diagram-${active}`, format)
+        downloadFile(`diagram-${active}.${format}`, new Blob([text], { type }))
       }
     } catch {
       setExportError(true)
@@ -101,8 +94,27 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
   }
 
   const splitName = (i: number) => splitLabels[i] || `${t('export.splitLabel')}${i + 1}`
-  const downloadSplit = () => {
-    splitUrls.forEach((url, i) => window.setTimeout(() => download(url, splitName(i)), i * 200))
+  const savePart = (i: number) => downloadFile(safeFilename(splitName(i)) + '.png', splitUrls[i])
+  async function downloadSplit() {
+    if (splitUrls.length === 1) return savePart(0)
+    const signal = splitJob.current
+    setZipping(true)
+    setExportError(false)
+    try {
+      // Browsers can silently block the second and subsequent downloads in a loop.
+      const { default: JSZip } = await import('jszip')
+      const zip = new JSZip()
+      splitUrls.forEach((url, index) => {
+        const filename = String(index + 1).padStart(2, '0') + '-' + safeFilename(splitName(index)) + '.png'
+        zip.file(filename, url.slice(url.indexOf(',') + 1), { base64: true })
+      })
+      const archive = await zip.generateAsync({ type: 'blob' })
+      if (!signal?.aborted) downloadFile('diagram-' + active + '-parts.zip', archive)
+    } catch {
+      if (!signal?.aborted) setExportError(true)
+    } finally {
+      if (!signal?.aborted) setZipping(false)
+    }
   }
   const zoomLabel = zoomed ? (en ? 'Fit to view' : '适应窗口') : (en ? 'Actual size' : '实际大小')
   const ZoomIcon = zoomed ? ZoomOut : ZoomIn
@@ -122,7 +134,7 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
             {makingVisio ? <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden />
               : <Boxes size={16} aria-hidden />}Visio
           </button>
-          <button className="dm-button dm-primary" onClick={() => download(fullUrl, `${t('export.fullLabel')}-${active}`)}
+          <button className="dm-button dm-primary" onClick={() => downloadFile(`${t('export.fullLabel')}-${active}.png`, fullUrl)}
             disabled={!fullUrl} aria-label={`${t('export.fullExport')} PNG`}>
             <Download size={16} aria-hidden /><span><span className="dm-download-label">{t('export.fullExport')} </span>PNG</span>
           </button>
@@ -158,9 +170,11 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
           </section>
           {splitSupported && <section className="min-w-0">
             <div className="dm-preview-heading">
-              <h3 className="dm-label">{t('export.splitLabel')} ({splitUrls.length})</h3>
-              <button className="dm-text-button ml-auto" onClick={downloadSplit} disabled={!splitUrls.length}>
-                <Images size={15} aria-hidden />{t('export.splitExport')} ({splitUrls.length})
+              <h3 className="dm-label">{t('export.splitLabel')} ({splitLabels.length})</h3>
+              <button className="dm-text-button ml-auto" onClick={downloadSplit} disabled={zipping || !splitUrls.length}>
+                {zipping || (!splitUrls.length && !previewFailed)
+                  ? <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden /> : <Images size={15} aria-hidden />}
+                {t('export.splitExport')}{splitLabels.length > 1 && ' ZIP'}
               </button>
             </div>
             <div className="dm-preview-parts">
@@ -169,7 +183,7 @@ export default function ExportModal({ active, config, erNotation = 'chen', onClo
                   <img src={url} alt={splitName(i)} />
                   <figcaption>
                     <span className="truncate" title={splitName(i)}>{splitName(i)}</span>
-                    <button className="dm-icon-button" onClick={() => download(url, splitName(i))}
+                    <button className="dm-icon-button" onClick={() => savePart(i)}
                       title={`${t('export.splitExport')} · ${splitName(i)}`}>
                       <Download size={15} aria-hidden />
                     </button>

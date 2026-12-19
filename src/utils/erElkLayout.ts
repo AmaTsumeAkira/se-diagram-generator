@@ -4,6 +4,7 @@ import type { DiagramConfig } from '../types/diagram'
 import { layoutErWithElk as search } from './erLayoutSearch'
 
 const elk = new ELK()
-export function layoutErWithElk(nodes: DiagramConfig['nodes'], edges: DiagramConfig['edges'], direction?: 'RIGHT' | 'DOWN') {
-  return search(elk, nodes, edges, direction)
+export function layoutErWithElk(nodes: DiagramConfig['nodes'], edges: DiagramConfig['edges'], direction?: 'RIGHT' | 'DOWN',
+  onBest?: (layout: DiagramConfig) => void) {
+  return search(elk, nodes, edges, direction, true, onBest)
 }

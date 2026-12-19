@@ -39,7 +39,7 @@ def click(p, name):
 
 
 def saved(p):
-    p.wait_for_timeout(550)  # Current autosave debounce is 300 ms.
+    p.wait_for_timeout(550)  # Also allow the legacy mirror to follow an asynchronous save.
     return p.evaluate('key => JSON.parse(localStorage.getItem(key))', KEY) or {}
 
 
@@ -84,6 +84,7 @@ def run(browser):
     }""", CUSTOM)
     tab(p, '总体ER图')
     click(p, '填入示例 SQL')
+    sample = p.locator('.er-code').input_value()
     click(p, '生成 ER 图')
     stored = saved(p).get('er', {}).get('nodes')
     check('U1', requests == [(CUSTOM, True, True)], requests)
@@ -98,7 +99,9 @@ def run(browser):
     tab(p, '总体ER图')
     p.get_by_role('button', name='仅本地解析', exact=True).wait_for()
     requests.clear()
-    click(p, '填入示例 SQL')
+    # The original input is now restored; a template must not overwrite it.
+    assert sample and p.locator('.er-code').input_value() == sample
+    assert p.get_by_role('button', name='填入示例 SQL', exact=True).is_disabled()
     click(p, '生成 ER 图')
     p.locator('svg text').filter(has_text=re.compile('^订单$')).first.wait_for(timeout=32000)
     assert not requests, f'Local-only SQL attempted AI access: {requests}'
@@ -341,6 +344,12 @@ def check_sql_review(browser):
     p.locator('textarea').nth(1).fill('user_id INT PK')
     assert not offers.count(), 'Stale suggestions must not replace unsaved changes'
     editor.fill('CREATE TABLE interregional_settlement_reconciliation_records(id INTEGER PRIMARY KEY);')
+    prompts = []
+    p.once('dialog', lambda d: (prompts.append(d.message), d.dismiss()))
+    click(p, '生成 ER 图')
+    assert prompts and '未应用' in prompts[0]
+    assert p.locator('textarea').nth(1).input_value() == 'user_id INT PK'
+    p.once('dialog', lambda d: d.accept())
     click(p, '生成 ER 图')
     label = p.locator('.canvas-content svg text').filter(has_text='interregional')
     label.wait_for(timeout=32000)

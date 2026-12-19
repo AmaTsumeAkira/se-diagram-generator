@@ -1,4 +1,9 @@
 import type { Template } from '../types/template'
+import type { ConfigMap } from '../types/diagram'
+import { parseConfigPatch } from '../utils/configSerialize'
+import repair from './repairProject.json'
+
+export const repairProject = parseConfigPatch(JSON.stringify(repair)) as ConfigMap
 
 // ====== 用例图模板 ======
 export const useCaseTemplates: Template[] = [
@@ -52,11 +57,11 @@ export const useCaseTemplates: Template[] = [
   {
     id: 'uc-hospital',
     name: '医院管理系统用例图',
-    description: '医院挂号、就诊、取药流程',
+    description: '患者挂号、问诊和取药，医生接诊并开具处方',
     diagramType: 'usecase',
     category: 'medical',
     complexity: 'intermediate',
-    tags: ['医疗', '挂号', '就诊'],
+    tags: ['医疗', '挂号', '就诊', '取药'],
     config: {
       nodes: [
         { id: 'a1', type: 'actor', data: { label: '患者' }, position: { x: 0, y: 0 } },
@@ -64,13 +69,15 @@ export const useCaseTemplates: Template[] = [
         { id: 'u1', type: 'usecase', data: { label: '预约挂号', rx: 60, ry: 15 }, position: { x: 0, y: 0 } },
         { id: 'u2', type: 'usecase', data: { label: '在线问诊', rx: 60, ry: 15 }, position: { x: 0, y: 0 } },
         { id: 'u3', type: 'usecase', data: { label: '开具处方', rx: 60, ry: 15 }, position: { x: 0, y: 0 } },
-        { id: 'u4', type: 'usecase', data: { label: '在线问诊', rx: 60, ry: 15 }, position: { x: 0, y: 0 } },
+        { id: 'u4', type: 'usecase', data: { label: '在线接诊', rx: 60, ry: 15 }, position: { x: 0, y: 0 } },
+        { id: 'u5', type: 'usecase', data: { label: '凭处方取药', rx: 60, ry: 15 }, position: { x: 0, y: 0 } },
       ],
       edges: [
         { id: 'e1', source: 'a1', target: 'u1' },
         { id: 'e2', source: 'a1', target: 'u2' },
-        { id: 'e3', source: 'a2', target: 'u3' },
+        { id: 'e5', source: 'a1', target: 'u5' },
         { id: 'e4', source: 'a2', target: 'u4' },
+        { id: 'e3', source: 'a2', target: 'u3' },
       ]
     }
   },
@@ -81,30 +88,34 @@ export const structureTemplates: Template[] = [
   {
     id: 'st-basic-system',
     name: '基本系统结构图',
-    description: '三层架构的系统功能结构',
+    description: '按系统、模块和具体功能分三层展示',
     diagramType: 'structure',
     category: 'general',
     complexity: 'basic',
-    tags: ['基础', '三层架构'],
+    tags: ['基础', '功能模块', '三层结构'],
     config: {
       nodes: [
         { id: 'root', type: 'rectangle', data: { label: '系统' }, position: { x: 0, y: 0 } },
         { id: 'm1', type: 'rectangle', data: { label: '用户管理' }, position: { x: 0, y: 0 } },
-        { id: 'm2', type: 'rectangle', data: { label: '数据管理' }, position: { x: 0, y: 0 } },
-        { id: 'm3', type: 'rectangle', data: { label: '系统设置' }, position: { x: 0, y: 0 } },
         { id: 'f1', type: 'rectangle', data: { label: '用户注册', vertical: true }, position: { x: 0, y: 0 } },
         { id: 'f2', type: 'rectangle', data: { label: '用户登录', vertical: true }, position: { x: 0, y: 0 } },
+        { id: 'm2', type: 'rectangle', data: { label: '数据管理' }, position: { x: 0, y: 0 } },
         { id: 'f3', type: 'rectangle', data: { label: '数据查询', vertical: true }, position: { x: 0, y: 0 } },
         { id: 'f4', type: 'rectangle', data: { label: '数据导出', vertical: true }, position: { x: 0, y: 0 } },
+        { id: 'm3', type: 'rectangle', data: { label: '系统设置' }, position: { x: 0, y: 0 } },
+        { id: 'f5', type: 'rectangle', data: { label: '权限配置', vertical: true }, position: { x: 0, y: 0 } },
+        { id: 'f6', type: 'rectangle', data: { label: '消息设置', vertical: true }, position: { x: 0, y: 0 } },
       ],
       edges: [
         { id: 'e1', source: 'root', target: 'm1' },
-        { id: 'e2', source: 'root', target: 'm2' },
-        { id: 'e3', source: 'root', target: 'm3' },
         { id: 'e4', source: 'm1', target: 'f1' },
         { id: 'e5', source: 'm1', target: 'f2' },
+        { id: 'e2', source: 'root', target: 'm2' },
         { id: 'e6', source: 'm2', target: 'f3' },
         { id: 'e7', source: 'm2', target: 'f4' },
+        { id: 'e3', source: 'root', target: 'm3' },
+        { id: 'e8', source: 'm3', target: 'f5' },
+        { id: 'e9', source: 'm3', target: 'f6' },
       ]
     }
   },
@@ -169,7 +180,7 @@ export const sequenceTemplates: Template[] = [
   {
     id: 'seq-login',
     name: '用户登录时序图',
-    description: '用户登录的时序交互',
+    description: '用户提交登录信息，后端验证通过后返回令牌',
     diagramType: 'sequence',
     category: 'general',
     complexity: 'basic',
@@ -182,19 +193,19 @@ export const sequenceTemplates: Template[] = [
         { id: 'db', type: 'participant', data: { label: '数据库', participantType: 'database' }, position: { x: 0, y: 0 } },
       ],
       edges: [
-        { id: 'e1', source: 'user', target: 'frontend', label: '输入用户名密码' },
-        { id: 'e2', source: 'frontend', target: 'backend', label: '登录请求' },
-        { id: 'e3', source: 'backend', target: 'db', label: '查询用户' },
-        { id: 'e4', source: 'db', target: 'backend', label: '返回用户信息' },
-        { id: 'e5', source: 'backend', target: 'frontend', label: '返回token' },
-        { id: 'e6', source: 'frontend', target: 'user', label: '登录成功' },
+        { id: 'e1', source: 'user', target: 'frontend', label: '输入用户名和密码', data: { messageType: 'sync' } },
+        { id: 'e2', source: 'frontend', target: 'backend', label: '登录请求', data: { messageType: 'sync' } },
+        { id: 'e3', source: 'backend', target: 'db', label: '查询用户', data: { messageType: 'sync' } },
+        { id: 'e4', source: 'db', target: 'backend', label: '返回用户信息', data: { messageType: 'return' } },
+        { id: 'e5', source: 'backend', target: 'frontend', label: '验证通过，返回令牌', data: { messageType: 'return' } },
+        { id: 'e6', source: 'frontend', target: 'user', label: '提示登录成功', data: { messageType: 'return' } },
       ]
     }
   },
   {
     id: 'seq-payment',
     name: '支付流程时序图',
-    description: '订单支付的时序交互',
+    description: '从确认支付到银行扣款成功的交互',
     diagramType: 'sequence',
     category: 'ecommerce',
     complexity: 'intermediate',
@@ -207,12 +218,12 @@ export const sequenceTemplates: Template[] = [
         { id: 'bank', type: 'participant', data: { label: '银行', participantType: 'system' }, position: { x: 0, y: 0 } },
       ],
       edges: [
-        { id: 'e1', source: 'user', target: 'app', label: '确认支付' },
-        { id: 'e2', source: 'app', target: 'payment', label: '创建支付订单' },
-        { id: 'e3', source: 'payment', target: 'bank', label: '扣款请求' },
-        { id: 'e4', source: 'bank', target: 'payment', label: '扣款结果' },
-        { id: 'e5', source: 'payment', target: 'app', label: '支付结果' },
-        { id: 'e6', source: 'app', target: 'user', label: '显示支付成功' },
+        { id: 'e1', source: 'user', target: 'app', label: '确认支付', data: { messageType: 'sync' } },
+        { id: 'e2', source: 'app', target: 'payment', label: '创建支付订单', data: { messageType: 'sync' } },
+        { id: 'e3', source: 'payment', target: 'bank', label: '扣款请求', data: { messageType: 'sync' } },
+        { id: 'e4', source: 'bank', target: 'payment', label: '扣款成功', data: { messageType: 'return' } },
+        { id: 'e5', source: 'payment', target: 'app', label: '返回支付结果', data: { messageType: 'return' } },
+        { id: 'e6', source: 'app', target: 'user', label: '显示支付成功', data: { messageType: 'return' } },
       ]
     }
   },
@@ -223,7 +234,7 @@ export const classTemplates: Template[] = [
   {
     id: 'cls-basic',
     name: '基础类图示例',
-    description: '展示继承和关联关系的类图',
+    description: '狗和猫继承动物抽象类',
     diagramType: 'class',
     category: 'general',
     complexity: 'basic',
@@ -243,7 +254,7 @@ export const classTemplates: Template[] = [
   {
     id: 'cls-user-system',
     name: '用户系统类图',
-    description: '用户相关的类设计',
+    description: '用户可拥有多个角色，角色和权限可复用',
     diagramType: 'class',
     category: 'enterprise',
     complexity: 'intermediate',
@@ -255,8 +266,8 @@ export const classTemplates: Template[] = [
         { id: 'permission', type: 'class', data: { label: 'Permission', attributes: ['- id: Long', '- code: String'], methods: [] }, position: { x: 0, y: 0 } },
       ],
       edges: [
-        { id: 'e1', source: 'user', target: 'role', data: { relationType: 'association', sourceMultiplicity: '1', targetMultiplicity: '*' } },
-        { id: 'e2', source: 'role', target: 'permission', data: { relationType: 'association', sourceMultiplicity: '1', targetMultiplicity: '*' } },
+        { id: 'e1', source: 'user', target: 'role', data: { relationType: 'association', label: '拥有', sourceMultiplicity: '*', targetMultiplicity: '*' } },
+        { id: 'e2', source: 'role', target: 'permission', data: { relationType: 'association', label: '授予', sourceMultiplicity: '*', targetMultiplicity: '*' } },
       ]
     }
   },
@@ -267,7 +278,7 @@ export const activityTemplates: Template[] = [
   {
     id: 'act-order',
     name: '订单处理活动图',
-    description: '订单从创建到完成的活动流程',
+    description: '有库存时支付、发货和收货，缺货时取消订单',
     diagramType: 'activity',
     category: 'ecommerce',
     complexity: 'intermediate',
@@ -277,8 +288,10 @@ export const activityTemplates: Template[] = [
         { id: 'start', type: 'start', data: { label: '' }, position: { x: 0, y: 0 } },
         { id: 'create', type: 'action', data: { label: '创建订单' }, position: { x: 0, y: 0 } },
         { id: 'check', type: 'decision', data: { label: '库存检查' }, position: { x: 0, y: 0 } },
-        { id: 'pay', type: 'action', data: { label: '等待支付' }, position: { x: 0, y: 0 } },
+        { id: 'pay', type: 'action', data: { label: '完成支付' }, position: { x: 0, y: 0 } },
         { id: 'ship', type: 'action', data: { label: '发货' }, position: { x: 0, y: 0 } },
+        { id: 'receive', type: 'action', data: { label: '确认收货' }, position: { x: 0, y: 0 } },
+        { id: 'cancel', type: 'action', data: { label: '取消订单' }, position: { x: 0, y: 0 } },
         { id: 'end', type: 'end', data: { label: '' }, position: { x: 0, y: 0 } },
       ],
       edges: [
@@ -286,7 +299,10 @@ export const activityTemplates: Template[] = [
         { id: 'e2', source: 'create', target: 'check' },
         { id: 'e3', source: 'check', target: 'pay', data: { guard: '有库存' } },
         { id: 'e4', source: 'pay', target: 'ship' },
-        { id: 'e5', source: 'ship', target: 'end' },
+        { id: 'e5', source: 'ship', target: 'receive' },
+        { id: 'e6', source: 'receive', target: 'end' },
+        { id: 'e7', source: 'check', target: 'cancel', data: { guard: '无库存' } },
+        { id: 'e8', source: 'cancel', target: 'end' },
       ]
     }
   },
@@ -304,7 +320,7 @@ export const deploymentTemplates: Template[] = [
     tags: ['部署', '架构', '基础'],
     config: {
       nodes: [
-        { id: 'client', type: 'server', data: { label: '客户端', technology: 'Browser' }, position: { x: 0, y: 0 } },
+        { id: 'client', type: 'browser', data: { label: '客户端', technology: 'Browser' }, position: { x: 0, y: 0 } },
         { id: 'nginx', type: 'server', data: { label: 'Nginx', technology: '反向代理' }, position: { x: 0, y: 0 } },
         { id: 'app', type: 'server', data: { label: '应用服务器', technology: 'Node.js' }, position: { x: 0, y: 0 } },
         { id: 'db', type: 'database', data: { label: 'MySQL', technology: '数据库' }, position: { x: 0, y: 0 } },
@@ -351,7 +367,17 @@ export const deploymentTemplates: Template[] = [
 export const allTemplates: Template[] = [
   ...useCaseTemplates,
   ...structureTemplates,
+  {
+    id: 'flow-repair', name: '提交报修申请', description: '校验设施并保存报修单',
+    diagramType: 'flowchart', category: 'general', complexity: 'basic',
+    tags: ['报修', '流程', '判断', '循环'], config: repairProject.flowchart,
+  },
   ...entityTemplates,
+  {
+    id: 'er-repair', name: '报修系统总体 ER 图', description: '业主、设施、管理员与维修人员',
+    diagramType: 'er', category: 'general', complexity: 'intermediate',
+    tags: ['报修', '关系', 'SQL'], config: repairProject.er,
+  },
   ...sequenceTemplates,
   ...classTemplates,
   ...activityTemplates,

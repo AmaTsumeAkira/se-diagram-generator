@@ -1,9 +1,11 @@
 import { Worker } from 'node:worker_threads'
 import type { DiagramConfig } from '../src/types/diagram.ts'
 
+export type LayoutResult = DiagramConfig & { layoutWarning?: string }
 type Job = {
   config: DiagramConfig
-  resolve: (result: DiagramConfig) => void
+  candidate?: DiagramConfig
+  resolve: (result: LayoutResult) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
 }
@@ -11,10 +13,17 @@ export class LayoutBusy extends Error {}
 export class LayoutTimeout extends Error {}
 
 /** One search per worker. The deadline includes queue time, and late replies are discarded. */
-export function createLayoutPool({ concurrency = 2, maxWaiting = 8, timeoutMs = 30_000 } = {}) {
+export function createLayoutPool({ concurrency = 2, maxWaiting = 8, timeoutMs = 30_000,
+  spawnWorker = () => new Worker(new URL('./er-worker.mjs', import.meta.url)) } = {}) {
   const workers = new Map<Worker, Job | null>()
   const waiting: Job[] = []
   let closed = false
+
+  function interrupted(job: Job, error: Error) {
+    if (closed || !job.candidate) return job.reject(error)
+    const cause = error instanceof LayoutTimeout ? '超时' : '中断'
+    job.resolve({ ...job.candidate, layoutWarning: `ER 布局搜索${cause}，已保留通过几何检查的最佳候选布局。` })
+  }
 
   function discard(worker: Worker, reason: Error) {
     const job = workers.get(worker)
@@ -22,21 +31,25 @@ export function createLayoutPool({ concurrency = 2, maxWaiting = 8, timeoutMs = 
     workers.delete(worker)
     if (job) {
       clearTimeout(job.timer)
-      job.reject(reason)
+      interrupted(job, reason)
     }
     void worker.terminate()
     dispatch()
   }
 
   function startWorker() {
-    const worker = new Worker(new URL('./er-worker.mjs', import.meta.url))
+    const worker = spawnWorker()
     workers.set(worker, null)
-    worker.on('message', ({ result, error }) => {
+    worker.on('message', ({ result, error, candidate }) => {
       const job = workers.get(worker)
       if (!job) return
+      if (candidate) {
+        job.candidate = candidate
+        return
+      }
       clearTimeout(job.timer)
       workers.set(worker, null)
-      if (error) job.reject(new Error(error))
+      if (error) interrupted(job, new Error(error))
       else job.resolve(result)
       dispatch()
     })
@@ -63,7 +76,7 @@ export function createLayoutPool({ concurrency = 2, maxWaiting = 8, timeoutMs = 
   }
 
   function layout(config: DiagramConfig) {
-    return new Promise<DiagramConfig>((resolve, reject) => {
+    return new Promise<LayoutResult>((resolve, reject) => {
       if (closed || (workers.size >= concurrency && waiting.length >= maxWaiting &&
           [...workers.values()].every(Boolean))) {
         reject(new LayoutBusy('ER 布局任务已满，请稍后重试'))

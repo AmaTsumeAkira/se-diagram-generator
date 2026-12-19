@@ -35,6 +35,8 @@ jobs:
       - run: python3 -m pip install playwright==1.60.0 pillow==12.2.0
       - run: python3 -m playwright install --with-deps chromium
       - run: npm run test:browser
+      - run: npm run test:workspace
+      - run: npm run test:imports:web
       - run: npm run test:seo
       - run: npm run test:visits
       - uses: actions/upload-pages-artifact@v3

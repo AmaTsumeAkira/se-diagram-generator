@@ -3,16 +3,17 @@ import assert from 'node:assert/strict'
 import { initialConfigs } from '../src/data/initialConfigs.ts'
 import type { DiagramConfig, DiagramType } from '../src/types/diagram.ts'
 import { parseEditorDiagram } from '../src/utils/editorInput.ts'
-import { configToEntityState, configToTreeState, entityToJson, treeToJson } from '../src/utils/hierarchyEditor.ts'
+import { configToEntityState, configToTreeState, entityToJson, removeTreeNode, treeToJson } from '../src/utils/hierarchyEditor.ts'
 import {
   activityToJson, classToJson, deploymentToJson, flowchartToJson, sequenceToJson,
   configToActivityState, configToClassState, configToDeploymentState, configToFlowState, configToSequenceState,
 } from '../src/utils/umlEditor.ts'
 import { resolveAiUrl, validateAiEr } from '../src/utils/aiService.ts'
 import { DEFAULT_API_URL } from '../src/utils/aiSettings.ts'
-import { mergeDiagramChanges } from '../src/hooks/useDiagramPersistence.ts'
+import { mergeChange } from '../src/workspace/storage.ts'
+import { makeDrawing, type Drawing } from '../src/workspace/documents.ts'
 import { TAB_KEYS, configsToJson, jsonToConfigs, parseConfigPatch, parseDiagram } from '../src/utils/configSerialize.ts'
-import { chenProjection, configToERState, erToJson, layoutErState } from '../src/utils/erEditor.ts'
+import { chenProjection, configToERState, erToJson, finalizeErDraft, layoutErState, restoreERForm } from '../src/utils/erEditor.ts'
 import { parseSql, sqlToERConfig } from '../src/utils/sqlParser.ts'
 import { configToUseCaseState, serializeUseCase } from '../src/utils/useCaseEditor.ts'
 
@@ -35,21 +36,25 @@ assert.throws(() => validateAiEr({ ...graph, relationships: [
 ] }))
 console.log('PASS AI endpoint isolation and result validation')
 
-const base = jsonToConfigs(JSON.stringify({ er: { nodes: [], edges: [] } }))
-assert.ok(base)
+// Exercise the same row/revision checks as both production storage adapters.
 const createNode = (label: string, type: string) => parseDiagram(JSON.stringify({ nodes: [{ id: label, type }], edges: [] }))
-const local = { ...base, er: createNode('a', 'erEntity') }
-const remote = { ...base, usecase: createNode('b', 'actor') }
-const first = mergeDiagramChanges(base, local, remote)
-assert.deepEqual(first.merged, { ...remote, er: local.er })
-assert.deepEqual(first.conflicts, {})
-assert.deepEqual(first.committed, local)
-const conflicting = { ...local, usecase: createNode('c', 'actor') }
-const second = mergeDiagramChanges(first.committed, conflicting, first.merged)
-assert.deepEqual(second.merged, first.merged)
-assert.equal(second.dirty, false)
-assert.deepEqual(second.conflicts, { usecase: conflicting.usecase })
-assert.deepEqual(parseConfigPatch(configsToJson(second.conflicts)), second.conflicts)
+const empty = { nodes: [], edges: [] }
+const actors = makeDrawing('project', { name: 'A', type: 'usecase', config: empty })
+const er = makeDrawing('project', { name: 'E', type: 'er', config: empty })
+const remote = { ...actors, revision: 'remote', config: createNode('b', 'actor') }
+const local = { ...er, revision: 'local', config: createNode('a', 'erEntity') }
+const committed = new Map([[actors.id, remote], [er.id, er]])
+const outcome = { conflicts: [] as Drawing[], stale: false }
+if (mergeChange({ from: er.revision, item: local }, committed.get(er.id), outcome)) committed.set(er.id, local)
+assert.deepEqual(committed.get(er.id), local)
+assert.deepEqual(committed.get(actors.id), remote)
+assert.equal(outcome.conflicts.length, 0)
+assert.ok(mergeChange({ from: er.revision, item: local }, local, outcome)) // interrupted write replay
+const conflicting = { ...actors, revision: 'stale', config: createNode('c', 'actor') }
+assert.ok(!mergeChange({ from: actors.revision, item: conflicting }, committed.get(actors.id), outcome))
+assert.deepEqual(outcome.conflicts, [conflicting])
+const saved = { usecase: outcome.conflicts[0].config }
+assert.deepEqual(parseConfigPatch(configsToJson(saved)), saved)
 console.log('PASS independent edits merge and conflicting copies can be reimported')
 
 const usecase = parseDiagram(JSON.stringify({
@@ -118,3 +123,97 @@ for (const [type, nodes] of [['activity', ['fork', 'join']], ['deployment', ['br
   assert.deepEqual(topology(parseEditorDiagram(type, apply[type](cfg))), topology(cfg))
 }
 console.log('PASS nine default diagrams and special UML nodes survive Apply, save, reload and reapply')
+
+const forest = parseEditorDiagram('structure', JSON.stringify({
+  nodes: ['x_y', 'x', 'z', 'y_z'].map(id => ({ id, type: 'rectangle' })),
+  edges: [
+    { id: 'a', source: 'x_y', target: 'z' },
+    { id: 'b', source: 'x', target: 'y_z', label: 'contains' },
+    { id: 'c', source: 'x', target: 'y_z', data: { label: 'also' } },
+  ],
+}))
+assert.deepEqual(parseEditorDiagram('structure', apply.structure(forest)).edges, forest.edges)
+const sharedTree = parseEditorDiagram('structure', JSON.stringify({
+  nodes: ['root', 'a', 'b', 'shared', 'detail'].map(id => ({ id, type: 'rectangle' })),
+  edges: [['root', 'a'], ['root', 'b'], ['a', 'shared'], ['b', 'shared'], ['shared', 'detail'], ['detail', 'shared']]
+    .map(([source, target], i) => ({ id: 'link' + i, source, target })),
+}))
+const retained = parseEditorDiagram('structure', treeToJson(removeTreeNode(configToTreeState(sharedTree).roots, 'a')))
+assert.deepEqual(retained.nodes.map(n => n.id), ['root', 'b', 'shared', 'detail'])
+assert.deepEqual(retained.edges, sharedTree.edges.filter(e => e.source !== 'a' && e.target !== 'a'))
+const attributes = parseEditorDiagram('entity', JSON.stringify({
+  nodes: [
+    { id: 'x', type: 'rectangle' }, { id: 'y', type: 'rectangle' },
+    { id: 'f', type: 'ellipse', rx: 126, ry: 26 }, { id: 'detached', type: 'ellipse', rx: 90, ry: 17 },
+  ],
+  edges: [{ id: 'f1', source: 'x', target: 'f', label: 'pk' }, { id: 'other', source: 'x', target: 'y' }],
+}))
+const attributeForm = configToEntityState(attributes)
+attributeForm.entities[0].label = 'renamed'
+const edited = parseEditorDiagram('entity', entityToJson(attributeForm))
+assert.deepEqual(edited.edges, attributes.edges)
+assert.deepEqual(edited.nodes.filter(n => n.type === 'ellipse').map(n => [n.data.rx, n.data.ry]), [[126, 26], [90, 17]])
+attributeForm.entities.pop()
+assert.deepEqual(parseEditorDiagram('entity', entityToJson(attributeForm)).edges, [attributes.edges[0]])
+console.log('PASS hierarchy edge IDs, parallel edges, detached attributes and custom ellipse geometry')
+
+state.entities[0].attributeOffset = { x: 27, y: 31 }
+state.relationships[0].attributeOffset = { x: 5, y: 9 }
+const pendingEr = erToJson(state)
+assert.equal(finalizeErDraft(pendingEr, 'auto'), pendingEr)
+assert.equal(finalizeErDraft(pendingEr, 'missing'), pendingEr)
+assert.throws(() => finalizeErDraft('{"nodes":[]}', 'ent_a'))
+const finalized = parseEditorDiagram('er', finalizeErDraft(pendingEr, 'ent_a'))
+assert.deepEqual(finalized, parseEditorDiagram('er', erToJson(layoutErState(state, 'ent_a'))))
+assert.deepEqual(finalized.nodes[0].data.attributeOffset, state.entities[0].attributeOffset)
+assert.deepEqual(finalized.nodes.find(n => n.type === 'erDiamond')?.data.attributeOffset, state.relationships[0].attributeOffset)
+const collision = erToJson({
+  entities: ['x_y', 'x'].map(id => ({ id, label: id })),
+  relationships: [
+    { id: 'z', diamondId: 'z', label: 'a', source: 'x_y', target: 'x', sourceCard: '1', targetCard: 'N' },
+    { id: 'y_z', diamondId: 'y_z', label: 'b', source: 'x', target: 'x_y', sourceCard: '1', targetCard: 'N' },
+    { id: 'x_y_z', label: 'c', source: 'x', target: 'x_y', sourceCard: '1', targetCard: 'N', line: [[1, 0], [2, 0]] },
+  ],
+})
+const nested = configToERState(parseEditorDiagram('er', collision))
+assert.deepEqual(nested.relationships.map(r => [r.label, r.source, r.target]), [['a', 'x_y', 'x'], ['b', 'x', 'x_y'], ['c', 'x', 'x_y']])
+assert.deepEqual(nested.relationships[2].line, [[1, 0], [2, 0]])
+console.log('PASS manual ER center finalization, attribute moves and colliding half-edge IDs')
+
+const prior = parseEditorDiagram('er', JSON.stringify({
+  nodes: [{ id: 'table', type: 'erEntity', fields: [
+    { name: 'id', type: 'INT', pk: true, attributeOffset: { x: 19, y: -36 } },
+    { name: 'email', type: 'TEXT' },
+  ] }], edges: [],
+}))
+const rawFields = { table: 'email TEXT  ' }
+const editedForm = configToERState(prior)
+editedForm.entities[0].fieldsText = rawFields.table
+const snapshot = parseEditorDiagram('er', erToJson(editedForm))
+const restoredForm = restoreERForm(snapshot, rawFields, prior)
+assert.equal(restoredForm.entities[0].fieldsText, rawFields.table)
+assert.deepEqual(parseEditorDiagram('er', erToJson(restoredForm)), snapshot)
+restoredForm.entities[0].fieldsText = undefined
+assert.deepEqual(parseEditorDiagram('er', erToJson(restoredForm)), prior)
+const stale = restoreERForm(snapshot, rawFields)
+assert.deepEqual(stale.entities[0].fields, snapshot.nodes[0].data.fields)
+console.log('PASS raw ER fields preserve positions on revert without mixing unrelated revisions')
+
+for (const [type, parent, child] of [['usecase', 'actor', 'usecase'], ['entity', 'rectangle', 'ellipse']] as const) {
+  const shared = parseEditorDiagram(type, JSON.stringify({
+    nodes: [
+      { id: 'a', type: parent }, { id: 'b', type: parent }, { id: 'f', type: child, label: 'Shared' },
+      { id: 'f__b', type: child, label: 'Detached' }, { id: 'f__b_2', type: child, label: 'Detached 2' },
+    ],
+    edges: [
+      { id: 'first', source: 'a', target: 'f' }, { id: 'second', source: 'b', target: 'f' },
+      { id: 'extra', source: 'f__b', target: 'f__b_2' },
+    ],
+  }))
+  assert.equal(shared.nodes.length, 6)
+  assert.equal(shared.nodes.find(n => n.id === 'f__b')?.data.label, 'Detached')
+  assert.equal(shared.nodes.find(n => n.id === 'f__b_2')?.data.label, 'Detached 2')
+  assert.equal(shared.edges[1].target, 'f__b_3')
+  assert.deepEqual(topology(parseEditorDiagram(type, apply[type](shared))), topology(shared))
+}
+console.log('PASS cloned child IDs do not overwrite detached nodes or redirect their edges')

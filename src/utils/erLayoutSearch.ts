@@ -25,7 +25,7 @@ function* variants(candidate: Placement) {
 
 /** Bounded search over complete layouts; no table-specific post-placement moves. */
 export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges: Edge[], preferredDirection?: Direction,
-  useModel = true): Promise<Placement> {
+  useModel = true, onBest?: (layout: Placement) => void): Promise<Placement> {
   if (!nodes.some((node) => node.type === 'erEntity')) return { nodes, edges }
   const directions: Direction[] = preferredDirection ? [preferredDirection] : ['RIGHT', 'DOWN']
   let best: Placement | undefined
@@ -41,6 +41,7 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
       best = packed
       bestCost = quality.cost
       separatePorts = !quality.portCongestion && !quality.sharedLength
+      onBest?.(packed)
       return quality
     }
   }
@@ -437,8 +438,12 @@ export async function layoutStressCandidate(elk: ELK, nodes: Node<DiagramNodeDat
   const centers = new Map<string, { x: number; y: number }>()
   // Snap the entire entity layout to an orthogonal grid, with collision-free
   // cell assignment. Degree only controls which nodes claim their cells first.
-  const degree = (id: string) => relations.reduce((sum, relation) => sum + Number(relation.srcId === id) + Number(relation.tgtId === id), 0)
-  for (const node of [...entities].sort((a, b) => degree(b.id) - degree(a.id))) {
+  const degree = new Map<string, number>()
+  for (const { srcId, tgtId } of relations) {
+    for (const id of [srcId, tgtId]) degree.set(id, (degree.get(id) ?? 0) + 1)
+  }
+  const ordered = [...entities].sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))
+  for (const node of ordered) {
     const position = positions.get(node.id)!
     const x = (position.x || 0) + position.width! / 2, y = (position.y || 0) + 22
     const gx = Math.round(x / gridX), gy = Math.round(y / gridY)
@@ -464,26 +469,35 @@ export async function layoutStressCandidate(elk: ELK, nodes: Node<DiagramNodeDat
     const key = pairKey(relation.srcId, relation.tgtId)
     pairCount.set(key, (pairCount.get(key) || 0) + 1)
   }
-  const energy = () => graphEdges.reduce((sum, edge) => {
-    const a = centers.get(edge.sources[0])!, b = centers.get(edge.targets[0])!
-    const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y)
-    const ordinary = pairCount.get(pairKey(edge.sources[0], edge.targets[0])) === 1
-    const blocked = [...centers.values()].some((point) => point !== a && point !== b && (
-      !dx && point.x === a.x && point.y > Math.min(a.y, b.y) && point.y < Math.max(a.y, b.y) ||
-      !dy && point.y === a.y && point.x > Math.min(a.x, b.x) && point.x < Math.max(a.x, b.x)))
-    return sum + dx + dy + (ordinary && dx && dy ? 2000 : 0) + (blocked ? 10000 : 0)
-  }, 0)
+  // Trial swaps change positions, never the edge order or its multiplicity.
+  const links = graphEdges.map(({ sources: [source], targets: [target] }) => ({
+    source, target, ordinary: pairCount.get(pairKey(source, target)) === 1,
+  }))
+  const energy = () => {
+    const points = [...centers.values()]
+    let sum = 0
+    for (const { source, target, ordinary } of links) {
+      const a = centers.get(source)!, b = centers.get(target)!
+      const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y)
+      const blocked = (!dx || !dy) && points.some((point) => point !== a && point !== b && (
+        !dx && point.x === a.x && point.y > Math.min(a.y, b.y) && point.y < Math.max(a.y, b.y) ||
+        !dy && point.y === a.y && point.x > Math.min(a.x, b.x) && point.x < Math.max(a.x, b.x)))
+      sum = sum + dx + dy + (ordinary && dx && dy ? 2000 : 0) + (blocked ? 10000 : 0)
+    }
+    return sum
+  }
   for (let pass = 0; pass < (entities.length <= 40 ? 4 : 0); pass++) {
     let changed = false
-    for (const node of [...entities].sort((a, b) => degree(b.id) - degree(a.id))) {
-      if (!degree(node.id)) continue
+    for (const node of ordered) {
+      if (!degree.has(node.id)) continue
       const current = centers.get(node.id)!
       let best = current, bestSwap: string | undefined, bestCost = energy()
       const candidates = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]]
         .map(([dx, dy]) => ({ x: current.x + dx * gridX, y: current.y + dy * gridY }))
-      candidates.push(...[...centers.values()].filter((point) => point !== current))
+      const occupied = [...centers.entries()]
+      for (const [, point] of occupied) if (point !== current) candidates.push(point)
       for (const next of candidates) {
-        const occupant = [...centers.entries()].find(([id, point]) => id !== node.id && point.x === next.x && point.y === next.y)
+        const occupant = occupied.find(([id, point]) => id !== node.id && point.x === next.x && point.y === next.y)
         centers.set(node.id, next)
         if (occupant) centers.set(occupant[0], current)
         const value = energy()

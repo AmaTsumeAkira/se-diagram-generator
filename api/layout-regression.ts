@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { Worker } from 'node:worker_threads'
+import { layoutErWithElk } from '../src/utils/erElkLayout.ts'
+import { measureErLayout } from '../src/utils/erLayoutQuality.ts'
+import { collectERRelations } from '../src/utils/erRouting.ts'
 import { createLayoutPool, LayoutBusy, LayoutTimeout } from './er-pool.ts'
 import { render } from './engine.ts'
 import { parseConfigPatch, parseDiagram, serializeDiagram } from '../src/utils/configSerialize.ts'
@@ -94,3 +99,41 @@ try {
   timeout.close()
 }
 console.log('PASS data-only JSON, ER worker queue, timeout and roles in all four notations')
+
+// Pause after a real validated candidate. The timer must remain armed, forward
+// the warning to render(), and release the worker slot for a different job.
+const fixture = { sql: readFileSync('docs/fixtures/er-local-model.sql', 'utf8'), format: 'json' }
+const raw = parseConfigPatch((await render({ ...fixture, layout: false })).data.toString())!.er!
+function relations(config: typeof raw) {
+  const diamonds = config.nodes.filter(n => n.type === 'erDiamond').map(n => ({ id: n.id, label: String(n.data.label) }))
+  return collectERRelations(diamonds, config.edges).relations.sort((a, b) => a.id.localeCompare(b.id))
+}
+let cost = Infinity
+const candidate = await layoutErWithElk(raw.nodes, raw.edges, undefined, current => {
+  const quality = measureErLayout(current)
+  assert.equal(quality.violations, 0)
+  assert.ok(quality.cost < cost)
+  cost = quality.cost
+  assert.deepEqual(relations(current), relations(raw))
+})
+assert.equal(measureErLayout(candidate).cost, cost)
+const pausedWorker = new URL('data:text/javascript,' + encodeURIComponent(`
+  import { parentPort, workerData } from 'node:worker_threads'
+  parentPort.on('message', config => {
+    if (workerData) parentPort.postMessage({ candidate: workerData })
+    else parentPort.postMessage({ result: config })
+  })
+`))
+let starts = 0
+const interrupted = createLayoutPool({ concurrency: 1, timeoutMs: 1200,
+  spawnWorker: () => new Worker(pausedWorker, { workerData: ++starts === 1 ? candidate : null }) })
+try {
+  const early = await render(fixture, interrupted.layout)
+  assert.ok(early.warnings.some(w => w.includes('布局搜索超时')))
+  assert.deepEqual(JSON.parse(early.data.toString()).er, JSON.parse(JSON.stringify(serializeDiagram(candidate))))
+  assert.deepEqual(await interrupted.layout(data), data)
+  assert.equal(starts, 2)
+} finally {
+  interrupted.close()
+}
+console.log('PASS validated ER progress, timed-out layout warning and fresh worker recovery')

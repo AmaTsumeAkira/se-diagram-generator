@@ -163,6 +163,34 @@ def routing(browser):
         assert [p.get('d') for p in svg.findall('.//{*}path[@stroke="#000"]')] == paths
         page.keyboard.press('Escape')
     print('PASS grid model on/off/on, 4/6/4 bends, orthogonal SVG identical to preview', flush=True)
+    # Interrupt the real search after its first validated result, before its
+    # final reply. A partial result must be marked and remain exportable.
+    page.evaluate("""() => {
+        const NativeWorker = window.Worker
+        window.Worker = class extends NativeWorker {
+            set onmessage(handler) {
+                super.onmessage = event => {
+                    handler(event)
+                    if (event.data.candidate) {
+                        window.Worker = NativeWorker
+                        handler({data: {error: 'Interrupted'}})
+                    }
+                }
+            }
+        }
+    }""")
+    page.locator('.er-code').fill(sql.replace('物业公司', '社区物业公司'))
+    page.get_by_role('button', name='生成 ER 图', exact=True).click()
+    expect(page.get_by_text('已保留通过几何检查的最佳候选布局', exact=False)).to_be_visible()
+    expect(page.locator('.canvas-content svg text').filter(has_text='社区物业公司')).to_be_visible()
+    expect(lines).to_have_count(10)
+    partial = lines.evaluate_all("paths => paths.map(p => p.getAttribute('d'))")
+    page.get_by_role('button', name='导出图片', exact=True).click()
+    with page.expect_download() as out:
+        page.get_by_role('button', name='下载全图 SVG', exact=True).click()
+    assert [p.get('d') for p in ET.parse(out.value.path()).findall('.//{*}path[@stroke="#000"]')] == partial
+    page.keyboard.press('Escape')
+    print('PASS interrupted worker preserves validated preview and exported SVG', flush=True)
     # Force a fresh layout, bypassing both in-memory caches. The browser must
     # still be able to draw and export when the whole worker is unavailable.
     page.route('**/erLayout.worker-*.js', lambda r: r.abort())

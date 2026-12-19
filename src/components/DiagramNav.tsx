@@ -13,6 +13,11 @@ const icons: Record<DiagramType, LucideIcon> = {
   entity: Orbit, er: Database, sequence: Group, class: Box, activity: GitFork, deployment: Boxes,
 }
 
+export function DiagramIcon({ type, size = 18 }: { type: DiagramType; size?: number }) {
+  const Icon = icons[type]
+  return <Icon size={size} strokeWidth={1.8} aria-hidden />
+}
+
 interface Props {
   base: string
   mobile: boolean

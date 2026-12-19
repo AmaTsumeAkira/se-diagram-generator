@@ -8,10 +8,13 @@ import { fitPngScale } from '../src/utils/pngScale.ts'
 import { parseConfigPatch, serializeDiagram, TAB_KEYS } from '../src/utils/configSerialize.ts'
 import { buildDrawio, buildSvg, buildVisio } from '../src/utils/exportDiagram.ts'
 import { needsErLayout } from '../src/utils/erPlacement.ts'
-import { parseMermaidActivity } from '../src/utils/mermaidActivity.ts'
+import { isMermaidType, parseMermaidInput, mermaidToJson } from '../src/utils/mermaidInput.ts'
+import { inferMermaidType, type MermaidIssue } from '../src/utils/mermaidSource.ts'
+import { parseQuickFile, quickFormatTypes } from '../src/utils/editorInput.ts'
 import { deriveRelationships, parseSql, sqlToERConfig } from '../src/utils/sqlParser.ts'
 import { applyInferredRelationships, inferRelationships } from '../src/utils/sqlInference.ts'
 import type { DiagramConfig, DiagramType, ERNotation } from '../src/types/diagram.ts'
+import type { LayoutResult } from './er-pool.ts'
 
 export type { DiagramType, ERNotation }
 export const DIAGRAM_TYPES = TAB_KEYS
@@ -71,26 +74,35 @@ export async function renderSqlDocx(input: unknown) {
 }
 
 function parseInput(body: Record<string, unknown>) {
-  const { mermaid, sql, nodes, edges, acceptedRelationships } = body
-  const type = body.type ?? (sql !== undefined ? 'er' : mermaid !== undefined ? 'flowchart' : null)
+  const { mermaid, quick, sql, nodes, edges, acceptedRelationships } = body
+  const type = body.type ?? (sql !== undefined ? 'er' : typeof mermaid === 'string' ? inferMermaidType(mermaid) : null)
   if (!DIAGRAM_TYPES.some(key => key === type)) throw new InputError('未知图类型，请查看 /api/v1/catalog')
   const key = type as DiagramType
-  if ([mermaid !== undefined, sql !== undefined, nodes !== undefined || edges !== undefined].filter(Boolean).length !== 1)
-    throw new InputError('请提供一种输入：nodes + edges、mermaid 或 sql')
+  if ([mermaid !== undefined, quick !== undefined, sql !== undefined, nodes !== undefined || edges !== undefined].filter(Boolean).length !== 1)
+    throw new InputError('请提供一种输入：nodes + edges、quick、mermaid 或 sql')
   if (acceptedRelationships !== undefined && sql === undefined) throw new InputError('acceptedRelationships 仅支持 SQL 输入')
   let warnings: string[] = []
+  let issues: MermaidIssue[] = []
   let diagram: { nodes: unknown; edges: unknown } = { nodes, edges }
   if (mermaid !== undefined) {
-    if (typeof mermaid !== 'string' || (key !== 'flowchart' && key !== 'activity'))
-      throw new InputError('Mermaid 支持 flowchart 和 activity')
-    const flow = parseMermaidActivity(mermaid)
-    if (!flow) throw new InputError('无法解析 Mermaid 流程图')
-    diagram = {
-      nodes: flow.nodes.map(({ id, label, nodeType }) => ({
-        id, label, type: key === 'flowchart' && nodeType === 'action' ? 'process' : nodeType,
-      })),
-      edges: flow.edges.map(({ guard, ...edge }) => ({ ...edge, label: guard })),
-    }
+    if (typeof mermaid !== 'string' || !isMermaidType(key))
+      throw new InputError('Mermaid 支持 flowchart、activity、sequence、class 和 deployment')
+    const result = parseMermaidInput(key, mermaid)
+    if (!result) throw new InputError('无法解析 Mermaid，请检查图类型、节点、连线和区块闭合')
+    warnings = result.warnings
+    issues = result.issues
+    diagram = JSON.parse(mermaidToJson(key, result.state))
+  }
+  if (quick !== undefined) {
+    if (typeof quick !== 'string' || !quickFormatTypes.includes(key))
+      throw new InputError('快速文本支持 usecase、structure 和 entity')
+    const result = parseQuickFile(quick, key)
+    const config = result?.configs[key]
+    if (!result || !config) throw new InputError('无法读取快速文本，请检查图类型、分节名称和双引号')
+    warnings = result.warnings
+    const others = Object.keys(result.configs).filter(type => type !== key)
+    if (others.length) warnings.push('本次仅生成 ' + key + '，未导出 ' + others.join('、'))
+    diagram = serializeDiagram(config)
   }
   if (sql !== undefined) {
     if (key !== 'er') throw new InputError('SQL 仅支持 er')
@@ -110,10 +122,18 @@ function parseInput(body: Record<string, unknown>) {
     throw new InputError('需要 1–500 个节点和 0–1000 条连线')
   const config = parseConfigPatch(JSON.stringify({ [key]: diagram }))?.[key]
   if (!config) throw new InputError('图数据无效，请检查节点类型、重复 ID 和连线端点')
-  return { type: key, config, warnings }
+  return { type: key, config, warnings, issues }
 }
 
-async function localLayout({ nodes, edges }: DiagramConfig): Promise<DiagramConfig> {
+/** Read-only preview using the same validation and editor serialization as render(). */
+export function inspectMermaid(input: unknown) {
+  if (!input || typeof input !== 'object' || !('mermaid' in input) || typeof input.mermaid !== 'string')
+    throw new InputError('需要 mermaid 字符串')
+  const { type, config, warnings, issues } = parseInput(input)
+  return { type, config: { [type]: serializeDiagram(config) }, warnings, issues }
+}
+
+async function localLayout({ nodes, edges }: DiagramConfig): Promise<LayoutResult> {
   const { layoutErWithElk } = await import('../src/utils/erElkLayout.ts')
   return layoutErWithElk(nodes, edges)
 }
@@ -132,7 +152,8 @@ export async function render(input: unknown, layout = localLayout) {
   const { type, config, warnings } = parseInput(body)
   let { nodes, edges } = config
   if (body.layout !== false && type === 'er' && notation === 'chen') {
-    const placed = compactChenLayout(config) ?? (needsErLayout(nodes) ? await layout(config) : config)
+    const placed: LayoutResult = compactChenLayout(config) ?? (needsErLayout(nodes) ? await layout(config) : config)
+    if (placed.layoutWarning) warnings.push(placed.layoutWarning)
     const result = format === 'json' ? repairChenRoutes(placed) : placed
     nodes = result.nodes
     edges = result.edges

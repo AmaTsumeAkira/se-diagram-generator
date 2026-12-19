@@ -100,6 +100,7 @@ def exercise(browser, base):
     page.wait_for_function("""() => (localStorage.getItem('diagram-editor-configs')?.match(/"attributeOffset"/g) || []).length === 3""")
     page.reload()
     expect(owner).to_be_visible()
+    expect(fields).to_have_value(draft)
     assert layout(page) == saved
     for mode in ['实体直连', '表格型', '陈氏']:
         button(mode).click()
@@ -109,6 +110,8 @@ def exercise(browser, base):
     button('字段环绕').click()
     assert layout(page) == saved
     button('导出图片').click()
+    expect(page.get_by_text('有未应用的修改', exact=True)).to_be_visible()
+    button('导出已应用版本').click()
     with page.expect_download() as out:
         button('下载全图 SVG').click()
     raw = out.value.path().read_text(encoding='utf-8')
@@ -117,6 +120,10 @@ def exercise(browser, base):
                 for n in ET.fromstring(raw).iter() if n.tag.split('}')[-1] in ('rect', 'ellipse', 'polygon', 'line', 'path', 'text')]
     assert exported == saved
     page.keyboard.press('Escape')
+    expect(fields).to_have_value(draft)
+    page.once('dialog', lambda d: d.accept())
+    button('放弃草稿').click()
+    expect(fields).not_to_have_value(draft)
     reset.click()
     assert layout(page) == original
     expect(reset).to_be_disabled()
