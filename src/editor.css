@@ -1,8 +1,9 @@
+#editor:not([hidden]) { display: flex; flex-direction: column; }
 .editor-panel {
   --gutter: 17px;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
   min-height: 0;
   color: var(--ink);
   font-size: 14px;
@@ -14,6 +15,8 @@
 .editor-title h2 { font-size: 16px; line-height: 24px; font-weight: 650; }
 .editor-title p { margin-top: 5px; font-size: 12px; line-height: 1.55; color: var(--muted); }
 .editor-footer { padding: 6px 10px 11px; font-size: 10px; color: #798399; text-align: center; line-height: 1.7; }
+.editor-footer > div { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 10px; }
+.editor-footer a { white-space: nowrap; }
 .editor-footer a:hover { text-decoration: underline; color: var(--accent); }
 .editor-scroll {
   flex: 1;

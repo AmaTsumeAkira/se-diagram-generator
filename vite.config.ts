@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), staticPages()],
   base: './',
   build: {
+    license: { fileName: 'third-party-licenses.txt' },
     rolldownOptions: {
       // EdgeOne detects an SPA from a single HTML entry and serves / on every miss.
       input: ['index.html', 'src/diagram.html'],

@@ -11,7 +11,6 @@ import type { FlowState } from '../../utils/flowSteps'
 import FlowStepsEditor from './FlowStepsEditor'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useVercount } from '@vercount/react'
 import type { Edge } from '@xyflow/react'
 import EREditor from './EREditor'
 import type { ERState } from '../../utils/erEditor'
@@ -118,7 +117,6 @@ function FontSettings({
 
 export default function NodeEditor({ type, useCase, tree, entity, er, attributeMode, localModel, onLocalModelChange, mergeMn, onMergeMnChange, sequence, classState, activity, deployment, flow, selectedFlowStep, onSelectFlowStep, onApply }: Props) {
   const { t } = useTranslation()
-  const { sitePv, pagePv, siteUv } = useVercount()
   const title = type === 'flowchart' ? 'flowSteps.title' : type === 'er' ? 'toolbar.sqlEditor' : 'toolbar.nodeEditor'
   const hint = type === 'flowchart' ? 'flowSteps.live' : type === 'er' ? 'editor.sqlImportHint' : 'editor.hint'
   return (
@@ -138,11 +136,6 @@ export default function NodeEditor({ type, useCase, tree, entity, er, attributeM
         {type === 'activity' && <ActivityEditor state={activity} onApply={onApply} />}
         {type === 'deployment' && <DeploymentEditor state={deployment} onApply={onApply} />}
         {type === 'flowchart' && <FlowchartEditor state={flow} onApply={onApply} selected={selectedFlowStep} onSelect={onSelectFlowStep} />}
-      </div>
-      <div className="editor-footer">
-        {Number(sitePv) > 0 && <div>{t('stats.sitePv')} {sitePv} &nbsp; {t('stats.pagePv')} {pagePv} &nbsp; {t('stats.siteUv')} {siteUv}</div>}
-        {t('footer.copyright')} &nbsp;|&nbsp;
-        <a href="https://beian.miit.gov.cn" target="_blank" rel="noopener noreferrer" className="hover:text-gray-600">{t('footer.icp')}</a>
       </div>
     </div>
   )

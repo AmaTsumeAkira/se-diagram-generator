@@ -6,6 +6,7 @@ import { diagramGuides } from '../src/data/diagramGuides'
 import { brand, pageMeta, pages, pagePath, readPage, site, type Page } from '../src/seo/pages'
 import { TAB_KEYS } from '../src/utils/configSerialize'
 import { buildDiagramExamples } from './diagramExamples'
+import { licensePage, thirdPartyLicenses } from './siteLicense'
 
 function renderPage(template: string, page: Page) {
   const base = page === 'home' ? './' : '../'
@@ -13,6 +14,7 @@ function renderPage(template: string, page: Page) {
   const head = [
     createElement('title', null, title),
     createElement('link', { rel: 'canonical', href: canonical }),
+    createElement('link', { rel: 'license', href: base + 'license/' }),
     ...Object.entries({ ...names, 'twitter:card': 'summary_large_image', 'twitter:image': image })
       .map(([name, content]) => createElement('meta', { name, content })),
     ...Object.entries({
@@ -48,6 +50,11 @@ export function staticPages(): Plugin {
       const assets = buildAssets()
       server.middlewares.use((req, res, next) => {
         const path = req.url?.split('?')[0].slice(1) ?? ''
+        if (path === 'license/' || path === 'license/index.html') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.end(licensePage(true))
+          return
+        }
         const asset = assets.get(path)
         if (!asset) return next()
         res.setHeader('Content-Type', path.endsWith('.svg') ? 'image/svg+xml' : 'application/xml; charset=utf-8')
@@ -76,6 +83,10 @@ export function staticPages(): Plugin {
         const nested = template('src/diagram.html')
         root.entry.source = renderPage(root.html, 'home')
         delete bundle['src/diagram.html']
+        const notices = bundle['third-party-licenses.txt']
+        if (notices?.type !== 'asset' || typeof notices.source !== 'string') throw new Error('Missing Vite licenses')
+        notices.source = thirdPartyLicenses(notices.source)
+        this.emitFile({ type: 'asset', fileName: 'license/index.html', source: licensePage(false) })
         for (const key of TAB_KEYS) {
           this.emitFile({ type: 'asset', fileName: pagePath(key) + 'index.html', source: renderPage(nested.html, key) })
         }

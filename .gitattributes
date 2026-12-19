@@ -1,0 +1,3 @@
+# Byte-for-byte model reproduction, including on Windows checkouts.
+src/models/*.json text eol=lf
+docs/models/manifest.json text eol=lf

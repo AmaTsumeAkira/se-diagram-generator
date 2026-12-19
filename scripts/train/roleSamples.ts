@@ -1,4 +1,4 @@
-// Additional hand-labelled role descriptions, kept out of the browser bundle.
+// Codex-assisted labelled examples, kept out of the browser bundle. See docs/models/README.md.
 // Seeds supplement the exact-match lexicon. Test phrases are maintained separately.
 export const roleSamples: Record<string, string> = {
   创建: '新建人 建档人 建单员 创建操作员 最初录入者 制单人 录入人 建立者 开单员 制表人 entered_by constructed_by record_creator originator',

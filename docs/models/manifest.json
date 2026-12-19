@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "inputs": {
+    "scripts/train/archive.ts": "67eccf8dc85c72e76c3654dccd3a29d9aab04503b8f3fd4567ec7a6893d3a1cf",
+    "scripts/train/gridSamples.ts": "db39de0c0fbbd70298191274f247054d68415a1e145c1cd5d2e694a1634c3bff",
+    "scripts/train/roleSamples.ts": "fc0857f4a458ad616dc38adb20f21fed4ecf84e2cf3de87e71ad729dfc9bdf28",
+    "scripts/train/trainGrid.ts": "aa5c1720aea5e816e11a9c1a9f6977254940f6e18ef4caa766a3407c52375f2a",
+    "scripts/train/trainModels.ts": "ba9331a09313580a9462a0360e7ae9093be5571a8d32616b7d6d68ae7118c7e1",
+    "scripts/train/trainRoles.ts": "10d0d60b35a9a1c441be688e8fb8076a3021aae393d6a23457c3a6cc27987b73",
+    "src/data/erPresetPlacement.ts": "9fbc77c5267a67dffaf2a5ff49225feceb3ad17c2b938841f704daa1bc0be203",
+    "src/types/diagram.ts": "cfb1c890751ccfbf0ea12c0f01547cdca2360839c9ce2aa3181d7458a8227a69",
+    "src/utils/configSerialize.ts": "0149e5da5302995ecea3a9e52274243af260dd1f6b4a6a34d7dbcd369a84a69c",
+    "src/utils/diagramGeometry.ts": "c89d1c076fc8a70f933df3a3db34c27a3f37e6ec0b1f25d1063eb692a42d372f",
+    "src/utils/erCompactLayout.ts": "3b92c02f6f2847249fbefb1c6849442fa451dcd0799e4cd43e2911173415a18e",
+    "src/utils/erFields.ts": "4c320a236c2324a1b30178c9fc5a054b29a58001652681bd4806054e7e091d11",
+    "src/utils/erGridLayout.ts": "d33965ed3c1c6bc9a62a0db78ca4004498981ca5f140b61615cb2fc8939ffdc7",
+    "src/utils/erGridRank.ts": "dc57299c6910ab066e6cb2d66ca0a25672f9865b5c21a258374e5477adaa5b2e",
+    "src/utils/erLayout.ts": "52f6db808221ef3ba4b3bfc42f5864851ec207109a95b1e5cae1ca19314186af",
+    "src/utils/erLayoutQuality.ts": "70be5c009405b591bbd21e0af7f4bfcf38a34d539f6e92e07c5b7c6b8294dbf6",
+    "src/utils/erPlacement.ts": "3dd611818576db0d698ca8cf6db6b4e9ce311ede2a7ef1128fa8ebffdc82f16d",
+    "src/utils/erRelationNormalize.ts": "f0741642a868da535b3f3bad4eded67ffbc122ec2053225238632e637f7f77d9",
+    "src/utils/erRouting.ts": "0f6b7341766ed413e6461ca77b93a9e32b797347274c030a7bdc11e2211bc54f",
+    "src/utils/sqlLex.ts": "a953cb46d7c8665297aa332e5d6ac1deb5b0f38933cf9ff78a5abd8585084367",
+    "src/utils/sqlNaming.ts": "9662192a8b04d3609bc0d2eca34768ee51f068d997e83e0289fc432a56cdcacd",
+    "src/utils/sqlParser.ts": "ceb0f90e791c08c2a75878c2cb3a1f1647ca183da10d8693aaa8c7db48ae6b8e",
+    "src/utils/sqlRelationRules.ts": "8ebf9afc556b767588d2c0c986f1473de6abbd4b2f673a8cf25e9958da48edb8",
+    "src/utils/sqlRoleModel.ts": "77d8eb0b70b2ae69a10df57edc820834b0bb625dfc0c764f3c07cc1455002457"
+  },
+  "outputs": [
+    {
+      "file": "src/models/roles.json",
+      "sha256": "5e2e18607ccf49a3a3559b5e166dee62e23d293a9d9b36fa7d847470f90d2e98",
+      "bytes": 88300,
+      "training": {
+        "algorithm": "sparse-softmax",
+        "shuffleSeed": 128,
+        "epochs": 60,
+        "samples": 2703,
+        "actions": 45,
+        "features": 3863,
+        "datasetSha256": "4eb5b010cbc1a291507c4184d6bc9eb87d10cf201809aa8fd7423ba894732c68"
+      }
+    },
+    {
+      "file": "src/models/grid.json",
+      "sha256": "0826679f1bdf05219c38f5ca024753bdfabb6c2da20246b71c1a20d631d930fe",
+      "bytes": 58,
+      "training": {
+        "algorithm": "pairwise-logistic",
+        "seedFactor": 7919,
+        "epochs": 350,
+        "generated": 360,
+        "graphs": 340,
+        "pairs": 79558,
+        "features": 6,
+        "datasetSha256": "024387c381739afbb803853a47726bc72a364960ce7ea39948e93271405fa2ef"
+      }
+    }
+  ]
+}

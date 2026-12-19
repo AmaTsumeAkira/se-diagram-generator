@@ -31,10 +31,12 @@ class StaticBuild(SimpleHTTPRequestHandler):
 
 
 def check_discovery(root):
-    expected = {path + 'index.html' for path in PAGES} | {'404.html'}
+    expected = {path + 'index.html' for path in PAGES} | {'404.html', 'license/index.html'}
     assert {file.relative_to(root).as_posix() for file in root.rglob('*.html')} == expected
     error_page = (root / '404.html').read_text(encoding='utf-8')
     assert 'noindex' in error_page and '页面不存在' in error_page
+    legal = (root / 'license/index.html').read_text(encoding='utf-8')
+    assert 'noindex' in legal and '禁止未经授权的商业使用' in legal and '用户输入与导出物' in legal
     with Image.open(root / 'share.png') as image:
         assert image.format == 'PNG' and image.size == (1200, 630)
         image.verify()
@@ -93,11 +95,15 @@ def check_site(browser, base):
         return page
 
     page = open_page(False)
+    assert page.goto(base + 'license/').status == 200
+    assert page.locator('a').last.evaluate('a => a.href') == base + 'third-party-licenses.txt'
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     content = {}
     for path in PAGES:
         response = page.goto(base + path)
         assert response.status == 200 and page.url == base + path, page.url
         content[path] = metadata(page, path)
+        assert page.locator('link[rel="license"]').evaluate('a => a.href') == base + 'license/'
         expect(page.locator('#guide h1')).to_be_visible()
         hrefs = page.locator('#guide a[href]').evaluate_all('links => links.map(a => a.href.split("#")[0])')
         linked = {p for p in PAGES if base + p in hrefs}
@@ -129,6 +135,7 @@ def check_site(browser, base):
         assert page.evaluate('scrollY === 0 && document.documentElement.scrollHeight <= innerHeight')
         expect(page.locator('a[role="tab"][aria-selected="true"]')).to_have_id('diagram-' + PAGES[path])
         expect(page).to_have_title(content[path][0])
+        assert page.locator('link[rel="license"]').evaluate('a => a.href') == base + 'license/'
         # Wait for lazy chunks and, for ER diagrams, the layout worker.
         shape = '.react-flow__node' if PAGES[path] in ('usecase', 'entity') else 'svg text'
         page.locator('.canvas-content ' + shape).first.wait_for(timeout=32000)

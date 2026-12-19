@@ -367,9 +367,11 @@ CREATE TABLE orders (
     sitePv: 'Site PV',
     pagePv: 'Page PV',
     siteUv: 'Site UV',
+    cached: 'Last recorded',
   },
   footer: {
     copyright: '© 2026 SE Diagram Generator v1.0',
+    license: 'Noncommercial license',
     icp: '陕ICP备20011108号-2',
   },
   flowSteps: {

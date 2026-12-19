@@ -1,0 +1,47 @@
+软件工程图生成器非商业使用许可协议（第 1 版）
+SE Diagram Generator Noncommercial License v1
+Copyright © 2026 软件工程图生成器的相应权利人
+
+一、适用范围
+
+本许可适用于随附本许可发布的项目中，许可人有权许可的原创部分，包括前端、本地 API、训练与推断代码、文档、示例、训练样例及其编排、模型权重和构建产物。许可人指各部分的相应权利人。未明确授予的权利由相应权利人保留。
+
+二、非商业授权
+
+在遵守本许可的条件下，许可人允许任何人在全球范围内、相关权利的法定保护期内，免费、非独占地为非商业目的使用、复制、运行、学习、修改、训练、评估、展示、部署、分发及通过网络提供上述内容。非商业目的包括不以获取商业利益或报酬为目的的个人学习、教学、科研和公益使用。
+
+分发原版或修改版时，应附上本许可全文，保留版权、来源和第三方声明，标明修改，并就其中受本许可约束的部分继续适用本许可。通过网站、API 等方式提供功能时，应在使用者容易找到的位置提供本许可。不得暗示原作者认可或担保衍生版本。
+
+三、禁止未经授权的商业使用
+
+未经相应权利人事先书面授权，不得以获取商业利益或报酬为目的使用本项目的全部或部分受许可内容，包括修改、移植、重新包装或集成后的对应部分。下列情形均须另行取得书面授权。
+
+（1）销售、出租、付费分发或有偿许可软件、源代码、训练数据或模型。
+（2）将相关内容嵌入商业产品、企业营利业务系统、付费插件或商业客户交付项目。
+（3）部署或运营收费、广告变现、商业引流或其他营利性的网站、托管服务、接口或代绘服务。
+（4）使用受许可的训练样例或权重训练、微调、蒸馏或提供商业模型及服务。
+
+是否收费并非判断商业目的的唯一依据。需要商业授权时，可通过项目主页的「联系作者」入口联系维护者，具体范围以相应权利人的书面授权为准。
+https://lct.fromakira.cn/
+
+四、用户输入与导出物
+
+用户自行提供的 SQL、数据、文字和图表等内容，以及以这些内容生成的图片、SVG、draw.io、Visio、JSON、Word 文档等用户作品，不因使用本项目而受本许可的非商业限制。用户可以自行使用、修改、分发或商用自己的导出物，无须为此取得本项目的许可或标注本项目。用户仍须尊重其中涉及的第三方权利。本条不授权将软件、模型或训练集本身作为导出物再分发或用于商业服务。
+
+五、第三方内容与历史版本
+
+第三方软件、素材和服务分别适用各自的许可或条款，本许可不限制第三方已授予的权利。本许可不主张对通用算法、数学方法、事实或不受保护的内容享有专有权，不影响法律允许的使用。
+
+本许可自首次随附本许可的版本起适用，不追溯改变历史版本已经有效授予的权利。此前版本的 README 曾标注 MIT。对于历史版本中已经按 MIT 或其他条款有效授权的内容，原授权仍按其条款适用。新版本的新增或修改部分不因旧版本的许可而自动按旧条款授权。
+
+六、终止与责任
+
+违反本许可时，本许可项下的授权终止，使用者应停止未经授权的使用。法律另有规定或另有书面授权的，从其规定或约定。在法律允许的范围内，本项目按现状提供，不作适用性、准确性或无错误的担保，许可人不承担因使用本项目产生的损失。法律规定不得免除的责任不受影响。
+
+English summary (the Chinese terms above govern)
+
+The respective rights holders grant a free, worldwide, nonexclusive license for the duration of applicable rights to use, copy, modify, train, evaluate, deploy and share the covered original software, documentation, training materials and weights for noncommercial purposes only. Retain this license, attribution and third-party notices, identify changes, keep the covered portions under these terms and display the license for hosted uses.
+
+Commercial use requires prior written authorization from the relevant rights holders. This includes commercial integrations, monetized hosting or APIs, paid drawing services, resale and use of the covered samples or weights for commercial models. Contact the maintainer through https://lct.fromakira.cn/ to request authorization.
+
+Users may freely use, distribute and sell their own inputs and exported work without attribution to this project, subject to third-party rights. This exception does not cover the software or models themselves. Third-party terms, statutory exceptions and rights validly granted under earlier licenses, including MIT, are unaffected. Breach terminates this grant. The project is provided as is, without warranties or liability to the extent permitted by law.

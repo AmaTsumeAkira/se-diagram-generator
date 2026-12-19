@@ -1,5 +1,5 @@
 import { useErElkLayout } from './hooks/useErElkLayout'
-import { Undo2, Redo2, Download, Settings2, Keyboard, Grid2X2, Languages, RotateCcw, Check, Ellipsis, Upload, Eye, PanelLeftClose, BookOpen } from 'lucide-react'
+import { Undo2, Redo2, Download, Settings2, Keyboard, Grid2X2, Languages, RotateCcw, Check, Ellipsis, Upload, Eye, PanelLeftClose, BookOpen, Scale } from 'lucide-react'
 import { lazy, Suspense, useState, useCallback, useMemo, useEffect, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ReactFlowProvider } from '@xyflow/react'
@@ -8,6 +8,8 @@ import NodeEditor from './components/panels/NodeEditor'
 import ExportDataModal from './components/panels/ExportDataModal'
 import SettingsModal from './components/panels/SettingsModal'
 import DiagramNav from './components/DiagramNav'
+import EditorFooter from './components/EditorFooter'
+import { pagePath } from './seo/pages'
 import Guide from './seo/Guide'
 import { useDiagramPage } from './seo/useDiagramPage'
 import CanvasToolbar from './components/CanvasToolbar'
@@ -292,6 +294,7 @@ function App() {
               <button onClick={() => setShowGrid(!showGrid)} aria-pressed={showGrid} className={menuItem}><Grid2X2 size={16} /><span className="flex-1">{t('toolbar.canvasGrid')}</span>{showGrid && <Check size={15} />}</button>
               <button onClick={toggleLang} className={menuItem}><Languages size={16} /><span className="flex-1">{t('toolbar.language')}</span><span className="text-xs text-gray-400">{t('toolbar.lang')}</span></button>
               <button onClick={() => setShowShortcuts(true)} className={menuItem}><Keyboard size={16} /><span>{t('toolbar.shortcuts')}</span></button>
+              <a href={base + 'license/'} target="_blank" rel="noopener noreferrer" className={menuItem}><Scale size={16} /><span>{t('footer.license')}</span></a>
               <div className="my-1 border-t border-gray-100" />
               <button onClick={handleReset} className={`${menuItem} text-red-600 hover:bg-red-50 [&>svg]:text-red-500`}><RotateCcw size={16} /><span>{t('toolbar.resetAll')}</span></button>
             </div>
@@ -327,6 +330,7 @@ function App() {
             {active === 'activity' && <NodeEditor key={`activity-${configVersion}`} type="activity" activity={activityState} onApply={handleApply} />}
             {active === 'deployment' && <NodeEditor key={`deployment-${configVersion}`} type="deployment" deployment={deploymentState} onApply={handleApply} />}
             {active === 'flowchart' && <NodeEditor type="flowchart" flow={flowState} onApply={handleApply} selectedFlowStep={flowSelection} onSelectFlowStep={setSelectedFlowStep} />}
+            <EditorFooter key={base + page} base={base} path={base + pagePath(page)} />
           </aside>
           <div className="workspace-canvas" data-grid={showGrid} inert={mobile && editorOpen}>
             <CanvasToolbar notation={active === 'er' ? erNotation : undefined} onNotation={changeErNotation}

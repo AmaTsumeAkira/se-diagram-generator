@@ -367,9 +367,11 @@ CREATE TABLE orders (
     sitePv: '全站浏览量',
     pagePv: '本页浏览',
     siteUv: '独立访客',
+    cached: '上次统计',
   },
   footer: {
     copyright: '© 2026 软件工程图生成器 v1.0',
+    license: '非商用许可',
     icp: '陕ICP备20011108号-2',
   },
   flowSteps: {

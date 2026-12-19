@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { saveModel } from './saveModel.ts'
+import { sha256 } from './archive.ts'
 import { ROLE_ALIASES } from '../../src/utils/sqlRelationRules.ts'
 import { type RoleModel, roleFeatures, rolePredictor, roleText } from '../../src/utils/sqlRoleModel.ts'
 import { nonRoles, roleSamples } from './roleSamples.ts'
@@ -40,9 +40,11 @@ const data = [...samples].map(([text, label]) => {
   })
   return { rows, label }
 })
-let seed = 128
+const shuffleSeed = 128
+const epochs = 60
+let seed = shuffleSeed
 const logits = new Float64Array(labels.length)
-for (let epoch = 0; epoch < 60; epoch++) {
+for (let epoch = 0; epoch < epochs; epoch++) {
   for (let i = data.length - 1; i > 0; i--) {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
     const j = seed % (i + 1)
@@ -71,6 +73,11 @@ for (const [key, row] of matrix) {
   if (entries.length) model.weights[key] = entries
 }
 rolePredictor(model)
-const output = JSON.stringify(model) + '\n'
-console.log({ samples: samples.size, actions: labels.length - 1, features: Object.keys(model.weights).length, bytes: Buffer.byteLength(output) })
-saveModel('roles', output)
+export const roles = {
+  content: JSON.stringify(model) + '\n',
+  training: {
+    algorithm: 'sparse-softmax', shuffleSeed, epochs, samples: samples.size,
+    actions: labels.length - 1, features: Object.keys(model.weights).length,
+    datasetSha256: sha256(JSON.stringify([...samples])),
+  },
+}

@@ -27,3 +27,5 @@ dist-ssr
 .workbuddy/
 # Local regression artifacts
 /.tmp-*/
+# Per-run timestamps, environment and content-addressed model snapshots stay local.
+/.model-training/

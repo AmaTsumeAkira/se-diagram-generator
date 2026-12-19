@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { pageMeta, pagePath, pages, readPage, type Page } from './pages'
 
-function syncHead(page: Page) {
+function syncHead(page: Page, base: string) {
   const { title, canonical, names, properties, json } = pageMeta(page)
   document.title = title
   document.head.querySelector('link[rel="canonical"]')?.setAttribute('href', canonical)
+  document.head.querySelector('link[rel="license"]')?.setAttribute('href', base + 'license/')
   for (const [key, content] of Object.entries(names))
     document.head.querySelector(`meta[name="${key}"]`)?.setAttribute('content', content)
   for (const [key, content] of Object.entries(properties))
@@ -26,7 +27,7 @@ export function useDiagramPage() {
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
   }, [])
-  useEffect(() => { syncHead(page) }, [page])
+  useEffect(() => { syncHead(page, base) }, [page, base])
 
   const navigate = (next: Page) => {
     if (next !== page) {

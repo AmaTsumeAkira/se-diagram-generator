@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { saveModel } from './saveModel.ts'
+import { sha256 } from './archive.ts'
 import { gridChenLayout } from '../../src/utils/erCompactLayout.ts'
 import { measureErLayout } from '../../src/utils/erLayoutQuality.ts'
 import { gridFeatures } from '../../src/utils/erGridRank.ts'
@@ -9,8 +9,11 @@ import { gridSample } from './gridSamples.ts'
 // Labels come from fully placed and validated drawings, never from the beam score.
 const pairs: number[][] = []
 let graphs = 0
-for (let seed = 1; seed <= 360; seed++) {
-  const diagram = gridSample(7919 * seed)
+const generated = 360
+const seedFactor = 7919
+const epochs = 350
+for (let seed = 1; seed <= generated; seed++) {
+  const diagram = gridSample(seedFactor * seed)
   gridChenLayout(diagram, false, (baseline, first, choices, place) => {
     const rows = [{ x: gridFeatures(first), cost: measureErLayout(baseline).cost }]
     const distinct = new Set([rows[0].x.join()])
@@ -37,7 +40,7 @@ assert.ok(pairs.length > 100)
 const scale = pairs[0].map((_, j) => Math.sqrt(pairs.reduce((s, x) => s + x[j] ** 2, 0) / pairs.length) || 1)
 const xs = pairs.map(x => x.map((v, j) => v / scale[j]))
 const w = scale.map(() => 0)
-for (let epoch = 0; epoch < 350; epoch++) {
+for (let epoch = 0; epoch < epochs; epoch++) {
   const grad = w.map(() => 0)
   for (const x of xs) {
     const error = 1 / (1 + Math.exp(x.reduce((s, v, i) => s + v * w[i], 0)))
@@ -46,5 +49,10 @@ for (let epoch = 0; epoch < 350; epoch++) {
   for (let i = 0; i < w.length; i++) w[i] += 0.8 * (grad[i] / xs.length - 0.002 * w[i])
 }
 const weights = w.map((v, i) => Number((v / scale[i]).toFixed(6)))
-console.log({ graphs, pairs: pairs.length, weights })
-saveModel('grid', JSON.stringify(weights) + '\n')
+export const grid = {
+  content: JSON.stringify(weights) + '\n',
+  training: {
+    algorithm: 'pairwise-logistic', seedFactor, epochs, generated, graphs, pairs: pairs.length,
+    features: weights.length, datasetSha256: sha256(JSON.stringify(pairs)),
+  },
+}

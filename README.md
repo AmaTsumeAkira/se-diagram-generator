@@ -1,5 +1,7 @@
 # 软件工程图生成器 · SE Diagram Generator
 
+**仅限非商业使用，未经书面授权禁止商用。** 本项目按[非商业使用许可](LICENSE)提供源码。用户可以商用自己绘制的图、生成的 Word 文档等导出物。商业集成、付费部署、代绘服务和商业模型训练须另行取得书面授权。
+
 在线软件工程图表绘制工具，支持**用例图、功能结构图、实体属性图、总体 ER 图、时序图、类图、活动图、部署图、程序流程图**九类图，可视化编辑，一键导出 PNG / SVG / draw.io / Visio。支持中英文切换。
 
 ## 在线访问
@@ -68,7 +70,8 @@ JSON 支持导入全部或部分图表。每张图需要包含 `nodes` 和 `edge
 
 - 命名优先采用显式注释和确定的业务规则。人员角色分类器根据字段名和注释补充动词。需要推断未声明的外键时，模型只在人员表唯一、键类型相符等条件下提出候选，仍需手动确认。权重按需从本站加载，格式错误、请求失败或超过 1.5 秒时使用规则，下次生成时可重试。
 - 陈氏图自动排版时，浏览器工作线程用排序模型筛选网格候选。先保留有效的规则布局，只有几何校验通过、综合评分更好且交叉和转折等指标没有变差时才采用新方案。模型不改表结构或关系。简单树、手动布局和字段环绕直接使用各自的几何算法。
-- `npm run train:models` 使用项目词库、人工标注的角色样例和固定随机种子的合成外键图重新训练，生成 `src/models/` 中的两个 JSON 文件。训练不依赖用户数据。角色模型覆盖 45 种动作和一个拒识类别，排序模型学习比较同一张图的不同布局。
+- `npm run train:models` 使用项目词库、Codex 辅助编写的带标签角色样例和固定随机种子的合成外键图重新训练，生成两份权重和[版本清单](docs/models/manifest.json)。训练不读取用户数据。角色模型覆盖 45 种动作和一个拒识类别，排序模型学习比较同一张图的不同布局。
+- `npm run verify:models` 在内存中重训，逐字节核对权重与清单，不会改写仓库文件。输入范围、训练参数、日志和版本恢复方法见[模型来源与训练档案](docs/models/README.md)。
 - `npm run test:models` 检查业务角色、回退和不同种子的合成图。`npm run test:models:web` 和 `npm run test:er:drag` 分别验证生产构建的模型加载与拖动、导出、刷新恢复，需要 Python Playwright 和 Chromium、WebKit、Firefox。
 
 ### SQL 一键导出 Word 三线表
@@ -95,6 +98,7 @@ python3 -m pip install playwright pillow
 python3 -m playwright install chromium
 npm run test:browser
 npm run test:seo
+npm run test:visits
 ```
 
 ### 静态页面与搜索引擎抓取
@@ -115,6 +119,17 @@ npm run test:seo
 
 React 19 + TypeScript + Vite + @xyflow/react + dagre + Tailwind CSS + i18next
 
-## 许可证
+## 访问统计
 
-MIT
+浏览器直接请求 [Vercount](https://www.vercount.one/) 的计数接口，显示全站浏览量、本页浏览量和独立访客数。沿用原来的站点域名、路径和访客标记。成功统计后在本站保存一年有效的访客标记 Cookie，并按页缓存计数。请求只提交站点和页面路径以及是否首次访问的标记，不提交查询参数、锚点、SQL、图表、API 密钥或 Cookie。网络服务会接收到请求 IP 等常规连接信息。统计失败不影响绘图，有缓存时标明「上次统计」。
+
+测试时先构建，再运行 `npm run test:visits`。自动测试拦截计数请求，不增加线上访问量。安装相应浏览器后可用 `npm run test:visits -- chromium firefox webkit`。
+
+## 版权与许可
+
+- [非商业使用许可全文](LICENSE)适用于有权许可的项目代码、文档、训练样例与模型权重。修改版和再分发须保留许可及相关声明。项目公开可读，采用限制商业使用的源码可见许可。
+- 用户自己的输入和导出物不受项目非商用条款限制。历史版本中已经有效授予的 MIT 等权利继续有效。旧版使用者应核对相应提交及第三方条款。
+- [第三方许可与源码](THIRD_PARTY_NOTICES.md)独立适用。构建后 `npm run check:licenses` 核对已安装的生产依赖与许可文件。发布时保留 `dist/license/` 和 `dist/third-party-licenses.txt`。
+- 如需商业授权，请在[项目主页](https://lct.fromakira.cn/)点击「联系作者」。项目维护者可查阅[软件著作权登记评估与贡献记录](docs/copyright.md)。
+
+**Noncommercial use only.** Commercial use of the software, training materials or weights requires prior written authorization. Users may use and sell their own exported work. See the [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
