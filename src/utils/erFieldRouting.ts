@@ -1,142 +1,277 @@
-import type { ERRoutedRelation } from './erRouting'
+import type { AttributeOffset } from '../types/diagram'
+import { diamondHalfWidth } from './erCompactLayout'
+import type { Point } from './erPrimitives'
+import type { ERRelationInput } from './erRouting'
+import type { ErPlaced } from './erScene'
 
-type Rect = { x: number; y: number; w: number; h: number }
-type Spot = { x: number; y: number; rx: number }
-type Segment = { horizontal: boolean; at: number; start: number; end: number }
+type Segment = [number[], number[]]
+type Area = Point & { hw: number; hh: number }
+type Ring = { a: number; b: number; hw: number; hh: number }
+export const FIELD_RY = 17
+export const LINK_RY = 18
 
-function segments(points: number[][]) {
-  return points.slice(1).map(([x, y], i): Segment => {
-    const [sx, sy] = points[i]
-    const horizontal = y === sy
-    const [a, b] = horizontal ? [sx, x] : [sy, y]
-    return { horizontal, at: horizontal ? y : x, start: Math.min(a, b), end: Math.max(a, b) }
-  })
-}
-
-function hits(s: Segment, box: Rect) {
-  const { x, y, w, h } = box
-  return s.horizontal
-    ? y - 1 < s.at && s.at < y + h + 1 && s.start < x + w + 1 && x - 1 < s.end
-    : x - 1 < s.at && s.at < x + w + 1 && s.start < y + h + 1 && y - 1 < s.end
-}
-
-function conflict(a: Segment, b: Segment) {
-  if (a.horizontal !== b.horizontal) {
-    return a.start <= b.at && b.at <= a.end && b.start <= a.at && a.at <= b.end ? 2000 : 0
+/** Compact H-tree layout. Alternating the split axis leaves a clear path
+ * to each child without giving every internal vertex its own column. */
+export function treeCells(ids: string[], relations: ERRelationInput[]) {
+  if (ids.length < 12 || relations.length !== ids.length - 1) return
+  const children = new Map(ids.map(id => [id, [] as string[]]))
+  const parents = new Set<string>()
+  for (const { srcId, tgtId } of relations) {
+    const branch = children.get(srcId)
+    if (!branch || branch.length >= 2 || !children.has(tgtId) || parents.has(tgtId)) return
+    parents.add(tgtId)
+    branch.push(tgtId)
   }
-  if (Math.min(a.end, b.end) <= Math.max(a.start, b.start)) return 0
-  const gap = Math.abs(a.at - b.at)
-  return gap < 1 ? 10000 : gap < 3 ? 2 : 0
-}
-
-/** Preserve the order of the ellipses along each side, including dense rings. */
-function preferredPorts(owner: Rect, spots: Spot[]) {
-  const x = owner.x + owner.w / 2, y = owner.y + owner.h / 2
-  const sides: number[][] = [[], [], [], []]
-  spots.forEach((s, i) => {
-    // Ellipses are wider than they are tall. Approach them from the side
-    // unless a direct horizontal connection is possible.
-    const horizontal = Math.abs(s.y - y) < owner.h / 2 + 4
-    sides[horizontal ? s.x < x ? 0 : 1 : s.y < y ? 2 : 3].push(i)
-  })
-  const ports: number[][] = []
-  sides.forEach((ids, side) => {
-    const axis = side < 2 ? 'y' : 'x'
-    ids.sort((a, b) => spots[a][axis] - spots[b][axis])
-    ids.forEach((id, rank) => {
-      const fraction = (rank + 1) / (ids.length + 1)
-      ports[id] = side < 2
-        ? [owner.x + side * owner.w, owner.y + fraction * owner.h]
-        : [owner.x + fraction * owner.w, owner.y + (side - 2) * owner.h]
-    })
-  })
-  return ports
-}
-
-/**
- * Route from a rectangle border to an ellipse border. Try each axis in turn.
- * Straight connections take priority, then one bend, then an offset dogleg.
- */
-function candidates(owner: Rect, field: Rect, ideal: number[]) {
-  const routes: number[][][] = []
-  for (const horizontal of [true, false]) {
-    const point = (u: number, v: number) => horizontal ? [u, v] : [v, u]
-    const project = ({ x, y, w, h }: Rect) => [
-      ...point(x + w / 2, y + h / 2), ...point(w / 2, h / 2),
-    ]
-    const [u, v, ru, rv] = project(owner)
-    const [x, y, rx, ry] = project(field)
-    const dir = Math.sign(x - u), side = Math.sign(y - v)
-    const first = u + dir * ru, last = x - dir * rx
-    const gap = (last - first) * dir
-    if (Math.abs(x - u) <= ru + 2) continue
-
-    // The two projections overlap: one line can reach the ellipse at its true boundary.
-    const aligned = Math.max(v - rv + 4, Math.min(y, v + rv - 4))
-    const offset = (aligned - y) / ry
-    if (gap > 0 && Math.abs(offset) < 0.8) {
-      routes.push([point(first, aligned), point(x - dir * rx * Math.sqrt(1 - offset * offset), aligned)])
-    }
-    const clear = Math.max(0, Math.min(0.85, (Math.abs(y - v) - ry - 10) / rv))
-    const slot = (ideal[horizontal ? 1 : 0] - v) / ((side || 1) * rv)
-    for (const fraction of [slot, clear, 0, 0.12, 0.25, 0.4, 0.6, 0.75, 0.9, -0.45]) {
-      if (Math.abs(fraction) >= 1) continue
-      const port = v + (side || 1) * rv * fraction
-      const offset = (port - y) / ry
-      if (gap > 0 && Math.abs(offset) < 0.8) {
-        routes.push([point(first, port), point(x - dir * rx * Math.sqrt(1 - offset * offset), port)])
-      }
-      if (Math.abs(y - port) > ry + 3) {
-        routes.push([point(first, port), point(x, port), point(x, y - side * ry)])
-      }
-      if (gap < 14 || Math.abs(y - port) < 4) continue
-      for (const t of [0.5, 0.25, 0.75]) {
-        const lane = first + dir * gap * t
-        routes.push([point(first, port), point(lane, port), point(lane, y), point(last, y)])
-      }
+  const root = ids.find(id => !parents.has(id))!
+  const levels = [{ id: root, depth: 0 }]
+  // Each child has exactly one parent. A separate cycle cannot be reached from root.
+  for (const { id, depth } of levels) {
+    for (const child of children.get(id)!.sort()) levels.push({ id: child, depth: depth + 1 })
+  }
+  const height = levels.at(-1)!.depth
+  // Keep the existing arrangement for chains and sparse, unbalanced trees.
+  if (levels.length !== ids.length || 2 ** height > ids.length) return
+  const cells = new Map([[root, { x: 0, y: 0 }]])
+  for (const { id, depth } of levels) {
+    const p = cells.get(id)!, remaining = height - depth
+    for (const [i, child] of children.get(id)!.entries()) {
+      const step = (i ? 1 : -1) * 2 ** Math.floor((remaining - 1) / 2)
+      cells.set(child, remaining % 2 ? { x: p.x, y: p.y + step } : { x: p.x + step, y: p.y })
     }
   }
-  return routes
+  return cells
 }
 
-/** Route a field ring together so neighboring links can claim different ports. */
-export function routeFieldLinks(owner: Rect, spots: Spot[], ry: number, relations: ERRoutedRelation[]) {
-  const ports = preferredPorts(owner, spots)
-  const fields = spots.map(s => ({ x: Math.round(s.x) - s.rx, y: Math.round(s.y) - ry, w: s.rx * 2, h: ry * 2 }))
-  const occupied = relations.flatMap(r => segments(r.points))
-  const obstacles = [...fields, ...relations.map(r => ({
-    x: r.diamond.x - 28, y: r.diamond.y - 16, w: 56, h: 32,
-  }))]
-  const result: number[][][] = []
-  const jobs = fields.map((field, index) => {
-    const routes = candidates(owner, field, ports[index])
-    return { field, index, routes, direct: routes.some(line => line.length === 2) }
-  })
-  jobs.sort((a, b) => Number(b.direct) - Number(a.direct))
-  for (const { field, index, routes } of jobs) {
-    let best: number[][] | undefined, bestCost = Infinity
-    const port = ports[index]
-    for (const route of routes) {
-      const lines = segments(route)
-      const offset = Math.hypot(route[0][0] - port[0], route[0][1] - port[1])
-      let cost = (lines.length - 1) * 60 + offset * 0.7
-      for (const s of lines) {
-        cost += (s.end - s.start) * 0.1
-        if (obstacles.some(box => box !== field && hits(s, box))) cost += 1_000_000
-        for (const used of occupied) cost += conflict(s, used)
-      }
-      if (cost < bestCost) {
-        best = route
-        bestCost = cost
-      }
-    }
-    if (!best) {
-      const x = owner.x + owner.w / 2, y = owner.y + owner.h / 2
-      const fx = field.x + field.w / 2, fy = field.y + field.h / 2
-      best = [[x, y], [x, fy], [fx, fy]]
-    }
-    occupied.push(...segments(best))
-    result[index] = best
+/** Reserve an ellipse around the entity. Adjacent boxes are disjoint if
+ * their chord is longer than the box diagonal in normalized circle space. */
+export function fieldRing(owner: ErPlaced, widths: number[], exits: number): Ring {
+  if (!widths.length) return { a: 0, b: 0, hw: owner.w / 2, hh: owner.h / 2 }
+  const rx = Math.max(...widths)
+  const slots = Math.max(2, widths.length + (exits > 3 ? 1 : 0))
+  const aspect = 0.56
+  const chord = Math.hypot(rx + 5, (FIELD_RY + 5) / aspect) / Math.sin(Math.PI / slots)
+  const a = Math.ceil(Math.max(owner.w / 2 + rx + 34, 126, chord, exits > 4 ? exits * 18 + rx : 0))
+  const b = Math.ceil(Math.max(88, a * aspect))
+  return { a, b, hw: a + rx, hh: b + FIELD_RY }
+}
+
+/** A pure hub-and-spoke schema has a crossing-free arrangement on one ellipse.
+ * Keep the ring outside both the hub fields and the widest satellite. */
+export function arrangeStar(pos: Map<string, ErPlaced>, units: Map<string, Ring>, relations: ERRelationInput[]) {
+  const n = relations.length
+  if (n < 5 || pos.size !== n + 1) return false
+  const hub = [relations[0].srcId, relations[0].tgtId].find(id =>
+    relations.every(r => (r.srcId === id) !== (r.tgtId === id)))
+  if (!hub || !pos.has(hub) || new Set(relations.flatMap(r => [r.srcId, r.tgtId])).size !== pos.size) return false
+  const leaves = [...pos.keys()].filter(id => id !== hub).sort()
+  const radius = (axis: 'hw' | 'hh') => {
+    const half = Math.max(...leaves.map(id => units.get(id)![axis]))
+    return Math.ceil(Math.max(units.get(hub)![axis] + half + 100, (half + 28) / Math.sin(Math.PI / n)) * Math.SQRT2)
   }
-  return result
+  const rx = radius('hw'), ry = radius('hh')
+  for (const [i, id] of [...leaves, hub].entries()) {
+    const p = pos.get(id)!
+    const angle = 2 * Math.PI * (i / n - 0.25)
+    p.cx = id === hub ? 0 : Math.round(rx * Math.cos(angle))
+    p.cy = id === hub ? 0 : Math.round(ry * Math.sin(angle))
+    p.x = p.cx - p.w / 2
+    p.y = p.cy - p.h / 2
+  }
+  return true
+}
+
+function border(p: ErPlaced, toward: Point) {
+  const dx = toward.x - p.cx, dy = toward.y - p.cy
+  const scale = Math.max(Math.abs(dx) / (p.w / 2), Math.abs(dy) / (p.h / 2))
+  return scale ? [p.cx + dx / scale, p.cy + dy / scale] : [p.cx, p.y]
+}
+
+export function fieldLine(p: ErPlaced, field: Point & { rx: number }) {
+  const dx = field.x - p.cx, dy = field.y - p.cy
+  const length = Math.hypot(dx / field.rx, dy / FIELD_RY)
+  const end = length ? [field.x - dx / length, field.y - dy / length] : [field.x, field.y]
+  return [border(p, field), end]
+}
+
+// Segment vs axis-aligned box, including diagonals. The third separating
+// axis is perpendicular to the line. No pixel sampling or slope division.
+function intersects([a, b]: Segment, box: Area, gap: number) {
+  const hw = box.hw + gap, hh = box.hh + gap
+  const dx = b[0] - a[0], dy = b[1] - a[1]
+  const x = box.x - a[0], y = box.y - a[1]
+  return Math.abs(2 * x - dx) <= 2 * hw + Math.abs(dx) &&
+    Math.abs(2 * y - dy) <= 2 * hh + Math.abs(dy) &&
+    Math.abs(x * dy - y * dx) <= hw * Math.abs(dy) + hh * Math.abs(dx)
+}
+
+function overlaps(a: Area, b: Area, gap: number) {
+  return Math.abs(a.x - b.x) < a.hw + b.hw + gap && Math.abs(a.y - b.y) < a.hh + b.hh + gap
+}
+
+// Scale the field to a unit circle and project its center onto the segment.
+function hitsEllipse([a, b]: Segment, e: Area, gap: number) {
+  const w = e.hw + gap, h = e.hh + gap
+  const x = (a[0] - e.x) / w, y = (a[1] - e.y) / h
+  const dx = (b[0] - a[0]) / w, dy = (b[1] - a[1]) / h
+  const t = Math.max(0, Math.min(1, -(x * dx + y * dy) / (dx * dx + dy * dy || 1)))
+  return (x + t * dx) ** 2 + (y + t * dy) ** 2 <= 1
+}
+
+function segments(points: number[][]): Segment[] {
+  return points.slice(1).map((b, i) => [points[i], b])
+}
+
+function cardAt([x, y]: number[], [tx, ty]: number[]) {
+  const dist = Math.hypot(tx - x, ty - y) || 1
+  const dx = (tx - x) / dist, dy = (ty - y) / dist
+  return { x: x + 22 * dx + 13 * dy, y: y + 22 * dy - 13 * dx }
+}
+
+type Link = { rel: ERRelationInput; offset: Point; hw: number; fraction: number }
+
+export function connect(link: Link, pos: Map<string, ErPlaced>, move?: AttributeOffset) {
+  const { rel, offset, hw, fraction } = link
+  const a = pos.get(rel.srcId)!, b = pos.get(rel.tgtId)!
+  const ox = offset.x + (move?.x ?? 0), oy = offset.y + (move?.y ?? 0)
+  const diamond = { x: a.cx + (b.cx - a.cx) * fraction + ox, y: a.cy + (b.cy - a.cy) * fraction + oy, hw, hh: LINK_RY }
+  let points: number[][]
+  if (a === b) {
+    // A self relation needs two independent rays, even when dragged.
+    const k = Math.max(54, hw + 16) / (Math.hypot(ox, oy) || 1)
+    const dx = oy * k, dy = ox || oy ? -ox * k : 54
+    const left = { x: diamond.x + dx, y: diamond.y + dy }
+    const right = { x: diamond.x - dx, y: diamond.y - dy }
+    points = [border(a, left), [left.x, left.y], [right.x, right.y], border(b, right)]
+  } else {
+    const start = border(a, diamond), end = border(b, diamond)
+    points = ox || oy ? [start, [diamond.x, diamond.y], end] : [start, end]
+  }
+  return { id: rel.id, points, diamond, srcCardAt: cardAt(points[0], points[1]), tgtCardAt: cardAt(points.at(-1)!, points.at(-2)!) }
+}
+
+/** Connect neighboring entities directly. For repeated keys, collinear
+ * neighbors and blocked lines, choose one clear apex at the diamond. */
+export function planLinks(pos: Map<string, ErPlaced>, units: Map<string, Ring>, relations: ERRelationInput[]) {
+  const links: Link[] = []
+  const taken: Area[] = []
+  const lines: Segment[] = []
+  const ports = new Map<string, number[][]>()
+  const islands = [...pos].map(([id, p]) => ({ id, x: p.cx, y: p.cy, ...units.get(id)!,
+    owner: { x: p.cx, y: p.cy, hw: p.w / 2, hh: p.h / 2 } }))
+  const used = (id: string, point: number[]) => ports.get(id)?.some(p => Math.hypot(p[0] - point[0], p[1] - point[1]) < 3)
+  for (const rel of relations) {
+    const a = pos.get(rel.srcId), b = pos.get(rel.tgtId)
+    if (!a || !b) continue
+    const hw = diamondHalfWidth(rel.label)
+    const dx = b.cx - a.cx, dy = b.cy - a.cy
+    const length = Math.hypot(dx, dy) || 1
+    // With different ring sizes, the center of the free gap can differ
+    // significantly from the midpoint between the two entity rectangles.
+    const extent = ({ hw, hh }: Ring) => 1 / Math.hypot(dx / hw, dy / hh)
+    const fraction = a === b ? 0.5 : Math.max(0.15, Math.min(0.85,
+      (1 + extent(units.get(rel.srcId)!) - extent(units.get(rel.tgtId)!)) / 2))
+    const offsets: Point[] = []
+    if (a === b) {
+      const u = units.get(rel.srcId)!
+      for (const k of [1, 1.5, 2]) for (const sign of [-1, 1]) {
+        offsets.push({ x: 0, y: sign * (u.hh + 44) * k }, { x: sign * (u.hw + hw + 24) * k, y: 0 })
+      }
+    } else {
+      offsets.push({ x: 0, y: 0 })
+      const step = Math.max(64, 2 * hw + 12, length / 9)
+      for (const k of [1, 2, 3, 4, 6, 8]) for (const side of [1, -1]) {
+        offsets.push({ x: -dy / length * k * step * side, y: dx / length * k * step * side })
+      }
+    }
+    let best = { rel, offset: offsets[0], hw, fraction }, least = Infinity
+    // Move the apex along the line as well as across it when a diagonal
+    // would pass through an unrelated entity, e.g. at a cycle closure.
+    for (const at of a === b ? [fraction] : [fraction, 0.25, 0.75, 0.1, 0.9]) {
+      for (const offset of offsets) {
+        const candidate = { rel, offset, hw, fraction: at }
+        const { points, diamond } = connect(candidate, pos)
+        const parts = segments(points)
+        let cost = 0
+        if (used(rel.srcId, points[0]) || used(rel.tgtId, points.at(-1)!)) cost += 1e5
+        for (const u of islands) {
+          if (overlaps(u.owner, diamond, 8)) cost += 1e6
+          if (u.id !== rel.srcId && u.id !== rel.tgtId) {
+            if (overlaps(u, diamond, 5)) cost += 1e3
+            if (parts.some(s => intersects(s, u.owner, 8))) cost += 1e6
+            else if (parts.some(s => intersects(s, u, 4))) cost += 100
+          }
+        }
+        if (taken.some(d => overlaps(d, diamond, 6))) cost += 1e4
+        if (lines.some(s => intersects(s, diamond, 4)) || taken.some(d => parts.some(s => intersects(s, d, 4)))) cost += 500
+        if (cost < least) { best = candidate; least = cost }
+        if (!cost) break
+      }
+      if (!least) break
+    }
+    const { points, diamond } = connect(best, pos)
+    ports.set(rel.srcId, [...(ports.get(rel.srcId) ?? []), points[0]])
+    ports.set(rel.tgtId, [...(ports.get(rel.tgtId) ?? []), points.at(-1)!])
+    lines.push(...segments(points))
+    taken.push(diamond)
+    links.push(best)
+  }
+  return links
+}
+
+/** Try regular angular spacing first, rotating the whole ring to open
+ * corridors for relationships. Only skip slots when rotation isn't enough. */
+export function arrangeFields(p: ErPlaced, ring: Ring, widths: number[], routes: ReturnType<typeof connect>[]) {
+  const n = widths.length
+  if (!n) return []
+  const area = { x: p.cx, y: p.cy, hw: ring.hw, hh: ring.hh }
+  const lines = routes.flatMap(r => segments(r.points)).filter(s => intersects(s, area, 6))
+  const diamonds = routes.map(r => r.diamond).filter(d => overlaps(area, d, 6))
+  const center = { x: p.cx, y: p.cy, hw: p.w / 2, hh: p.h / 2 }
+  let best: Area[] = [], least = Infinity
+  for (let slots = n; slots <= n + Math.min(12, lines.length * 2); slots++) {
+    // Prefer symmetric gaps between adjacent fields over grazing the line.
+    for (const phase of [0, 6, 3, 9, 2, 10, 4, 8, 1, 11, 5, 7]) {
+      const spots: Area[] = []
+      let cost = 0
+      for (let i = 0; i < slots && spots.length < n; i++) {
+        const angle = ((i + phase / 12) / slots - 0.25) * 2 * Math.PI
+        const f = { x: Math.round(p.cx + ring.a * Math.cos(angle)), y: Math.round(p.cy + ring.b * Math.sin(angle)),
+          hw: widths[spots.length], hh: FIELD_RY }
+        const blocked = lines.some(s => hitsEllipse(s, f, 6))
+        const overlap = overlaps(f, center, 8) || diamonds.some(d => overlaps(f, d, 5)) ||
+          (slots > n && spots.some(other => overlaps(f, other, 5)))
+        if ((blocked || overlap) && slots - i > n - spots.length) continue
+        if (blocked) cost++
+        if (overlap) cost += 10000
+        spots.push(f)
+      }
+      if (cost < least) { best = spots; least = cost }
+      if (cost === 0) return spots
+    }
+  }
+  // Dense cycles can occupy several sectors of an otherwise empty ring.
+  // Move individual fields off the regular slots, keeping every spoke straight.
+  if (n <= 32) {
+    const origin = [p.cx, p.cy]
+    for (const gap of [5, 2]) for (let phase = 0; phase < 12; phase++) {
+      const spots: Area[] = []
+      for (let i = 0; i < n; i++) {
+        const desired = 2 * Math.PI * ((i + phase / 12) / n - 0.25)
+        for (let trial = 0; trial < 96; trial++) {
+          const angle = desired + Math.ceil(trial / 2) * (trial % 2 ? -1 : 1) * Math.PI / 48
+          const f = { x: Math.round(p.cx + ring.a * Math.cos(angle)), y: Math.round(p.cy + ring.b * Math.sin(angle)),
+            hw: widths[i], hh: FIELD_RY }
+          const spoke: Segment = [origin, [f.x, f.y]]
+          if (overlaps(f, center, 8) || lines.some(s => hitsEllipse(s, f, gap)) ||
+            diamonds.some(d => overlaps(f, d, 4) || intersects(spoke, d, 2)) ||
+            spots.some(o => overlaps(f, o, 4) || hitsEllipse(spoke, o, 2) || hitsEllipse([origin, [o.x, o.y]], f, 2))) continue
+          spots.push(f)
+          break
+        }
+        if (spots.length <= i) break
+      }
+      if (spots.length === n) return spots
+    }
+  }
+  return best
 }

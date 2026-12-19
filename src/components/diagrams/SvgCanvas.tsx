@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import CanvasControls from './CanvasControls'
 import { sidePad, TOOLBAR_PAD, ZOOM_MAX, ZOOM_MIN } from './canvasViewport'
+import type { AttributeMove } from '../../utils/erAttributeMove'
+import type { AttributeTarget } from '../../types/diagram'
 
 /** 取出自绘 SVG 的固有尺寸 */
-function svgSize(svg: string): { w: number; h: number } {
+function svgSize(svg: string) {
   const m = svg.match(/<svg[^>]*?width="([\d.]+)"[^>]*?height="([\d.]+)"/)
-  return m ? { w: Number(m[1]), h: Number(m[2]) } : { w: 0, h: 0 }
+  const origin = svg.match(/<svg[^>]*?viewBox="([^ ]+) ([^ ]+) /)
+  return { w: Number(m?.[1]) || 0, h: Number(m?.[2]) || 0, x: Number(origin?.[1]) || 0, y: Number(origin?.[2]) || 0 }
 }
 
 const DBLCLICK_FACTOR = 1.2
@@ -13,6 +16,13 @@ const DBLCLICK_FACTOR = 1.2
 const WHEEL_K = 0.002
 
 interface View { x: number; y: number; zoom: number }
+interface Props {
+  svg: string
+  selectedNodeId?: string | null
+  onNodeSelect?: (id: string) => void
+  viewKey?: string
+  onItemMove?: (move: AttributeMove | null, commit: boolean) => void
+}
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -27,9 +37,9 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  * 初始视图 = 自适应（`fitView` 语义：整张图放进视口，最多放大到 3×）；
  * 用户一旦拖动/缩放即切到自己的视图，点「适应画布」回到自适应，点百分比恢复 100%。
  */
-export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: string; selectedNodeId?: string | null; onNodeSelect?: (id: string) => void }) {
+export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect, viewKey = svg, onItemMove }: Props) {
   const markup = useMemo(() => ({ __html: svg }), [svg])
-  const { w: svgW, h: svgH } = useMemo(() => svgSize(svg), [svg])
+  const { w: svgW, h: svgH, x, y } = useMemo(() => svgSize(svg), [svg])
 
   const wrapRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -49,12 +59,14 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [userView, setUserView] = useState<View | null>(null)
 
-  // SVG 换内容（换图 / 改配置）时回到自适应视图。
-  // 用「渲染期重置」而不是 useEffect，避免 react-hooks/set-state-in-effect。
-  const [svgKey, setSvgKey] = useState(svg)
-  if (svgKey !== svg) {
-    setSvgKey(svg)
-    setUserView(null)
+  // Dragging the outermost shape changes the SVG origin. Keep the same
+  // document point under the pointer and only refit on a new diagram.
+  const [doc, setDoc] = useState({ viewKey, x, y })
+  if (doc.viewKey !== viewKey || doc.x !== x || doc.y !== y) {
+    setDoc({ viewKey, x, y })
+    if (doc.viewKey !== viewKey) setUserView(null)
+    else if (userView) setUserView({ zoom: userView.zoom,
+      x: userView.x + (x - doc.x) * userView.zoom, y: userView.y + (y - doc.y) * userView.zoom })
   }
 
   // 容器尺寸（自适应与按钮缩放的中心点）。首帧由 ResizeObserver 回调补齐。
@@ -103,6 +115,9 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
     })
   }, [fitView])
 
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number; zoom: number; item?: AttributeTarget } | null>(null)
+  const frame = useRef<number | undefined>(undefined)
+  useEffect(() => () => cancelAnimationFrame(frame.current ?? 0), [])
   // 滚轮：需要 preventDefault（尤其 ctrl+滚轮 = 浏览器缩放 / 触控板捏合），
   // 而 React 的 onWheel 是被动监听，所以手动挂非被动监听。
   useEffect(() => {
@@ -110,6 +125,7 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
     if (!el) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      if (drag.current?.item) return
       const rect = el.getBoundingClientRect()
       zoomBy(e.clientX - rect.left, e.clientY - rect.top, Math.pow(2, -e.deltaY * WHEEL_K))
     }
@@ -119,7 +135,6 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
 
   // 指针拖动平移 + 双指捏合（对齐 React Flow 的 panOnDrag / zoomOnPinch）
   const pointers = useRef(new Map<number, { x: number; y: number }>())
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number; zoom: number } | null>(null)
   const pinch = useRef<{ dist: number; zoom: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   // 双击放大：这里不用 dblclick 事件 —— 平移要用 setPointerCapture，
@@ -133,25 +148,49 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
 
+  const moveAt = (e: React.PointerEvent): AttributeMove | null => {
+    const d = drag.current
+    if (!d?.item) return null
+    const dx = e.clientX - d.x, dy = e.clientY - d.y
+    if (Math.hypot(dx, dy) < 3) return null
+    return { ...d.item, delta: { x: dx / d.zoom, y: dy / d.zoom } }
+  }
+
+  const cancelMove = () => {
+    if (!drag.current?.item) return
+    cancelAnimationFrame(frame.current ?? 0)
+    drag.current = null
+    setDragging(false)
+    onItemMove?.(null, false)
+  }
+
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
     const nodeId = (e.target as Element).closest('[data-node-id]')?.getAttribute('data-node-id')
     if (nodeId && onNodeSelect) { onNodeSelect(nodeId); return }
+    const handle = onItemMove && (e.target as Element).closest<SVGElement>('[data-er-id]')
+    const item = handle && { id: handle.dataset.erId!,
+      field: handle.dataset.erField === undefined ? undefined : Number(handle.dataset.erField) }
     const now = Date.now()
     const prev = lastDown.current
-    if (prev && now - prev.t < 350 && Math.abs(e.clientX - prev.x) < 8 && Math.abs(e.clientY - prev.y) < 8) {
+    if (!item && !pointers.current.size && prev && now - prev.t < 350 && Math.abs(e.clientX - prev.x) < 8 && Math.abs(e.clientY - prev.y) < 8) {
       lastDown.current = null
       const pt = localPoint(e)
       zoomTo(pt.x, pt.y, view.zoom * DBLCLICK_FACTOR)
       return
     }
-    lastDown.current = { t: now, x: e.clientX, y: e.clientY }
+    lastDown.current = item || pointers.current.size ? null : { t: now, x: e.clientX, y: e.clientY }
     pointers.current.set(e.pointerId, localPoint(e))
     ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
     if (pointers.current.size === 1) {
-      drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, zoom: view.zoom }
+      if (item) {
+        (e.currentTarget as HTMLElement).focus({ preventScroll: true })
+        setUserView(view)
+      }
+      drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, zoom: view.zoom, item: item || undefined }
       setDragging(true)
     } else if (pointers.current.size === 2) {
+      cancelMove()
       const [a, b] = [...pointers.current.values()]
       pinch.current = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom: view.zoom }
       drag.current = null
@@ -172,11 +211,22 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
 
     const d = drag.current
     if (!d) return
+    if (d.item) {
+      const move = moveAt(e)
+      cancelAnimationFrame(frame.current ?? 0)
+      frame.current = requestAnimationFrame(() => onItemMove?.(move, false))
+      return
+    }
     setUserView({ zoom: d.zoom, x: d.vx + (e.clientX - d.x), y: d.vy + (e.clientY - d.y) })
   }
 
   const endPointer = (e: React.PointerEvent) => {
-    pointers.current.delete(e.pointerId)
+    if (!pointers.current.delete(e.pointerId)) return
+    if (drag.current?.item) {
+      cancelAnimationFrame(frame.current ?? 0)
+      const move = e.type === 'pointerup' ? moveAt(e) : null
+      onItemMove?.(move, !!move)
+    }
     if (pointers.current.size < 2) pinch.current = null
     if (pointers.current.size === 0) {
       drag.current = null
@@ -188,8 +238,13 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
     <div className="w-full h-full relative overflow-hidden">
       <div
         ref={wrapRef}
+        tabIndex={onItemMove ? -1 : undefined}
         className={`absolute inset-0 touch-none select-none ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
         onKeyDown={(event) => {
+          if (event.key === 'Escape' && drag.current?.item) {
+            event.stopPropagation()
+            cancelMove()
+          }
           const id = (event.target as Element).getAttribute('data-node-id')
           if (id && onNodeSelect && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onNodeSelect(id) }
         }}
@@ -197,6 +252,7 @@ export default function SvgCanvas({ svg, selectedNodeId, onNodeSelect }: { svg: 
         onPointerMove={onPointerMove}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
+        onLostPointerCapture={endPointer}
       >
         {/*
           缩放不能靠 CSS transform: scale() —— 那样浏览器会按 1× 栅格化后再放大，字和线都会糊

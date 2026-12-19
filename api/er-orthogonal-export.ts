@@ -158,3 +158,33 @@ assert.deepEqual(JSON.parse(unchanged.data.toString()).er.edges[0].data.line, fr
 const bends = [[120, 22], [180, 22], [180, 222], [400, 222]]
 const [line] = await check('manual bends', savedRoute(bends), 1)
 assert.deepEqual(line.map(p => [p.x, p.y]), bends)
+
+// Only the attribute view permits diagonal segments. Editable formats must
+// preserve both the unrounded spoke endpoints and the manually moved apex.
+const moved = {
+  type: 'er', notation: 'attribute',
+  nodes: [
+    { id: 'a', type: 'erEntity', label: '用户', attributeOffset: { x: -22.75, y: 43.5 }, fields: [
+      { name: 'id', pk: true, attributeOffset: { x: -24.25, y: -10 } }, { name: 'email' }, { name: 'name' },
+    ] },
+    { id: 'b', type: 'erEntity', label: '订单', fields: [{ name: 'user_id', fk: true }] },
+    { id: 'dia_order', type: 'erDiamond', label: '下单', attributeOffset: { x: 5, y: 104.25 } },
+  ],
+  edges: [{ id: 'e1', source: 'a', target: 'dia_order' }, { id: 'e2', source: 'dia_order', target: 'b' }],
+}
+const data = await render({ ...moved, format: 'json' })
+const document = parseConfigPatch(data.data.toString())!.er!
+assert.deepEqual(serializeDiagram(document).nodes, moved.nodes)
+const radial = erScene(document, 'attribute')
+const [drawio, vsdx] = await Promise.all(['drawio', 'vsdx'].map(format => render({ ...moved, format })))
+for (const paths of [drawioPaths(drawio.data.toString()), await visioPaths(vsdx.data, radial.boxes)]) {
+  assert.equal(paths.length, 5)
+  for (const [i, path] of paths.entries()) {
+    assert.equal(path.length, i === 4 ? 3 : 2)
+    for (const [j, pt] of path.entries()) {
+      const expected = radial.paths[i][j]
+      assert.ok(Math.hypot(pt.x - expected.x, pt.y - expected.y) < 0.03)
+    }
+  }
+}
+console.log('PASS manual attribute geometry across JSON, draw.io and Visio')

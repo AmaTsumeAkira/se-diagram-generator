@@ -1,10 +1,11 @@
-import type { ERField, JunctionRelation } from '../types/diagram'
+import type { AttributeOffset, ERField, JunctionRelation } from '../types/diagram'
 import { parseDiagram, type ConfigLike } from './configSerialize'
 import { compactChenLayout } from './erCompactLayout'
 import { parseFieldsText } from './erFields'
 import { layoutErEntities } from './erLayout'
 import { collectERRelations } from './erRouting'
 import { indexErDiamonds } from './erRelationNormalize'
+import { attributeStructure } from './erAttributeMove'
 
 export interface ERState {
   entities: {
@@ -15,6 +16,7 @@ export interface ERState {
     group?: string
     x?: number
     y?: number
+    attributeOffset?: AttributeOffset
     /** 字段列表（字段环绕 / 表格型表示法使用，可由 SQL 导入或手动填写） */
     fields?: ERField[]
     junction?: boolean
@@ -35,6 +37,7 @@ export interface ERState {
     diamondId?: string
     diamondX?: number
     diamondY?: number
+    attributeOffset?: AttributeOffset
     /** 显式几何：完整路径（源实体边缘 → 干线 → 目标实体边缘） */
     line?: number[][]
     sourceCardAt?: { x: number; y: number }
@@ -46,7 +49,7 @@ export function configToERState(cfg: ConfigLike): ERState {
   const entities = cfg.nodes.filter(n => n.type === 'erEntity').map(({ id, data }) => ({
     id, label: data.label, row: data.row, col: data.col, group: data.group,
     x: data.x, y: data.y, fields: data.fields, junction: data.junction === true || undefined,
-    junctionRelation: data.junctionRelation,
+    junctionRelation: data.junctionRelation, attributeOffset: data.attributeOffset,
   }))
   const diamonds = cfg.nodes.filter(n => n.type === 'erDiamond')
   const byRelation = indexErDiamonds(diamonds)
@@ -62,12 +65,42 @@ export function configToERState(cfg: ConfigLike): ERState {
       source: rel.srcId, target: rel.tgtId, sourceRole: rel.sourceRole, targetRole: rel.targetRole,
       sourceCard: rel.srcCard, targetCard: rel.tgtCard,
       diamondId: diamond?.id, diamondX: diamond?.data.x, diamondY: diamond?.data.y,
+      attributeOffset: diamond?.data.attributeOffset,
       line: manual.get(rel.id),
       sourceCardAt: placed?.sourceCardAt as { x: number; y: number } | undefined,
       targetCardAt: placed?.targetCardAt as { x: number; y: number } | undefined,
     }
   })
   return { entities, relationships }
+}
+
+function withFieldMoves(fields: ERField[] | undefined, previous: ERField[] = []) {
+  if (!fields) return
+  const old = new Map(previous.map(f => [f.name, f.attributeOffset]))
+  // A one-line rename keeps its position. A reorder follows field names.
+  const renamed = fields.length === previous.length && fields.filter((f, i) => f.name !== previous[i].name).length === 1
+  return fields.map((field, i) => {
+    const offset = renamed ? previous[i].attributeOffset : old.get(field.name)
+    if (offset === field.attributeOffset) return field
+    const next = { ...field }
+    if (offset) next.attributeOffset = offset
+    else delete next.attributeOffset
+    return next
+  })
+}
+
+/** Merge a drag, undo or reset without overwriting unapplied form edits or newly confirmed FKs. */
+export function syncAttributeMoves(draft: ERState, saved: ERState): ERState {
+  const tables = new Map(saved.entities.map(e => [e.id, e]))
+  const links = new Map(saved.relationships.map(r => [r.id, r]))
+  return {
+    entities: draft.entities.map(e => {
+      const table = tables.get(e.id)
+      if (!table) return e
+      return { ...e, attributeOffset: table.attributeOffset, fields: withFieldMoves(e.fields, table.fields) }
+    }),
+    relationships: draft.relationships.map(r => ({ ...r, attributeOffset: links.get(r.id)?.attributeOffset })),
+  }
 }
 
 /** Only Chen display collapses junctions. Stored data and the editor keep both original foreign keys. */
@@ -107,21 +140,23 @@ export function chenProjection(state: ERState): ERState {
   }
 }
 
-export function erToJson(state: ERState): string {
+export function erToJson(state: ERState, clearAttributeMoves = false): string {
   const nodes: Record<string, unknown>[] = []
   const edges: Record<string, unknown>[] = []
   state.entities.forEach((ent) => {
-    const fields = ent.fieldsText === undefined ? ent.fields : parseFieldsText(ent.fieldsText)
+    const fields = ent.fieldsText === undefined ? ent.fields : withFieldMoves(parseFieldsText(ent.fieldsText), ent.fields)
     nodes.push({
       id: ent.id, type: 'erEntity', label: ent.label, row: ent.row, col: ent.col,
       group: ent.group?.trim() || undefined, x: ent.x, y: ent.y, fields,
+      attributeOffset: ent.attributeOffset,
       junction: ent.fieldsText === undefined ? ent.junction : undefined,
       junctionRelation: ent.fieldsText === undefined && ent.junction ? ent.junctionRelation : undefined,
     })
   })
   state.relationships.forEach((rel) => {
     const diamondId = rel.diamondId ?? `dia_${rel.id}`
-    nodes.push({ id: diamondId, type: 'erDiamond', label: rel.label, x: rel.diamondX, y: rel.diamondY })
+    nodes.push({ id: diamondId, type: 'erDiamond', label: rel.label, x: rel.diamondX, y: rel.diamondY,
+      attributeOffset: rel.attributeOffset })
     if (rel.line && rel.line.length >= 2) {
       // 显式几何：单条完整正交折线
       edges.push({
@@ -147,7 +182,7 @@ export function erToJson(state: ERState): string {
       })
     }
   })
-  return JSON.stringify({ nodes, edges }, null, 2)
+  return clearAttributeMoves ? attributeStructure({ nodes, edges }) : JSON.stringify({ nodes, edges }, null, 2)
 }
 
 /** Auto mode defers routing to the renderer. Only a manual center pins coordinates. */

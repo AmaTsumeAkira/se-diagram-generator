@@ -1,4 +1,7 @@
 import { compactChenLayout } from '../src/utils/erCompactLayout.ts'
+import { readFileSync } from 'node:fs'
+import { rolePredictor } from '../src/utils/sqlRoleModel.ts'
+import { createRelationNamer } from '../src/utils/sqlNaming.ts'
 import { repairChenRoutes } from '../src/utils/erScene.ts'
 import { renderAsync } from '@resvg/resvg-js'
 import { fitPngScale } from '../src/utils/pngScale.ts'
@@ -25,6 +28,12 @@ export interface DiagramSpec {
 
 export class InputError extends Error {}
 
+const predictRole = (() => {
+  try {
+    return rolePredictor(JSON.parse(readFileSync(new URL('../src/models/roles.json', import.meta.url), 'utf8')))
+  } catch { return undefined }
+})()
+
 function parseDdl(sql: unknown) {
   if (typeof sql !== 'string') throw new InputError('需要 sql 字符串')
   const parsed = parseSql(sql)
@@ -39,8 +48,8 @@ export function inspectSql(input: unknown) {
   const parsed = parseDdl(input.sql)
   return {
     tables: parsed.tables.map(t => t.name),
-    relationships: deriveRelationships(parsed.tables),
-    suggestions: inferRelationships(parsed),
+    relationships: deriveRelationships(parsed.tables, createRelationNamer(parsed.tables, predictRole)),
+    suggestions: inferRelationships(parsed, predictRole),
     warnings: parsed.warnings,
   }
 }
@@ -89,12 +98,12 @@ function parseInput(body: Record<string, unknown>) {
     if (acceptedRelationships !== undefined) {
       if (!Array.isArray(acceptedRelationships) || acceptedRelationships.some(id => typeof id !== 'string'))
         throw new InputError('acceptedRelationships 必须为候选关系 ID 数组')
-      const valid = new Set(inferRelationships(parsed).map(item => item.id))
+      const valid = new Set(inferRelationships(parsed, predictRole).map(item => item.id))
       if (acceptedRelationships.some(id => !valid.has(id))) throw new InputError('候选关系已失效，请重新检查 SQL')
-      parsed = applyInferredRelationships(parsed, [...new Set<string>(acceptedRelationships)])
+      parsed = applyInferredRelationships(parsed, [...new Set<string>(acceptedRelationships)], predictRole)
     }
     warnings = parsed.warnings
-    diagram = sqlToERConfig(parsed, { mergeManyToMany: false })
+    diagram = sqlToERConfig(parsed, { mergeManyToMany: false, predictRole })
   }
   if (!Array.isArray(diagram.nodes) || !diagram.nodes.length || diagram.nodes.length > 500 ||
       !Array.isArray(diagram.edges) || diagram.edges.length > 1000)

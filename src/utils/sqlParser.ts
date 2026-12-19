@@ -15,6 +15,7 @@ import { fieldsFromTable } from './erFields'
 // 表名与有方向的联系动词分别由 utils/sqlNaming.ts 推断。
 
 import { createRelationNamer, resolveTableLabel, resolveSelfReferenceRoles } from './sqlNaming'
+import type { RolePredictor } from './sqlRoleModel'
 import type { JunctionRelation } from '../types/diagram'
 
 export interface SqlColumn {
@@ -42,6 +43,8 @@ export interface SqlForeignKey {
   unresolved?: boolean
   /** 该外键列被主键或唯一约束覆盖 → 1:1 而非 1:N */
   isUnique?: boolean
+  /** Only set by explicit acceptance of a revalidated suggestion. */
+  acceptedLabel?: string
   comment?: string
 }
 
@@ -650,7 +653,7 @@ export function deriveRelationships(tables: SqlTable[], namer = createRelationNa
       ids.add(id)
       relationships.push({
         id,
-        label: namer.foreignKey(fk.column, fk.refTable, fk.comment, table.name),
+        label: fk.acceptedLabel ?? namer.foreignKey(fk.column, fk.refTable, fk.comment, table.name),
         sourceRole: roles?.[0],
         targetRole: roles?.[1],
         sourceTable: fk.refTable,
@@ -691,6 +694,7 @@ export function isPureJunction(table: SqlTable): boolean {
 export interface DeriveOptions {
   /** 是否把纯连接表折叠成 M:N 联系（Chen 表示法）。默认 true */
   mergeManyToMany?: boolean
+  predictRole?: RolePredictor
 }
 
 export interface ErModel {
@@ -709,7 +713,7 @@ export function findCollapsibleJunctions(tables: SqlTable[]): SqlTable[] {
 }
 
 /** 概念层 ER 模型：实体 + 联系（可选折叠纯连接表为 M:N） */
-export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}, namer = createRelationNamer(tables)): ErModel {
+export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}, namer = createRelationNamer(tables, opts.predictRole)): ErModel {
   if (opts.mergeManyToMany === false) {
     return { entities: tables, relationships: deriveRelationships(tables, namer) }
   }
@@ -761,7 +765,7 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
   const nodes: ERNodeConfig[] = []
   const edges: EREdgeConfig[] = []
 
-  const namer = createRelationNamer(result.tables)
+  const namer = createRelationNamer(result.tables, opts.predictRole)
   const { entities, relationships } = buildErModel(result.tables, opts, namer)
   const junctions = new Set(opts.mergeManyToMany === false ? findCollapsibleJunctions(result.tables) : [])
 

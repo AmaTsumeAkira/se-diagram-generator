@@ -30,7 +30,7 @@ for (const [name, config] of Object.entries(fixtures)) {
       for (const [i, b] of points.slice(1).entries()) {
         const a = points[i]
         assert.ok([a.x, a.y, b.x, b.y].every(Number.isFinite), title)
-        assert.ok(a.x === b.x || a.y === b.y, `${title}: diagonal segment ${JSON.stringify([a, b])}`)
+        if (notation !== 'attribute') assert.ok(a.x === b.x || a.y === b.y, `${title}: diagonal segment ${JSON.stringify([a, b])}`)
       }
     }
     if (name === 'stress' && notation !== 'chen') {
@@ -41,6 +41,21 @@ for (const [name, config] of Object.entries(fixtures)) {
     if (notation !== 'attribute') continue
     const ellipses = boxes.filter(b => b.kind === 'ellipse')
     assert.equal(ellipses.length, fields.length)
+    const spokes = paths.slice(0, fields.length)
+    if (config.nodes.some(n => (n.data.fields?.length ?? 0) > 2)) {
+      assert.ok(spokes.some(([a, b]) => a.x !== b.x && a.y !== b.y), title)
+    }
+    for (const [i, line] of spokes.entries()) {
+      assert.equal(line.length, 2, title + ': one straight spoke per field')
+      const [a, b] = line
+      const f = ellipses[i]
+      const owner = boxes.find(box => box.nodeId === f.drag?.id && box.kind === 'rectangle')!
+      const dx = a.x - owner.x - owner.w / 2, dy = a.y - owner.y - owner.h / 2
+      assert.ok(Math.abs(Math.max(Math.abs(dx) / owner.w, Math.abs(dy) / owner.h) - 0.5) < 1e-6, title)
+      const ex = f.x + f.w / 2 - b.x, ey = f.y + f.h / 2 - b.y
+      assert.ok(Math.abs(Math.hypot(ex / f.w, ey / f.h) - 0.5) < 1e-6, title)
+      assert.ok(Math.abs(dx * ey - dy * ex) < 1e-6, title + ': radial spoke')
+    }
     assert.equal(ellipses.filter(b => b.dashed).length, fields.filter(f => f.fk).length)
     assert.equal(boxes.filter(b => b.underline).length, fields.filter(f => f.pk).length)
     const shapes = boxes.filter(b => b.kind === 'ellipse' || b.kind === 'diamond' || b.kind === 'rectangle' && b.nodeId)
@@ -51,5 +66,5 @@ for (const [name, config] of Object.entries(fixtures)) {
       }
     }
   }
-  console.log('PASS every segment orthogonal in all four ER notations, including field links', name)
+  console.log('PASS orthogonal Chen, entity and table views, straight radial attribute links', name)
 }

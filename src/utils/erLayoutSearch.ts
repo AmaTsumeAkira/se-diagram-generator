@@ -1,6 +1,8 @@
 import { diamondsByEdge, indexErDiamonds } from './erRelationNormalize'
 import { measureErLayout } from './erLayoutQuality'
 import { gridChenLayout } from './erCompactLayout'
+import { gridRanker } from './erGridRank'
+import gridWeights from '../models/grid.json'
 import type { ELK, ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
@@ -22,7 +24,8 @@ function* variants(candidate: Placement) {
 }
 
 /** Bounded search over complete layouts; no table-specific post-placement moves. */
-export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges: Edge[], preferredDirection?: Direction): Promise<Placement> {
+export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges: Edge[], preferredDirection?: Direction,
+  useModel = true): Promise<Placement> {
   if (!nodes.some((node) => node.type === 'erEntity')) return { nodes, edges }
   const directions: Direction[] = preferredDirection ? [preferredDirection] : ['RIGHT', 'DOWN']
   let best: Placement | undefined
@@ -42,7 +45,7 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
     }
   }
   if (!preferredDirection) {
-    const grid = gridChenLayout({ nodes, edges })
+    const grid = gridChenLayout({ nodes, edges }, false, useModel ? gridRanker(gridWeights) : undefined)
     if (grid) {
       const quality = consider(grid)
       if (quality && best) {

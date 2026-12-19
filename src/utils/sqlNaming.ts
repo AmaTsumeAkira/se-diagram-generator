@@ -1,4 +1,5 @@
 import { BRIDGE_ALIASES, CONCEPT_ALIASES, RELATIONS, ROLE_ALIASES, ROLE_CONTEXT } from './sqlRelationRules'
+import type { RolePredictor } from './sqlRoleModel'
 
 /**
  * 本地（不依赖 AI）的 ER 中文命名与关系动词推断
@@ -291,12 +292,14 @@ function pairVerb(parent?: string, child?: string): string | undefined {
 }
 
 /** SQL direction is always referenced table → referencing table. Never derive an edge from a verb. */
-function nameForeignKey(column: string, parent: string | undefined, comment: string | undefined, child: string | undefined, self: boolean) {
+function nameForeignKey(column: string, parent: string | undefined, comment: string | undefined, child: string | undefined,
+  self: boolean, predict?: RolePredictor, suggestedRole?: string) {
   const stem = column.includes(',') ? '' : fieldStem(column)
   const hint = comment && !/废弃|停用|弃用|已删除|deprecated/i.test(comment)
     ? fieldStem(comment.split(/[（(,，;；]/, 1)[0]) : ''
   return explicitVerb(comment) ?? roleVerb(stem, parent, child, self) ?? roleVerb(hint, parent, child, self) ??
-    pairVerb(parent ?? noun(stem) ?? noun(hint), child) ?? '关联'
+    suggestedRole ?? pairVerb(parent ?? noun(stem) ?? noun(hint), child) ??
+    (!self && parent && people.has(parent) ? predict?.(column, comment) : undefined) ?? '关联'
 }
 
 export function resolveRelationLabel(column: string, refTable?: string, columnComment?: string, childTable?: string): string {
@@ -304,11 +307,14 @@ export function resolveRelationLabel(column: string, refTable?: string, columnCo
 }
 
 // Build the context once per parsed schema, not once per incoming foreign key.
-export function createRelationNamer(tables: SemanticTable[]) {
+export function createRelationNamer(tables: SemanticTable[], predict?: RolePredictor) {
   const named = new Map(tables.map(table => [table.name, tableConcept(table)]))
   return {
-    foreignKey(column: string, parent: string, comment: string | undefined, child: string) {
-      return nameForeignKey(column, named.get(parent), comment, named.get(child), parent === child)
+    isActor(table: string) {
+      return people.has(named.get(table) ?? '')
+    },
+    foreignKey(column: string, parent: string, comment: string | undefined, child: string, suggestedRole?: string) {
+      return nameForeignKey(column, named.get(parent), comment, named.get(child), parent === child, predict, suggestedRole)
     },
     junction(table: SemanticTable, left: string, right: string) {
       const a = named.get(left), b = named.get(right)

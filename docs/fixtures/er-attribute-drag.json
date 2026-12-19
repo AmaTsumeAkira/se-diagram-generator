@@ -1,0 +1,92 @@
+{
+  "er": {
+    "nodes": [
+      {
+        "id": "ent_users",
+        "type": "erEntity",
+        "label": "用户",
+        "fields": [
+          {
+            "name": "id",
+            "type": "INT",
+            "pk": true,
+            "attributeOffset": {
+              "x": -64.51,
+              "y": -64.51
+            }
+          },
+          {
+            "name": "name",
+            "type": "VARCHAR(50)"
+          },
+          {
+            "name": "age",
+            "type": "INT",
+            "attributeOffset": {
+              "x": -41.66,
+              "y": 51.07
+            }
+          },
+          {
+            "name": "email",
+            "type": "VARCHAR(80)"
+          }
+        ]
+      },
+      {
+        "id": "ent_orders",
+        "type": "erEntity",
+        "label": "订单",
+        "fields": [
+          {
+            "name": "id",
+            "type": "INT",
+            "pk": true
+          },
+          {
+            "name": "user_id",
+            "type": "INT",
+            "fk": true
+          },
+          {
+            "name": "amount",
+            "type": "DECIMAL(10,2)"
+          },
+          {
+            "name": "status",
+            "type": "TEXT"
+          }
+        ],
+        "attributeOffset": {
+          "x": -56.45,
+          "y": 123.64
+        }
+      },
+      {
+        "id": "dia_rel_orders_user_id",
+        "type": "erDiamond",
+        "label": "下单"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_ent_users_dia_rel_orders_user_id",
+        "source": "ent_users",
+        "target": "dia_rel_orders_user_id",
+        "data": {
+          "sourceCard": "1",
+          "targetCard": ""
+        }
+      },
+      {
+        "id": "e_dia_rel_orders_user_id_ent_orders",
+        "source": "dia_rel_orders_user_id",
+        "target": "ent_orders",
+        "data": {
+          "sourceCard": "",
+          "targetCard": "N"
+        }
+      }
+    ]
+  }
+}

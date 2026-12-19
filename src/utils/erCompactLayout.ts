@@ -1,7 +1,7 @@
 import type { DiagramConfig } from '../types/diagram'
 import { bounds, textWidth, erGroupBox } from './diagramGeometry'
 import { ER_ENT_H, estimateEntityWidth } from './erLayout'
-import { gridCandidates } from './erGridLayout'
+import { gridCandidates, type GridChoice } from './erGridLayout'
 import { canArrangeChen } from './erPlacement'
 import { indexErDiamonds } from './erRelationNormalize'
 import { collectERRelations, diamondOnPath, type ERRelationInput } from './erRouting'
@@ -373,8 +373,13 @@ function routedDiagram(nodes: Entity[], placed: Block, borders: Box[], relations
   }
 }
 
+export type GridRefiner = (
+  baseline: DiagramConfig, first: GridChoice, remaining: Iterable<GridChoice>,
+  place: (candidate: GridChoice) => DiagramConfig | undefined,
+) => DiagramConfig | undefined
+
 /** Use the same validation and label placement for grid and forest candidates. */
-export function gridChenLayout({ nodes, edges }: DiagramConfig, allowMultigraph = false) {
+export function gridChenLayout({ nodes, edges }: DiagramConfig, allowMultigraph = false, refine?: GridRefiner) {
   const entities = nodes.filter(n => n.type === 'erEntity')
   if (entities.length < 3 || entities.length > 28 || entities.some(n => n.data.group)) return
   const diamonds = nodes.filter(n => n.type === 'erDiamond')
@@ -386,10 +391,22 @@ export function gridChenLayout({ nodes, edges }: DiagramConfig, allowMultigraph 
   // Long labels can block a later cycle closure. Retry with more space only
   // for small worker layouts when the compact search has exhausted its options.
   const radii = !allowMultigraph && entities.length <= 16 ? [1, 2] as const : [1] as const
+  const place = ({ boxes, lines }: GridChoice) => routedDiagram(nodes, boxes, [], relations, index, lines)
   for (const radius of radii) {
-    for (const { boxes, lines } of gridCandidates(widths, relations, widest * 2, allowMultigraph, radius)) {
-      const result = routedDiagram(nodes, boxes, [], relations, index, lines)
-      if (result) return result
+    const choices = gridCandidates(widths, relations, widest * 2, allowMultigraph, radius)
+    for (const candidate of choices) {
+      const result = place(candidate)
+      if (!result) continue
+      if (refine) {
+        function* alternatives() {
+          yield* choices
+          if (entities.length <= 16 && radius === 1) yield* gridCandidates(widths, relations, widest * 2, allowMultigraph, radius, true)
+        }
+        try {
+          return refine(result, candidate, alternatives(), place) ?? result
+        } catch { /* An optional ranking failure must not discard a valid drawing. */ }
+      }
+      return result
     }
   }
 }

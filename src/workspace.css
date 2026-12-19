@@ -157,6 +157,18 @@
 .view-tools { margin-left: auto; }
 .view-tools button { width: 31px; padding: 0; }
 .view-tools .divider { height: 17px; margin: 0 3px; }
+.canvas-content [data-er-id] { cursor: move; }
+.canvas-content [data-er-id]:hover > :first-child { stroke: var(--accent); fill: var(--accent-soft); }
+.attribute-tools { position: absolute; bottom: 20px; left: 20px; gap: 4px; }
+.attribute-tools :is(span, button) { display: flex; align-items: center; gap: 6px; }
+.attribute-tools span { padding: 0 10px; font-size: 12px; }
+.attribute-tools button { color: var(--accent); background: var(--accent-soft); }
+.attribute-tools button:disabled { background: transparent; color: #8a95a9; cursor: default; }
+@container (max-width: 600px) {
+  .attribute-tools { left: 12px; }
+  .attribute-tools span { display: none; }
+  .attribute-tools button { font-size: 12px; padding: 0 6px; }
+}
 .diagram-app[data-focus="true"] :is(.app-bar,.diagram-rail) { display: none; }
 @container (max-width: 655px) {
   .canvas-tools { inset: 12px 12px auto; flex-wrap: wrap; row-gap: 8px; }

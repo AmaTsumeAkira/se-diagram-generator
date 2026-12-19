@@ -4,7 +4,7 @@ import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData, DiagramConfig, ERField, ERNotation } from '../types/diagram'
 import { safeLabel, fontFamily, textWidth, bounds, erGroupBox } from './diagramGeometry'
 import { indexErDiamonds } from './erRelationNormalize'
-import { routeFieldLinks } from './erFieldRouting'
+import { arrangeFields, arrangeStar, connect, fieldLine, fieldRing, planLinks, treeCells, FIELD_RY, LINK_RY } from './erFieldRouting'
 import { hasOrthogonalAnchors, isOrtho, diamondOnPath, collectERRelations, routeRelations, scoreLayout, anchorOutside, type ERRelationInput, type ERBoxInput } from './erRouting'
 import { erTextWidth, estimateEntityWidth, ringOrderedCells, ER_ENTITY_FONT } from './erLayout'
 import { rectangle, path, centeredShape, textBox, scene, type Primitive } from './erPrimitives'
@@ -461,33 +461,22 @@ function groupTitle(x: number, y: number, label: string) {
 function erGroupFrames(
   entities: DNode[],
   pos: Map<string, ErPlaced>,
-  heightOf: (ent: DNode) => number,
 ) {
-  const groups = new Map<string, { x: number; y: number; r: number; b: number }>()
+  const groups = new Map<string, ErPlaced[]>()
   for (const ent of entities) {
     const g = ent.data.group
     if (!g) continue
     const p = pos.get(ent.id)
     if (!p) continue
-    const box = { x: p.x, y: p.y, r: p.x + p.w, b: p.y + heightOf(ent) }
-    const cur = groups.get(String(g))
-    if (!cur) groups.set(String(g), { ...box })
-    else {
-      cur.x = Math.min(cur.x, box.x)
-      cur.y = Math.min(cur.y, box.y)
-      cur.r = Math.max(cur.r, box.r)
-      cur.b = Math.max(cur.b, box.b)
-    }
+    const members = groups.get(g) ?? []
+    members.push(p)
+    groups.set(g, members)
   }
   const out: Primitive[] = []
-  const pad = 26
-  for (const [name, g] of groups) {
-    const x = g.x - pad
-    const y = g.y - pad - 6
-    const w = Math.max(g.r - g.x + pad * 2, Math.ceil(textWidth(name, 12)) + 24)
-    const h = g.b - g.y + pad * 2 + 6
-    out.push(rectangle(Math.round(x), Math.round(y), Math.round(w), Math.round(h), { fill: 'none', dashed: true, weight: 1.2 }))
-    out.push(groupTitle(Math.round(x + 10), Math.round(y + 16), name))
+  for (const [name, members] of groups) {
+    const { x, y, w, h } = erGroupBox(members, name)
+    out.push(rectangle(x, y, w, h, { fill: 'none', dashed: true, weight: 1.2 }))
+    out.push(groupTitle(x + 10, y + 18, name))
   }
   return out
 }
@@ -599,33 +588,32 @@ function routeSpread(boxes: ERBoxInput[], relations: ERRelationInput[], avoidDia
   return routeRelations(boxes, relations, options)
 }
 
-function prepareEr(
-  nodes: DNode[],
-  edges: Edge[],
-  heightOf: (ent: DNode) => number = () => 44,
-) {
+function prepareEr(nodes: DNode[], edges: Edge[], packed?: DiagramConfig) {
   const entities = autoErGrid(nodes.filter((n) => n.type === 'erEntity'), edges)
   const diamonds = nodes.filter((n) => n.type === 'erDiamond')
   const entWOf = (ent: DNode) =>
     estimateEntityWidth(String(ent.data.label || ''), (ent.data.fontSize as number) || ER_ENTITY_FONT)
-  const pos = placeErEntities(entities, entWOf, heightOf)
+  const pos = placeErEntities(entities, entWOf)
   const { relations } = collectERRelations(
     diamonds.map((d) => ({ id: d.id, label: String(d.data.label || '') })),
     edges.map((e) => ({ id: e.id, source: e.source, target: e.target, data: e.data as Record<string, unknown> | undefined })),
   )
-  const routed = routeSpread(
-    entities.map((ent) => {
-      const p = pos.get(ent.id)
-      return { id: ent.id, x: p ? p.x : 0, y: p ? p.y : 0, w: p ? p.w : 120, h: heightOf(ent) }
-    }),
-    relations,
-  )
-  return { entities, diamonds, pos, relations, routed, entWOf }
+  const boxes = entities.map(ent => ({ id: ent.id, ...pos.get(ent.id)! }))
+  // The packed boxes have identical dimensions in both views. Reuse the
+  // verified straight lanes instead of routing each connected component again.
+  const routed = packed ? packed.edges.map(edge => {
+    const offset = (p: { x: number; y: number }) => ({ x: p.x, y: p.y + 4 })
+    const data = edge.data!
+    return { id: edge.id.slice(2), points: data.line as number[][],
+      srcCardAt: offset(data.sourceCardAt as { x: number; y: number }),
+      tgtCardAt: offset(data.targetCardAt as { x: number; y: number }) }
+  }) : routeSpread(boxes, relations)
+  return { entities, pos, relations, routed }
 }
 
 /** 表示法二：只有实体连接 —— 不画菱形，实体之间直接连线，两端标基数，线中段标联系名 */
-function layoutDirect(nodes: DNode[], edges: Edge[]) {
-  const { entities, pos, relations, routed } = prepareEr(nodes, edges)
+function layoutDirect(nodes: DNode[], edges: Edge[], packed?: DiagramConfig) {
+  const { entities, pos, relations, routed } = prepareEr(nodes, edges, packed)
   const entH = 44
 
   const placer = makeLabelPlacer(
@@ -650,12 +638,15 @@ function layoutDirect(nodes: DNode[], edges: Edge[]) {
     if (rel?.tgtCard && rd.tgtCardAt) labels.push(erText(rd.tgtCardAt.x, rd.tgtCardAt.y, targetLabel(rel), 13))
     if (rel?.label) {
       const mid = midOfPolyline(rd.points)
-      const at = placer.place(mid[0], mid[1] - 10, rel.label, 12, labelAltPoints(rd.points))
+      const vertical = rd.points.every(point => point[0] === rd.points[0][0])
+      const at = vertical
+        ? placer.place(mid[0] + textWidth(rel.label, 12) / 2 + 8, mid[1] + 4, rel.label, 12, labelAltPoints(rd.points))
+        : placer.place(mid[0], mid[1] - 10, rel.label, 12, labelAltPoints(rd.points))
       labels.push(erText(at.x, at.y, rel.label, 12))
     }
   }
 
-  const frames = erGroupFrames(entities, pos, () => entH)
+  const frames = erGroupFrames(entities, pos)
   const boxes: Primitive[] = []
   for (const ent of entities) {
     const p = pos.get(ent.id)
@@ -672,73 +663,53 @@ function layoutDirect(nodes: DNode[], edges: Edge[]) {
   return scene([...frames, ...paths, ...labels, ...boxes], bb.x - pad, bb.y - pad, bb.w + pad * 2, bb.h + pad * 2)
 }
 
-/**
- * 表示法三：实体 + 字段环绕（教材式 E-R 图）。
- *
- * 先按字段尺寸预留空间，确定实体间的联系和菱形，再沿空闲扇区摆放字段。
- * 字段连接独立选择正交端口和折点，两端基数最后避让字段椭圆。
- */
-function layoutAttribute(nodes: DNode[], edges: Edge[]) {
+/** 字段环绕：自动布局只算一次，拖动时按原图坐标重绘。 */
+export function prepareAttributeScene({ nodes, edges }: DiagramConfig) {
+  const automatic = nodes.every(n => !n.data.group && n.data.row == null && n.data.col == null &&
+    n.data.x == null && n.data.y == null)
+  const packed = nodes.some(n => n.data.group) ? compactChenLayout({ nodes, edges }) : undefined
+  nodes = topologyGrid(nodes, edges, 'attribute', packed)
   const entities = autoErGrid(nodes.filter((n) => n.type === 'erEntity'), edges)
   const diamonds = nodes.filter((n) => n.type === 'erDiamond')
   const fieldsOf = (ent: DNode) => ((ent.data.fields as ERField[] | undefined) || [])
   const labelOf = (f: ERField) => (f.type ? `${f.name}: ${f.type}` : f.name)
   const rxOf = (text: string) => Math.max(34, Math.ceil(erTextWidth(text, 12) / 2) + 11)
-  const RY = 17
   const ENT_H = 40
-  const entWOf = (ent: DNode) =>
-    Math.max(90, erTextWidth(String(ent.data.label || '')) + 30)
-  const diaR = 16
-  const diaHalf = 28
-
-  // ── 1) 实体定位（四种表示法共用） ──
+  const entWOf = (ent: DNode) => Math.max(90, erTextWidth(String(ent.data.label || '')) + 30)
   const pos = placeErEntities(entities, entWOf, () => ENT_H)
-
-  /**
-   * 环的半径 = 三者取最大：
-   *   · 容下实体框（半对角线 + 余量）与最长的字段椭圆（否则椭圆会压在实体框上）；
-   *   · 按"整圈可用弧长"容纳全部字段的保守估计（可用弧只按 80% 算 —— 剩下 20% 留给连线出口）。
-   *
-   * **不再设硬顶**（原来是 RING_MAX = 240）：字段多/字段长时半径随需求增大。
-   * 硬顶 + "兜底全塞进第一个扇区"正是 42 字段表 82 组椭圆相交（最深 9641px²）的根因；
-   * 半径变大只是画布变大（容器可横向滚动、字号不变），不会再让椭圆互相重叠。
-   */
-  const RING_USABLE_ARC = Math.PI * 2 * 0.8
-  /** 相邻字段椭圆包围盒之间要留的净空（吸收坐标取整带来的 ±0.5px 误差） */
-  const ELLIPSE_GAP = 2
-  const baseRing = (ent: DNode) => {
-    const fs = fieldsOf(ent)
-    if (!fs.length) return { a: 0, rxMax: 0 }
-    const rx = fs.map((f) => rxOf(labelOf(f)))
-    let rxMax = 0
-    for (const v of rx) rxMax = Math.max(rxMax, v)
-    let needSum = 0
-    for (let i = 1; i < rx.length; i++) needSum += rx[i] + rx[i - 1] + ELLIPSE_GAP
-    const half = Math.hypot(entWOf(ent) / 2, ENT_H / 2)
-    const aBase = Math.max(Math.ceil(half) + rxMax + 14, 84 + 11 * fs.length)
-    const aFit = needSum > 0 ? Math.ceil(needSum / RING_USABLE_ARC) : 0
-    return { a: Math.max(aBase, aFit), rxMax }
+  const { relations } = collectERRelations(diamonds.map(n => ({ id: n.id, label: n.data.label })), edges)
+  const degree = new Map<string, number>()
+  for (const rel of relations) {
+    for (const id of [rel.srcId, rel.tgtId]) degree.set(id, (degree.get(id) ?? 0) + 1)
   }
-
-  // ── 2) 把"实体 + 字段环"当作一个单元做分离，避免环与环相撞 ──
-  // 绝对坐标与网格坐标都可能太挤：默认 ER 数据的行距只有 130~160px，而环的直径动辄 300px+。
-  const unitOf = new Map<string, { hw: number; hh: number }>()
-  entities.forEach((ent) => {
-    const { a, rxMax } = baseRing(ent)
-    unitOf.set(ent.id, {
-      hw: Math.max(entWOf(ent) / 2, a + rxMax),
-      hh: Math.max(ENT_H / 2, a + RY),
-    })
-  })
+  const widths = new Map(entities.map(e => [e.id, fieldsOf(e).map(f => rxOf(labelOf(f)))]))
+  const unitOf = new Map(entities.map(e =>
+    [e.id, fieldRing(pos.get(e.id)!, widths.get(e.id)!, degree.get(e.id) ?? 0)]))
   // 按字段环的外接框展开网格，保持整行、整列对齐，给分组标题留出空隙。
-  if (entities.every(e => e.data.x == null && e.data.y == null && (e.data.row != null || entities.length <= 2))) {
+  const star = automatic && arrangeStar(pos, unitOf, relations)
+  if (!star && entities.every(e => e.data.x == null && e.data.y == null && (e.data.row != null || entities.length <= 2))) {
     const cols = Math.max(2, Math.ceil(Math.sqrt(entities.length)))
-    const dx = Math.max(0, ...Array.from(unitOf.values(), u => u.hw * 2)) + 48
-    const dy = Math.max(0, ...Array.from(unitOf.values(), u => u.hh * 2)) + 76
+    const axis = (axis: 'row' | 'col', gap: number) => {
+      const sizes = new Map<number, number>()
+      const keys = entities.map(({ id, data }, i) => {
+        const key = data[axis] ?? (axis === 'col' ? i % cols : Math.floor(i / cols))
+        const half = unitOf.get(id)![axis === 'col' ? 'hw' : 'hh']
+        sizes.set(key, Math.max(sizes.get(key) ?? 0, half))
+        return key
+      })
+      let cursor = 0
+      for (const key of [...sizes.keys()].sort((a,b) => a - b)) {
+        const half = sizes.get(key)!
+        sizes.set(key, cursor + half)
+        cursor += 2 * half + gap
+      }
+      return keys.map(key => sizes.get(key)!)
+    }
+    const xs = axis('col', 100), ys = axis('row', 104)
     entities.forEach((e, i) => {
       const p = pos.get(e.id)!
-      p.cx = Number(e.data.col ?? i % cols) * dx
-      p.cy = Number(e.data.row ?? Math.floor(i / cols)) * dy
+      p.cx = xs[i]
+      p.cy = ys[i]
       p.x = p.cx - p.w / 2
       p.y = p.cy - p.h / 2
     })
@@ -774,345 +745,156 @@ function layoutAttribute(nodes: DNode[], edges: Edge[]) {
     }
   }
 
-  const boxesOf = () =>
-    entities.map((ent) => {
-      const p = pos.get(ent.id)!
-      return { id: ent.id, x: p.x, y: p.y, w: p.w, h: ENT_H }
-    })
-
-  // ── 3) 联系解析 ──
-  const { relations } = collectERRelations(
-    diamonds.map((d) => ({ id: d.id, label: String(d.data.label || '') })),
-    edges.map((e) => ({ id: e.id, source: e.source, target: e.target, data: e.data as Record<string, unknown> | undefined })),
-  )
-
-  interface AttrSpot { f: ERField; x: number; y: number; rx: number }
-  type Routed = ReturnType<typeof routeRelations>
-
-  /**
-   * 由一次寻线结果推出"每个实体在环带附近被连线占用了哪些方向"。
-   *
-   * 只看"第一个航点"是不够的：连线出去之后还会拐弯，后面那几段照样会扫过环带上的
-   * 字段椭圆（实测正是由此产生 26 个"连线压椭圆"的采样点）。这里改为**沿折线密集采样**，
-   * 只收"半径落在环带 [a-RY-14, a+RY+14] 之间"的采样点 —— 正好是字段椭圆所在的那一圈，
-   * 于是被占用的方向是"连线真正经过的角度"，与字段摆位严丝合缝。
-   */
-  const exitsFrom = (routed: Routed) => {
-    const exits = new Map<string, number[]>()
-    const push = (id: string, ang: number) => {
-      const list = exits.get(id)
-      if (list) list.push(ang)
-      else exits.set(id, [ang])
-    }
-    for (const rd of routed) {
-      if (rd.points.length < 2) continue
-      const rel = relations.find((r) => r.id === rd.id)
-      if (!rel) continue
-      for (const entId of [rel.srcId, rel.tgtId]) {
-        const p = pos.get(entId)
-        const ent = entities.find((e) => e.id === entId)
-        if (!p || !ent) continue
-        const { a } = baseRing(ent)
-        const outer = a + RY + 14
-        const inner = Math.max(Math.hypot(p.w / 2, ENT_H / 2) + 6, a - RY - 14)
-        for (let i = 0; i + 1 < rd.points.length; i++) {
-          const [x1, y1] = rd.points[i]
-          const [x2, y2] = rd.points[i + 1]
-          const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 12))
-          for (let k = 0; k <= n; k++) {
-            const x = x1 + ((x2 - x1) * k) / n
-            const y = y1 + ((y2 - y1) * k) / n
-            const d = Math.hypot(x - p.cx, y - p.cy)
-            if (d >= inner && d <= outer) push(entId, Math.atan2(y - p.cy, x - p.cx))
-          }
-        }
-      }
-    }
-    return exits
-  }
-
-  /** 该实体"没有连线出去"的方向区间（按宽度降序） */
-  const freeSectorsOf = (list: number[]): [number, number][] => {
-    if (!list.length) return []
-    const PAD_ANG = 0.42
-    const TAU = Math.PI * 2
-    const blocks: [number, number][] = []
-    for (const a of list) {
-      let s = a - PAD_ANG
-      let e = a + PAD_ANG
-      while (s < 0) { s += TAU; e += TAU }
-      while (s >= TAU) { s -= TAU; e -= TAU }
-      blocks.push([s, e])
-    }
-    blocks.sort((x, y) => x[0] - y[0])
-    const merged: [number, number][] = []
-    for (const b of blocks) {
-      const last = merged[merged.length - 1]
-      if (last && b[0] <= last[1] + 1e-9) last[1] = Math.max(last[1], b[1])
-      else merged.push([b[0], b[1]])
-    }
-    // 跨 0 的首尾合并
-    if (merged.length > 1 && merged[0][0] <= 1e-9 && merged[merged.length - 1][1] >= TAU - 1e-9) {
-      merged[merged.length - 1][1] = merged[0][1] + TAU
-      merged.shift()
-    }
-    const free: [number, number][] = []
-    for (let i = 0; i < merged.length; i++) {
-      const s = merged[i][1]
-      const e = i + 1 < merged.length ? merged[i + 1][0] : merged[0][0] + TAU
-      if (e - s > 1e-6) free.push([s, e])
-    }
-    return free.sort((x, y) => y[1] - y[0] - (x[1] - x[0]))
-  }
-
-  /** 摆放字段并记录各椭圆的外接框，供基数标注避让。 */
-  const placeFans = (routed: Routed) => {
-    const exits = exitsFrom(routed)
-    const attrOf = new Map<string, AttrSpot[]>()
-
-    /**
-     * 候选角度：空闲扇区优先（宽度降序、从扇区中心向两侧交替推进 —— 保持"字段贴着排成一簇"
-     * 的教材外观），全部扇区扫完后**兜底再扫整圈**。
-     *
-     * 兜底扫整圈是必需的一道安全网：只要圆环上还有位置就一定能找到，绝不会像旧实现那样
-     * 把剩余字段无脑塞进第一个扇区（42 字段时 82 组椭圆相交的直接原因）。
-     */
-    const candidateAngles = (sectors: [number, number][]): number[] => {
-      const STEP = 0.006
-      const TAU = Math.PI * 2
-      const out: number[] = []
-      for (const [s0, s1] of sectors) {
-        const mid = (s0 + s1) / 2
-        const half = (s1 - s0) / 2 - 0.02
-        for (let k = 0; k * STEP <= half; k++) {
-          out.push(mid + k * STEP)
-          if (k) out.push(mid - k * STEP)
-        }
-      }
-      for (let k = 0; k * STEP < TAU; k++) out.push(-Math.PI / 2 + k * STEP)
-      return out
-    }
-
-    /**
-     * 该位置放一个字段椭圆，是否会被某条联系折线穿过。
-     *
-     * 前面已经用"环带占用角度"避开了连线，但那条路只保证**本实体的**连线不占用
-     * 扇区方向 —— 别的实体的连线仍可能从这片扇区穿过去（实测残留 1 个椭圆被穿）。
-     * 所以这里直接拿最终折线做一次精确检查。
-     */
-    // 正交线段和椭圆外接框直接求交，避免采样漏检，也无需限制只检查前几个角度。
-    const lineHits = (cx: number, cy: number, rx: number) => {
-      for (const rd of routed) {
-        if (Math.abs(rd.diamond.x - cx) < diaHalf + rx + 4 && Math.abs(rd.diamond.y - cy) < diaR + RY + 4) return true
-        for (let i = 1; i < rd.points.length; i++) {
-          const [x1, y1] = rd.points[i - 1], [x2, y2] = rd.points[i]
-          if (Math.min(x1, x2) <= cx + rx + 4 && Math.max(x1, x2) >= cx - rx - 4 &&
-              Math.min(y1, y2) <= cy + RY + 4 && Math.max(y1, y2) >= cy - RY - 4) return true
-        }
-      }
-      return false
-    }
-
-    entities.forEach((ent) => {
-      const fs = fieldsOf(ent)
-      if (!fs.length) return
-      const p = pos.get(ent.id)!
-      const { a } = baseRing(ent)
-      const rx = fs.map((f) => rxOf(labelOf(f)))
-
-      // 先选可直接水平、垂直连接的四个方向，再向空闲扇区展开。
-      const exitList = exits.get(ent.id) || []
-      const sectors = freeSectorsOf(exitList)
-      const cands = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]
-      if (!exitList.length) {
-        for (let i = 0; i < fs.length; i++) cands.push(-Math.PI / 2 + (Math.PI * 2 * i) / fs.length)
-      }
-      cands.push(...candidateAngles(sectors))
-
-      const spots: AttrSpot[] = []
-      /** 与已放置字段椭圆的包围盒是否相交（与验收口径一致），并留 ELLIPSE_GAP 净空吸收取整误差 */
-      const hitsSpot = (x: number, y: number, r: number) =>
-        spots.some(
-          (s) =>
-            Math.abs(x - s.x) < r + s.rx + ELLIPSE_GAP &&
-            Math.abs(y - s.y) < RY * 2 + ELLIPSE_GAP,
-        )
-
-      // 先遍历本圈的空闲扇区，确实放不下时才增加半径。
-      fs.forEach((f, i) => {
-        let best: { x: number; y: number } | null = null
-        let radius = a
-        for (let round = 0; round < 24 && !best; round++) {
-          for (const t of cands) {
-            const x = p.cx + radius * Math.cos(t)
-            const y = p.cy + radius * Math.sin(t)
-            if (hitsSpot(x, y, rx[i]) || lineHits(x, y, rx[i])) continue
-            best = { x, y }
-            break
-          }
-          if (!best) radius += Math.max(40, RY * 3)
-        }
-        if (!best) {
-          // 理论不可达（整圈可用时半径 a 就能放下全部字段）；保底仍取不同角度，不留重叠。
-          const t = -Math.PI / 2 + (Math.PI * 2 * i) / Math.max(1, fs.length)
-          best = { x: p.cx + radius * Math.cos(t), y: p.cy + radius * Math.sin(t) }
-        }
-        spots.push({ f, x: best.x, y: best.y, rx: rx[i] })
-      })
-      attrOf.set(ent.id, spots)
-    })
-
-    const obstacles = [...attrOf.values()].flatMap(spots => spots.map(s => ({
-      x: Math.round(s.x) - s.rx, y: Math.round(s.y) - RY, w: s.rx * 2, h: RY * 2,
-    })))
-    return { attrOf, obstacles }
-  }
-
-  // 先固定实体间的联系与菱形，字段候选已逐段检查最终路径，避免重排时将菱形挤回实体。
-  const routed = routeSpread(boxesOf(), relations, true)
-  const fans = placeFans(routed)
-  const attrOf = fans.attrOf
-  const routedById = new Map(routed.map((r) => [r.id, r]))
+  const links = planLinks(pos, unitOf, relations)
+  const routes = links.map(l => connect(l, pos))
+  const spots = new Map(entities.map(e => [e.id,
+    arrangeFields(pos.get(e.id)!, unitOf.get(e.id)!, widths.get(e.id)!, routes)]))
   const diaById = indexErDiamonds(diamonds)
 
-  // ── 5) 绘制 ──
-  const groupLayer: Primitive[] = []
-  const fieldLinks: Primitive[] = []
-  const fieldLayer: Primitive[] = []
-  const links: Primitive[] = []
-  const diamondsLayer: Primitive[] = []
-  const cards: Primitive[] = []
-  const entityLayer: Primitive[] = []
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-  const acc = (x: number, y: number, w = 0, h = 0) => {
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x + w)
-    maxY = Math.max(maxY, y + h)
+  return (current: DNode[]) => {
+    const data = new Map(current.map(n => [n.id, n.data]))
+    const moved = new Map<string, ErPlaced>()
+    const attrOf = new Map<string, { f: ERField; x: number; y: number; rx: number }[]>()
+    for (const ent of entities) {
+      const id = ent.id, p = pos.get(id)!, d = data.get(id)!
+      const { x = 0, y = 0 } = d.attributeOffset ?? {}
+      moved.set(id, { ...p, x: p.x + x, cx: p.cx + x, y: p.y + y, cy: p.cy + y })
+      attrOf.set(id, spots.get(id)!.map((s, i) => {
+        const f = d.fields![i]
+        return { f, rx: s.hw, x: s.x + x + (f.attributeOffset?.x ?? 0), y: s.y + y + (f.attributeOffset?.y ?? 0) }
+      }))
+    }
+    const routed = links.map(l => connect(l, moved, data.get(diaById.get(l.rel.id)!.id)?.attributeOffset))
+    return draw(moved, attrOf, routed)
   }
 
-  // 分组虚线框：范围取"实体 + 字段环"的包围盒，虚线不会横切字段
-  const groupMembers = new Map<string, string[]>()
-  entities.forEach((ent) => {
-    const g = ent.data.group
-    if (!g) return
-    const list = groupMembers.get(g) || []
-    list.push(ent.id)
-    groupMembers.set(g, list)
-  })
-  groupMembers.forEach((ids, label) => {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-    for (const id of ids) {
-      const q = pos.get(id)
-      if (!q) continue
-      x0 = Math.min(x0, q.x)
-      x1 = Math.max(x1, q.x + q.w)
-      y0 = Math.min(y0, q.y)
-      y1 = Math.max(y1, q.y + q.h)
-      for (const spot of attrOf.get(id) ?? []) {
-        x0 = Math.min(x0, spot.x - spot.rx)
-        x1 = Math.max(x1, spot.x + spot.rx)
-        y0 = Math.min(y0, spot.y - RY)
-        y1 = Math.max(y1, spot.y + RY)
+  function draw(pos: Map<string, ErPlaced>, attrOf: Map<string, { f: ERField; x: number; y: number; rx: number }[]>,
+    routed: ReturnType<typeof connect>[]) {
+    const routedById = new Map(routed.map((r) => [r.id, r]))
+
+    const groupLayer: Primitive[] = []
+    const fieldLinks: Primitive[] = []
+    const fieldLayer: Primitive[] = []
+    const links: Primitive[] = []
+    const diamondsLayer: Primitive[] = []
+    const cards: Primitive[] = []
+    const entityLayer: Primitive[] = []
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    const acc = (x: number, y: number, w = 0, h = 0) => {
+      minX = Math.min(minX, x)
+      minY = Math.min(minY, y)
+      maxX = Math.max(maxX, x + w)
+      maxY = Math.max(maxY, y + h)
+    }
+
+    // 分组虚线框：范围取"实体 + 字段环"的包围盒，虚线不会横切字段
+    const groupMembers = new Map<string, string[]>()
+    entities.forEach((ent) => {
+      const g = ent.data.group
+      if (!g) return
+      const list = groupMembers.get(g) || []
+      list.push(ent.id)
+      groupMembers.set(g, list)
+    })
+    groupMembers.forEach((ids, label) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+      for (const id of ids) {
+        const q = pos.get(id)
+        if (!q) continue
+        x0 = Math.min(x0, q.x)
+        x1 = Math.max(x1, q.x + q.w)
+        y0 = Math.min(y0, q.y)
+        y1 = Math.max(y1, q.y + q.h)
+        for (const spot of attrOf.get(id) ?? []) {
+          x0 = Math.min(x0, spot.x - spot.rx)
+          x1 = Math.max(x1, spot.x + spot.rx)
+          y0 = Math.min(y0, spot.y - FIELD_RY)
+          y1 = Math.max(y1, spot.y + FIELD_RY)
+        }
+      }
+      if (x0 === Infinity) return
+      const pad = 24
+      const header = 26
+      const gx = x0 - pad
+      const gy = y0 - pad - header
+      const gw = Math.max(x1 - x0 + pad * 2, Math.round(textWidth(label, 12)) + 40)
+      const gh = y1 - y0 + pad * 2 + header
+      groupLayer.push(rectangle(gx, gy, gw, gh, { fill: 'none', dashed: true, weight: 1 }))
+      groupLayer.push(groupTitle(gx + 10, gy + 18, label))
+      acc(gx, gy, gw, gh)
+    })
+
+    for (const [id, spots] of attrOf) {
+      const p = pos.get(id)!
+      for (const [field, s] of spots.entries()) {
+        const drag = { id, field }
+        fieldLinks.push(path(fieldLine(p, s), 1.2))
+        fieldLayer.push(centeredShape('ellipse', s.x, s.y, s.rx, FIELD_RY, { drag, weight: 1.2, dashed: s.f.fk }))
+        fieldLayer.push(textBox(s.x, s.y + 4, labelOf(s.f), 12, { drag, underline: s.f.pk }))
+        acc(s.x - s.rx, s.y - FIELD_RY, s.rx * 2, FIELD_RY * 2)
       }
     }
-    if (x0 === Infinity) return
-    const pad = 24
-    const header = 26
-    const gx = x0 - pad
-    const gy = y0 - pad - header
-    const gw = Math.max(x1 - x0 + pad * 2, Math.round(textWidth(label, 12)) + 40)
-    const gh = y1 - y0 + pad * 2 + header
-    groupLayer.push(rectangle(gx, gy, gw, gh, { fill: 'none', dashed: true, weight: 1 }))
-    groupLayer.push(groupTitle(gx + 10, gy + 18, label))
-    acc(gx, gy, gw, gh)
-  })
 
-  // 字段在实体框边缘分配端口，正交连至椭圆边界。
-  entities.forEach((ent) => {
-    const spots = attrOf.get(ent.id)
-    if (!spots) return
-    const p = pos.get(ent.id)!
-    const owner = { x: p.x, y: p.y, w: p.w, h: p.h }
-    for (const points of routeFieldLinks(owner, spots, RY, routed)) fieldLinks.push(path(points, 1.2))
-    for (const s of spots) {
+    const cardPlacer = makeLabelPlacer(
+      [...pos.values(), ...[...attrOf.values()].flatMap(spots => spots.map(s => ({
+        x: s.x - s.rx, y: s.y - FIELD_RY, w: 2 * s.rx, h: 2 * FIELD_RY,
+      }))), ...routed.map(({ diamond: d }) => ({
+        x: d.x - d.hw, y: d.y - d.hh, w: d.hw * 2, h: d.hh * 2,
+      }))], 'middle',
+    )
 
-      fieldLayer.push(centeredShape('ellipse', Math.round(s.x), Math.round(s.y), s.rx, RY, { weight: 1.2, dashed: s.f.fk }))
-      fieldLayer.push(textBox(Math.round(s.x), Math.round(s.y + 4), labelOf(s.f), 12, { underline: s.f.pk }))
-      acc(s.x - s.rx, s.y - RY, s.rx * 2, RY * 2)
+    // 联系连线 + 两端基数
+    for (const rel of relations) {
+      const rd = routedById.get(rel.id)
+      if (!rd) continue
+      links.push(path(rd.points))
+      for (const pt of rd.points) acc(pt[0], pt[1])
+      if (rel.srcCard && rd.srcCardAt) {
+        const at = cardPlacer.place(rd.srcCardAt.x, rd.srcCardAt.y, sourceLabel(rel), 14)
+        cards.push(card(at.x, at.y, sourceLabel(rel)))
+      }
+      if (rel.tgtCard && rd.tgtCardAt) {
+        const at = cardPlacer.place(rd.tgtCardAt.x, rd.tgtCardAt.y, targetLabel(rel), 14)
+        cards.push(card(at.x, at.y, targetLabel(rel)))
+      }
     }
-  })
 
-  /**
-   * 基数标注放置器：寻线引擎只保证标注之间不重叠，不知道实体名文字与联系菱形的位置，
-   * 于是标注会压住实体名（实测「N」「1」压住「会议记录表」「员工主表（yuangong）」）。
-   * 这里把实体框、实体名、联系名一起登记为障碍，标注只在必要时做小幅平移。
-   */
-  const cardPlacer = makeLabelPlacer(
-    [...boxesOf(), ...fans.obstacles, ...routed.map(r => ({
-      x: r.diamond.x - diaHalf, y: r.diamond.y - diaR, w: diaHalf * 2, h: diaR * 2,
-    }))],
-    'middle',
-  )
-  entities.forEach((ent) => {
-    const q = pos.get(ent.id)!
-    cardPlacer.reserve(q.cx, q.cy + 5, String(ent.data.label || ''), ER_ENTITY_FONT)
-  })
-  for (const rel of relations) {
-    const rd = routedById.get(rel.id)
-    const dia = diaById.get(rel.id)
-    if (!rd || !dia) continue
-    cardPlacer.reserve(rd.diamond.x, rd.diamond.y, safeLabel(dia.data), 13)
-  }
-
-  // 联系连线 + 两端基数
-  for (const rel of relations) {
-    const rd = routedById.get(rel.id)
-    if (!rd) continue
-    links.push(path(rd.points))
-    for (const pt of rd.points) acc(pt[0], pt[1])
-    if (rel.srcCard && rd.srcCardAt) {
-      const at = cardPlacer.place(rd.srcCardAt.x, rd.srcCardAt.y, sourceLabel(rel), 14)
-      cards.push(card(at.x, at.y, sourceLabel(rel)))
+    // 菱形（联系）
+    for (const rel of relations) {
+      const rd = routedById.get(rel.id)
+      const dia = diaById.get(rel.id)
+      if (!rd || !dia) continue
+      const cx = rd.diamond.x
+      const cy = rd.diamond.y
+      const diaHalf = rd.diamond.hw
+      const drag = { id: dia.id }
+      diamondsLayer.push(centeredShape('diamond', cx, cy, diaHalf, LINK_RY, { drag, weight: 2, nodeId: dia.id }))
+      diamondsLayer.push(textBox(cx, cy, safeLabel(dia.data), 13, { drag, ownerId: dia.id, centered: true, bold: true }))
+      acc(cx - diaHalf, cy - LINK_RY, diaHalf * 2, LINK_RY * 2)
     }
-    if (rel.tgtCard && rd.tgtCardAt) {
-      const at = cardPlacer.place(rd.tgtCardAt.x, rd.tgtCardAt.y, targetLabel(rel), 14)
-      cards.push(card(at.x, at.y, targetLabel(rel)))
-    }
+
+    // 实体（最上层）
+    entities.forEach((ent) => {
+      const q = pos.get(ent.id)
+      if (!q) return
+      const drag = { id: ent.id }
+      entityLayer.push(rectangle(q.x, q.y, q.w, ENT_H, { drag, nodeId: ent.id }))
+      entityLayer.push(textBox(q.cx, q.cy + 5, safeLabel(ent.data), ER_ENTITY_FONT, { drag, ownerId: ent.id, bold: true }))
+      acc(q.x, q.y, q.w, ENT_H)
+    })
+
+    // 图层：分组框 → 字段连线 → 联系连线 → 字段椭圆/文字 → 菱形 → 基数 → 实体
+    const items = [...groupLayer, ...fieldLinks, ...links, ...fieldLayer, ...diamondsLayer, ...cards, ...entityLayer]
+    if (minX === Infinity) { minX = 0; minY = 0; maxX = 400; maxY = 300 }
+    const pad = 40
+    return scene(
+      items,
+      Math.round(minX - pad),
+      Math.round(minY - pad),
+      Math.round(Math.max(1, maxX - minX) + pad * 2),
+      Math.round(Math.max(1, maxY - minY) + pad * 2),
+    )
   }
-
-  // 菱形（联系）
-  for (const rel of relations) {
-    const rd = routedById.get(rel.id)
-    const dia = diaById.get(rel.id)
-    if (!rd || !dia) continue
-    const cx = rd.diamond.x
-    const cy = rd.diamond.y
-    diamondsLayer.push(centeredShape('diamond', cx, cy, diaHalf, diaR, { weight: 2, nodeId: dia.id }))
-    diamondsLayer.push(textBox(cx, cy, safeLabel(dia.data), 13, { ownerId: dia.id, centered: true, bold: true }))
-    acc(cx - diaHalf, cy - diaR, diaHalf * 2, diaR * 2)
-  }
-
-  // 实体（最上层）
-  entities.forEach((ent) => {
-    const q = pos.get(ent.id)
-    if (!q) return
-    entityLayer.push(rectangle(q.x, q.y, q.w, ENT_H, { nodeId: ent.id }))
-    entityLayer.push(textBox(q.cx, q.cy + 5, safeLabel(ent.data), ER_ENTITY_FONT, { ownerId: ent.id, bold: true }))
-    acc(q.x, q.y, q.w, ENT_H)
-  })
-
-  // 图层：分组框 → 字段连线 → 联系连线 → 字段椭圆/文字 → 菱形 → 基数 → 实体
-  const items = [...groupLayer, ...fieldLinks, ...links, ...fieldLayer, ...diamondsLayer, ...cards, ...entityLayer]
-  if (minX === Infinity) { minX = 0; minY = 0; maxX = 400; maxY = 300 }
-  const pad = 40
-  return scene(
-    items,
-    Math.round(minX - pad),
-    Math.round(minY - pad),
-    Math.round(Math.max(1, maxX - minX) + pad * 2),
-    Math.round(Math.max(1, maxY - minY) + pad * 2),
-  )
 }
 
 /** 表示法四：表格型（标题行 + 字段行，表与表之间直连） */
@@ -1321,7 +1103,7 @@ function layoutTable(nodes: DNode[], edges: Edge[]) {
       }
     })
   }
-  const frames = erGroupFrames(entities, pos, heightOf)
+  const frames = erGroupFrames(entities, pos)
 
   const bb = bounds([
     ...Array.from(pos.values()).map((p) => ({ x: p.x, y: p.y, w: p.w, h: p.h })),
@@ -1334,21 +1116,24 @@ function layoutTable(nodes: DNode[], edges: Edge[]) {
 /** Share relative rows and columns across automatic views. Each notation sizes
  * its own boxes and routes against their final dimensions. Never move a draft
  * with manual coordinates. Keep synchronous placement bounded on the UI thread. */
-function topologyGrid(nodes: DNode[], edges: Edge[], notation: ERNotation) {
+function topologyGrid(nodes: DNode[], edges: Edge[], notation: ERNotation, packed?: DiagramConfig) {
   const entities = nodes.filter(n => n.type === 'erEntity')
-  if (entities.length < 3 || entities.length > 120 || entities.some(({ data }) =>
+  if (entities.length < 3 || entities.length > 120) return nodes
+  if (!packed && entities.some(({ data }) =>
     data.group || data.x != null || data.y != null || data.row != null || data.col != null)) return nodes
   const diamonds = nodes.filter(n => n.type === 'erDiamond')
   const { relations } = collectERRelations(diamonds.map(n => ({ id: n.id, label: n.data.label })), edges)
   const widths = new Map(entities.map(n => [n.id, estimateEntityWidth(n.data.label, n.data.fontSize)]))
-  const cells = entities.length <= 16 && gridCandidates(widths, relations, 56, false).next().value
-  const points = new Map<string, { x: number; y: number }>()
+  const gridLimit = notation === 'attribute' && relations.length >= entities.length ? 28 : 16
+  const tree = !packed && notation === 'attribute' ? treeCells([...widths.keys()], relations) : undefined
+  const cells = !tree && !packed && entities.length <= gridLimit && gridCandidates(widths, relations, 56, false).next().value
+  const points = tree ?? new Map<string, { x: number; y: number }>()
   if (cells) {
     for (const [id, b] of cells.boxes) points.set(id, { x: b.x + b.w / 2, y: b.y + b.h / 2 })
-  } else {
+  } else if (!tree) {
     // Non-tree field views still need radial space when grid search fails.
-    if (notation === 'attribute' && relations.length !== entities.length - 1) return nodes
-    const compact = compactChenLayout({ nodes, edges })
+    if (!packed && notation === 'attribute' && relations.length !== entities.length - 1) return nodes
+    const compact = packed ?? compactChenLayout({ nodes, edges })
     if (!compact) return nodes
     for (const { id, data } of compact.nodes) {
       const w = widths.get(id)
@@ -1357,9 +1142,21 @@ function topologyGrid(nodes: DNode[], edges: Edge[], notation: ERNotation) {
   }
   const axis = (key: 'x' | 'y') => [...new Set([...points.values()].map(p => p[key]))].sort((a, b) => a - b)
   const cols = axis('x'), rows = axis('y')
+  // A wide parent can sit halfway between two children. Giving every such
+  // center a whole extra column doubles the whitespace in field/table views.
+  const column = new Map<number, number>()
+  let last = -1, right = -Infinity
+  for (const x of cols) {
+    const half = packed ? Math.min(...[...points].filter(([, p]) => p.x === x).map(([id]) => widths.get(id)! / 2)) : 0
+    if (x - half >= right) {
+      last++
+      right = x + half
+    } else right = Math.min(right, x + half)
+    column.set(x, last)
+  }
   return [...nodes].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map(n => {
     const p = points.get(n.id)
-    return p ? { ...n, data: { ...n.data, col: cols.indexOf(p.x), row: rows.indexOf(p.y) } } : n
+    return p ? { ...n, data: { ...n.data, x: undefined, y: undefined, col: column.get(p.x), row: rows.indexOf(p.y) } } : n
   })
 }
 
@@ -1371,18 +1168,17 @@ function topologyGrid(nodes: DNode[], edges: Edge[], notation: ERNotation) {
  * · table     表格型：每个实体是一张表（标题 + 字段行），表间直连
  */
 export function erScene({ nodes, edges }: DiagramConfig, notation: ERNotation) {
-  if (notation !== 'chen') nodes = topologyGrid(nodes, edges, notation)
+  if (notation === 'attribute') return prepareAttributeScene({ nodes, edges })(nodes)
+  // Share Chen's recognition of scattered groups and original presets. Its
+  // placement guard leaves user-pinned coordinates and manual routes alone.
+  const packed = notation === 'chen' || nodes.some(n => n.data.group) ? compactChenLayout({ nodes, edges }) : undefined
+  if (notation !== 'chen' && !(packed && notation === 'entity')) nodes = topologyGrid(nodes, edges, notation, packed)
   switch (notation) {
     case 'entity':
-      return layoutDirect(nodes, edges)
-    case 'attribute':
-      return layoutAttribute(nodes, edges)
+      return layoutDirect(packed?.nodes ?? nodes, edges, packed)
     case 'table':
       return layoutTable(nodes, edges)
-    default: {
-      // Direct SVG and document callers may not have gone through the browser/API layout stage.
-      const placed = compactChenLayout({ nodes, edges })
-      return placed ? layoutChen(placed.nodes, placed.edges) : layoutChen(nodes, edges)
-    }
+    default:
+      return packed ? layoutChen(packed.nodes, packed.edges) : layoutChen(nodes, edges)
   }
 }

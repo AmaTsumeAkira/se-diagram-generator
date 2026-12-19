@@ -9,7 +9,9 @@ type Candidate = {
   lines: Map<string, number[][]>
   occupied: Box[]
   score: number
+  crossings: number
 }
+export type GridChoice = Omit<Candidate, 'occupied' | 'score'>
 
 const cx = (a: Box) => a.x + a.w / 2
 const cy = (a: Box) => a.y + a.h / 2
@@ -89,7 +91,7 @@ function choices(a: Box, b: Box, busyA: boolean, busyB: boolean, occupied: Box[]
  * accepting the next vertex to exclude shared trunks and penalize crossings.
  */
 export function* gridCandidates(widths: Map<string, number>, relations: ERRelationInput[], diamondWidth: number,
-  allowMultigraph: boolean, neighborRadius: 1 | 2 = 1) {
+  allowMultigraph: boolean, neighborRadius: 1 | 2 = 1, preferStraight = false) {
   const adj = new Map([...widths.keys()].map(id => [id, [] as Link[]]))
   const loops = new Map<string, Link[]>()
   for (const rel of relations) {
@@ -103,14 +105,14 @@ export function* gridCandidates(widths: Map<string, number>, relations: ERRelati
     }
   }
   const degree = (id: string) => adj.get(id)!.length + (loops.get(id)?.length ?? 0) * 2
-  const ids = [...adj.keys()].sort((a, b) => degree(b) - degree(a) || compareId(a, b))
+  const ids = [...adj.keys()].sort((a, b) => degree(b) - degree(a) || (preferStraight ? compareId(b, a) : compareId(a, b)))
   // Each box exposes three ports on its top and bottom and one at either end.
   if (degree(ids[0]) > 8) return
   const stepX = Math.max(...widths.values()) + diamondWidth + 96
   const pending = ids.filter(id => degree(id))
   if (pending.length < 3) return
   const processed = new Set<string>()
-  let candidates: Candidate[] = [{ boxes: new Map(), lines: new Map(), occupied: [], score: 0 }]
+  let candidates: Candidate[] = [{ boxes: new Map(), lines: new Map(), occupied: [], score: 0, crossings: 0 }]
   while (pending.length) {
     const existing = (id: string) => adj.get(id)!.filter(l => processed.has(l.other))
     // Close cycles early, then prefer vertices that constrain the next placement.
@@ -134,32 +136,34 @@ export function* gridCandidates(widths: Map<string, number>, relations: ERRelati
         if (current.occupied.some(o => near(box, o))) continue
         const drawn = new Map<string, number[][]>()
         const occupied = [...current.occupied, box]
-        let score = current.score
+        let { score, crossings } = current
         for (const { other, rel } of routes) {
           const old = other === id ? box : current.boxes.get(other)!
           const [a, b] = rel.srcId === id ? [box, old] : [old, box]
           const options = choices(a, b, degree(rel.srcId) > 2, degree(rel.tgtId) > 2, occupied)
           if (!options.length) break
           const best = options.reduce((a, b) => a.score <= b.score ? a : b)
+          crossings += Math.floor(best.score / 10000)
           score += best.score + 10 * (Math.abs(x - cx(old)) / stepX + Math.abs(y - cy(old)) / stepY)
+          if (preferStraight && best.points.length > 2) score += 100
           occupied.push(...best.segments)
           drawn.set(rel.id, best.points)
         }
         if (drawn.size !== routes.length) continue
-        next.push({ boxes: new Map(current.boxes).set(id, box), lines: new Map([...current.lines, ...drawn]), occupied, score })
+        next.push({ boxes: new Map(current.boxes).set(id, box), lines: new Map([...current.lines, ...drawn]), occupied, score, crossings })
       }
     }
-    candidates = next.sort((a, b) => a.score - b.score).slice(0, beamWidth)
+    candidates = next.sort((a, b) => a.score - b.score).slice(0, preferStraight ? 24 : beamWidth)
     if (!candidates.length) return
     pending.splice(pending.indexOf(id), 1)
     processed.add(id)
   }
-  for (const { boxes, lines } of candidates) {
+  for (const { boxes, lines, crossings } of candidates) {
     let x = Math.max(...[...boxes.values()].map(b => b.x + b.w)) + stepX
     for (const id of ids.filter(id => !degree(id))) {
       boxes.set(id, { x, y: 0, w: widths.get(id)!, h: ER_ENT_H })
       x += stepX
     }
-    yield { boxes, lines }
+    yield { boxes, lines, crossings }
   }
 }

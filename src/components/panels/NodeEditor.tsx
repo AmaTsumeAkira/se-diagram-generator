@@ -34,6 +34,9 @@ interface Props {
   tree?: { roots: TreeNode[] }
   entity?: EntityState
   er?: ERState
+  attributeMode?: boolean
+  localModel?: boolean
+  onLocalModelChange?: (enabled: boolean) => void
   mergeMn?: boolean
   onMergeMnChange?: (enabled: boolean) => void
   sequence?: SequenceState
@@ -113,7 +116,7 @@ function FontSettings({
 
 // ====== Main ======
 
-export default function NodeEditor({ type, useCase, tree, entity, er, mergeMn, onMergeMnChange, sequence, classState, activity, deployment, flow, selectedFlowStep, onSelectFlowStep, onApply }: Props) {
+export default function NodeEditor({ type, useCase, tree, entity, er, attributeMode, localModel, onLocalModelChange, mergeMn, onMergeMnChange, sequence, classState, activity, deployment, flow, selectedFlowStep, onSelectFlowStep, onApply }: Props) {
   const { t } = useTranslation()
   const { sitePv, pagePv, siteUv } = useVercount()
   const title = type === 'flowchart' ? 'flowSteps.title' : type === 'er' ? 'toolbar.sqlEditor' : 'toolbar.nodeEditor'
@@ -128,7 +131,8 @@ export default function NodeEditor({ type, useCase, tree, entity, er, mergeMn, o
         {type === 'usecase' && useCase && <UseCaseEditor state={useCase} onApply={onApply} />}
         {type === 'structure' && tree && <TreeEditor roots={tree.roots} onApply={onApply} />}
         {type === 'entity' && entity && <EntityEditor state={entity} onApply={onApply} />}
-        {type === 'er' && <EREditor state={er} onApply={onApply} mergeMn={mergeMn} onMergeMnChange={onMergeMnChange} />}
+        {type === 'er' && <EREditor state={er} onApply={onApply} attributeMode={attributeMode} mergeMn={mergeMn} onMergeMnChange={onMergeMnChange}
+          localModel={localModel} onLocalModelChange={onLocalModelChange} />}
         {type === 'sequence' && <SequenceEditor state={sequence} onApply={onApply} />}
         {type === 'class' && <ClassEditor state={classState} onApply={onApply} />}
         {type === 'activity' && <ActivityEditor state={activity} onApply={onApply} />}

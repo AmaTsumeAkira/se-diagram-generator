@@ -1,10 +1,12 @@
 import ApplyBar from './ApplyBar'
 import SqlSuggestions from './SqlSuggestions'
 import type { InferredRelationship } from '../../utils/sqlInference'
+import type { RolePredictor } from '../../utils/sqlRoleModel'
+import { loadLocalRoles } from '../../utils/loadLocalRoles'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  AlertCircle, CheckCircle2, ChevronDown, Database, Diamond, FileCode2, FileDown,
+  AlertCircle, CheckCircle2, ChevronDown, Cpu, Database, Diamond, FileCode2, FileDown,
   FileInput, FolderOpen, Focus, GitMerge, Info, LoaderCircle, Network, Plus, ShieldCheck,
   Sparkles, Table2, Trash2, WandSparkles,
 } from 'lucide-react'
@@ -14,17 +16,21 @@ import { erSystemJson } from '../../data/mockData'
 import { getApiKey, isAiSqlEnabled, saveAiSqlEnabled } from '../../utils/aiSettings'
 import { suggestCenter } from '../../utils/erLayout'
 import { fieldsToText } from '../../utils/erFields'
-import { configToERState, erToJson, layoutErState, type ERState } from '../../utils/erEditor'
+import { configToERState, erToJson, layoutErState, syncAttributeMoves, type ERState } from '../../utils/erEditor'
+import { attributeStructure } from '../../utils/erAttributeMove'
 import { parseDiagram } from '../../utils/configSerialize'
 
 interface Props {
   state?: ERState
+  attributeMode?: boolean
   onApply: (json: string, options?: { keepEditorOpen: boolean }) => boolean
   mergeMn?: boolean
+  localModel?: boolean
+  onLocalModelChange?: (enabled: boolean) => void
   onMergeMnChange?: (enabled: boolean) => void
 }
 
-export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnChange }: Props) {
+export default function EREditor({ state: initial, onApply, attributeMode, mergeMn, onMergeMnChange, localModel, onLocalModelChange }: Props) {
   const { t, i18n } = useTranslation()
   const [showEntities, setShowEntities] = useState(true)
   const [showRelations, setShowRelations] = useState(true)
@@ -51,6 +57,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   const [centerId, setCenterId] = useState('auto')
   const [parsePreview, setParsePreview] = useState<{
     tables: number; relations: number; source: string; warnings: string[]
+    predictor?: RolePredictor; modelLabels: number; fallback: boolean
     suggestions: InferredRelationship[]; selected: Set<string>; snapshot?: string
   } | null>(null)
 
@@ -61,8 +68,13 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   const initialRef = useRef(initial)
   useEffect(() => {
     if (initialRef.current === initial) return
+    const previous = initialRef.current
     initialRef.current = initial
-    setState(initial || { entities: [], relationships: [] })
+    if (initial && previous && attributeStructure(previous) === attributeStructure(initial)) {
+      setState(draft => syncAttributeMoves(draft, initial))
+      setParsePreview(p => p?.snapshot && p.snapshot === erToJson(previous)
+        ? { ...p, snapshot: erToJson(initial) } : p)
+    } else setState(initial || { entities: [], relationships: [] })
   }, [initial])
 
   // 切换图表或撤销后，旧的异步 SQL 结果不能覆盖新配置。
@@ -71,7 +83,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
     const controller = new AbortController()
     parseController.current = controller
     return () => controller.abort()
-  }, [initial, sqlText, state, useAi])
+  }, [initial, sqlText, state, useAi, localModel])
 
   const changeSql = (text: string) => {
     sqlReader.current?.abort()
@@ -114,6 +126,8 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
     try {
       let warnings: string[] = []
       let suggestions: InferredRelationship[] = []
+      let predictor: RolePredictor | undefined
+      let modelLabels = 0
       let next: ERState
       if (useAi) {
         const { generateERFromAI } = await import('../../utils/aiService')
@@ -131,10 +145,21 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
           throw new Error(result.errors.join('\n') || t('editor.sqlParseError'))
         }
         warnings = result.warnings
-        if (!approved.length) suggestions = inferRelationships(result)
-        const model = approved.length ? applyInferredRelationships(result, approved) : result
-        const { nodes, edges } = sqlToERConfig(model, { mergeManyToMany: false })
+        // Confirm using the same model (including a fallback) as the reviewed snapshot.
+        if (localModel) predictor = approved.length ? parsePreview?.predictor : await loadLocalRoles(signal)
+        if (signal.aborted) return
+        if (!approved.length) suggestions = inferRelationships(result, predictor)
+        const model = approved.length ? applyInferredRelationships(result, approved, predictor) : result
+        const { nodes, edges } = sqlToERConfig(model, {
+          mergeManyToMany: false,
+          predictRole: predictor && ((name, comment) => {
+            const verb = predictor?.(name, comment)
+            if (verb) modelLabels++
+            return verb
+          }),
+        })
         next = configToERState(parseDiagram(JSON.stringify({ nodes, edges })))
+        if (approved.length) next = syncAttributeMoves(next, state)
       }
       if (signal.aborted) return
       if (!next.entities.length) throw new Error(t('editor.sqlParseError'))
@@ -145,6 +170,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
       if (!onApply(snapshot, { keepEditorOpen: !!suggestions.length || !!warnings.length })) return
       if (!fixedCenter) setCenterId('auto')
       setParsePreview({ tables: next.entities.length, relations: next.relationships.length,
+        predictor, modelLabels, fallback: !!localModel && !useAi && !predictor,
         source: useAi ? 'AI' : 'Local', warnings, suggestions, selected: new Set(), snapshot: suggestions.length ? snapshot : undefined })
     } catch (err) {
       if (!signal.aborted) setParseError(err instanceof Error ? err.message : t('editor.sqlParseError'))
@@ -165,7 +191,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
   const handleAutoArrange = () => {
     if (!state.entities.length) return
     const next = layoutErState(state, 'auto')
-    if (onApply(erToJson(next))) setCenterId('auto')
+    if (onApply(erToJson(next, attributeMode))) setCenterId('auto')
   }
 
   const readSqlFile = (file?: File) => {
@@ -304,7 +330,15 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
             <Database size={14} />{t('editor.loadEr')}
           </button>
         </div>
-        {useAi && <p className="er-message er-warning"><Info size={14} />{parseHint}</p>}
+        {useAi ? <p className="er-message er-warning"><Info size={14} />{parseHint}</p> :
+          onLocalModelChange && <button type="button" className="er-local-model" aria-pressed={localModel}
+            aria-label={t('editor.localModel')} title={t('editor.localModelHint')} disabled={isParsing}
+            onClick={() => { onLocalModelChange(!localModel); setParsePreview(null) }}>
+            <Cpu size={15} />
+            <span>{t('editor.localModel')}</span>
+            <small>{t(localModel ? 'editor.localModelOn' : 'editor.localModelOff')}</small>
+            <span aria-hidden="true" className="er-switch" />
+          </button>}
         <div className="er-sql-actions">
           <button
             onClick={() => handleParseSql()}
@@ -342,8 +376,12 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
           <div role="status" className="er-message er-success" title={parsePreview.source}>
             <CheckCircle2 size={15} />
             {t('editor.sqlPreview')} · {parsePreview.tables} {t('editor.sqlTables')} · {parsePreview.relations} {t('editor.sqlRelations')}
+            {parsePreview.modelLabels > 0 && ' · ' + t('editor.localLabels', { count: parsePreview.modelLabels })}
           </div>
         )}
+        {parsePreview?.fallback && <div role="status" className="er-message er-warning">
+          <Info size={14} />{t('editor.localModelFallback')}
+        </div>}
         {!!parsePreview?.warnings.length && (
           <div role="status" className="er-message er-warning"><AlertCircle size={15} />{parsePreview.warnings.join('\n')}</div>
         )}

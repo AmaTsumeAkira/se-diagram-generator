@@ -1,8 +1,10 @@
 import { textWidth } from './diagramGeometry'
+import type { AttributeTarget } from '../types/diagram'
 
 /** Coordinates are in document space, independent of the UI viewport and file format. */
 export type Point = { x: number; y: number }
 type TextStyle = {
+  drag?: AttributeTarget
   /** Editable formats can attach this caption directly to its shape. */
   ownerId?: string
   anchor?: 'start' | 'middle' | 'end'

@@ -115,17 +115,23 @@ function validId(value: unknown) {
   return (typeof value === 'string' && !!value.trim()) || Number.isFinite(value)
 }
 
+function validOffset(value: unknown) {
+  return value === undefined || (record(value) && [value.x, value.y].every(n =>
+    typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1_000_000))
+}
+
 function validDiagram(value: unknown, key: DiagramType) {
   if (!record(value) || !Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false
   const ids = new Set<string>()
   for (const node of value.nodes) {
     if (!record(node) || !validId(node.id) || ids.has(String(node.id))) return false
     if (typeof node.type !== 'string' || !nodeTypes[key].includes(node.type)) return false
+    if (!validOffset(node.attributeOffset)) return false
     if (['label', 'fontFamily', 'group', 'stereotype', 'technology'].some(k =>
       node[k] !== undefined && typeof node[k] !== 'string')) return false
     if (['x', 'y', 'fontSize', 'spacing', 'row', 'col', 'rx', 'ry'].some(k => node[k] !== undefined && !Number.isFinite(node[k]))) return false
     if (node.fields !== undefined && (!Array.isArray(node.fields) || node.fields.some(f =>
-      !record(f) || typeof f.name !== 'string' || (f.type !== undefined && typeof f.type !== 'string') ||
+      !record(f) || !validOffset(f.attributeOffset) || typeof f.name !== 'string' || (f.type !== undefined && typeof f.type !== 'string') ||
       (f.comment !== undefined && typeof f.comment !== 'string')))) return false
     for (const list of [node.attributes, node.methods]) {
       if (list !== undefined && (!Array.isArray(list) || list.some(item => typeof item !== 'string'))) return false

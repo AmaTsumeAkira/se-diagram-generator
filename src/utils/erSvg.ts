@@ -38,7 +38,22 @@ function draw(item: Primitive): string {
   return `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${style}${dashed ? ' stroke-dasharray="6,4"' : ''}/>`
 }
 
+/** Drag handles are only present on the live canvas. All file formats use the same scene. */
+export function erSceneSvg({ items, x, y, w, h }: ReturnType<typeof erScene>, interactive = false): string {
+  let body = ''
+  for (const [i, item] of items.entries()) {
+    const drag = interactive && item.kind !== 'path' && item.drag
+    const prev = items[i - 1], next = items[i + 1]
+    if (drag && (prev?.kind === 'path' || prev?.drag !== drag)) {
+      const field = drag.field === undefined ? '' : ` data-er-field="${drag.field}"`
+      body += `<g data-er-id="${esc(drag.id)}"${field}>`
+    }
+    body += draw(item)
+    if (drag && (next?.kind === 'path' || next?.drag !== drag)) body += '</g>'
+  }
+  return wrapSvg(body, x, y, w, h)
+}
+
 export function erSvg(nodes: DiagramConfig['nodes'], edges: DiagramConfig['edges'], opts: { notation?: ERNotation } = {}): string {
-  const { items, x, y, w, h } = erScene({ nodes, edges }, opts.notation || 'chen')
-  return wrapSvg(items.map(draw).join(''), x, y, w, h)
+  return erSceneSvg(erScene({ nodes, edges }, opts.notation || 'chen'))
 }

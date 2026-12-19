@@ -89,6 +89,15 @@
   background: #f1f5f9;
 }
 .er-editor .er-mode[aria-pressed="true"] { color: #4338ca; background: #eef2ff; }
+.er-editor button.er-local-model {
+  min-height: 34px;
+  justify-content: flex-start;
+  padding: 6px 9px;
+  font-weight: 600;
+  background: #f8fafc;
+}
+.er-editor .er-local-model[aria-pressed="true"] { color: #4338ca; background: #eef2ff; }
+.er-editor .er-local-model small { color: #475569; font-weight: 400; font-size: 11px; }
 .er-editor .er-examples { display: flex; align-items: stretch; }
 .er-editor .er-examples button {
   min-height: 32px;

@@ -21,9 +21,14 @@ export type DeploymentEdgeType = 'communication' | 'association'
 
 // ====== 节点数据接口 ======
 
+/** 字段环绕独立保存相对自动位置的位移，单位为图纸像素，与视口缩放无关。 */
+export type AttributeOffset = { x: number; y: number }
+export type AttributeTarget = { id: string; field?: number }
+
 /** ER 图：实体字段（"字段环绕"与"表格型"两种表示法使用；Chen 表示法不需要） */
 export interface ERField {
   name: string
+  attributeOffset?: AttributeOffset
   type?: string
   /** 主键 */
   pk?: boolean
@@ -60,6 +65,7 @@ export interface DiagramNodeData extends Record<string, unknown> {
   /** ER 图：绝对坐标（px）。实体为左上角，菱形为中心点；缺省则回退网格自动布局 */
   x?: number
   y?: number
+  attributeOffset?: AttributeOffset
   /** ER 图：实体字段列表 */
   fields?: ERField[]
   junctionRelation?: JunctionRelation

@@ -134,11 +134,12 @@ function App() {
     return 'chen'
   })
   const [mergeMn, setMergeMn] = useState(() => safeGetItem('diagram-er-merge-mn') !== 'false')
+  const [localModel, setLocalModel] = useState(() => safeGetItem('diagram-er-local-model') !== 'false')
   const chenConfig = useMemo(() => {
     const projected = mergeMn && erNotation === 'chen' ? chenProjection(erState) : erState
     return projected === erState ? configs.er : parseDiagram(erToJson(projected))
   }, [configs.er, erState, mergeMn, erNotation])
-  const elkEr = useErElkLayout(chenConfig, active === 'er' && erNotation === 'chen')
+  const elkEr = useErElkLayout(chenConfig, active === 'er' && erNotation === 'chen', localModel)
   const changeErNotation = (n: ERNotation) => {
     setErNotation(n)
     try {
@@ -312,7 +313,11 @@ function App() {
             {active === 'entity' && <NodeEditor key={`entity-${configVersion}`} type="entity" entity={entityState} onApply={handleApply} />}
             {/* ER 编辑器不再按 configVersion 重挂载：内部用 useEffect 同步 state，
                 sqlText / 合并M:N / AI布局 / 中心实体 这些输入不会在「应用修改」后被打回原状 */}
-            {active === 'er' && <NodeEditor type="er" er={erState} onApply={handleApply}
+            {active === 'er' && <NodeEditor type="er" er={erState} onApply={handleApply} attributeMode={erNotation === 'attribute'}
+              localModel={localModel} onLocalModelChange={enabled => {
+                setLocalModel(enabled)
+                safeSetItem('diagram-er-local-model', String(enabled))
+              }}
               mergeMn={mergeMn} onMergeMnChange={enabled => {
                 setMergeMn(enabled)
                 safeSetItem('diagram-er-merge-mn', String(enabled))
@@ -349,7 +354,9 @@ function App() {
                 {active === 'er' && configs.er.nodes.length > 0 && (
                   elkEr.pending && erNotation === 'chen' ? <div className="flex h-full items-center justify-center text-sm text-gray-500">{t('editor.erLayoutPending')}</div> : <>
                     {elkEr.error && <div role="alert" className="p-2 text-xs text-amber-700">{t('editor.erLayoutFallback')}</div>}
-                    <ERDiagram nodes={(erNotation === 'chen' ? elkEr.config : configs.er).nodes} edges={(erNotation === 'chen' ? elkEr.config : configs.er).edges} notation={erNotation} />
+                    <ERDiagram nodes={(erNotation === 'chen' ? elkEr.config : configs.er).nodes}
+                      edges={(erNotation === 'chen' ? elkEr.config : configs.er).edges} notation={erNotation}
+                      onNodesChange={nodes => pushConfigs({ ...configs, er: { ...configs.er, nodes } })} />
                   </>
                 )}
                 {active === 'er' && configs.er.nodes.length === 0 && (
