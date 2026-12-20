@@ -199,8 +199,8 @@ export default function StructureEditor({ roots: initialRoots, onApply }: { root
 }
 
 const typeColors: Record<number, string> = {
-  0: 'text-blue-700 bg-blue-50 border-blue-200',
-  1: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+  0: 'text-teal-700 bg-teal-50 border-teal-200',
+  1: 'text-amber-800 bg-amber-50 border-amber-200',
 }
 
 function TreeNodeRow({ node, parentId, path, depth, editingKey, onStartEdit, onAddChild, onDelete, onRename, onTab }: {

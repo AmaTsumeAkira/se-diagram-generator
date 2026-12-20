@@ -16,7 +16,7 @@ import { fieldsFromTable } from './erFields'
 
 import { createRelationNamer, resolveTableLabel, resolveSelfReferenceRoles } from './sqlNaming'
 import type { RolePredictor } from './sqlRoleModel'
-import type { JunctionRelation } from '../types/diagram'
+import type { JunctionRelation, SqlOrigin } from '../types/diagram'
 
 export interface SqlColumn {
   name: string
@@ -85,6 +85,7 @@ interface ParsedTable extends SqlTable {
 // ====== Relationship derivation ======
 
 export interface ERRelationship {
+  sqlOrigin?: SqlOrigin
   id: string
   label: string
   sourceTable: string
@@ -629,7 +630,8 @@ export function parseSql(sql: string): SqlParseResult {
 
 // ====== 由外键推导联系 ======
 
-export function deriveRelationships(tables: SqlTable[], namer = createRelationNamer(tables)): ERRelationship[] {
+export function deriveRelationships(tables: SqlTable[], namer = createRelationNamer(tables), trackOrigin = false): ERRelationship[] {
+  const physical = new Map(tables.map(t => [t.name, t.qualifiedName ?? t.name]))
   const relationships: ERRelationship[] = []
   const tableNames = new Set(tables.map((t) => t.name))
   const used = new Set<string>()
@@ -651,9 +653,12 @@ export function deriveRelationships(tables: SqlTable[], namer = createRelationNa
       let id = base, suffix = 2
       while (ids.has(id)) id = `${base}_${suffix++}`
       ids.add(id)
+      const label = fk.acceptedLabel ?? namer.foreignKey(fk.column, fk.refTable, fk.comment, table.name)
       relationships.push({
-        id,
-        label: fk.acceptedLabel ?? namer.foreignKey(fk.column, fk.refTable, fk.comment, table.name),
+        id, label,
+        ...(trackOrigin && { sqlOrigin: { table: physical.get(table.name)!, original: label,
+          parent: physical.get(fk.refTable), columns: fk.columns ?? [fk.column], referenced: fk.refColumns ?? [fk.refColumn],
+          accepted: fk.acceptedLabel !== undefined || undefined } }),
         sourceRole: roles?.[0],
         targetRole: roles?.[1],
         sourceTable: fk.refTable,
@@ -692,6 +697,7 @@ export function isPureJunction(table: SqlTable): boolean {
 }
 
 export interface DeriveOptions {
+  trackOrigin?: boolean
   /** 是否把纯连接表折叠成 M:N 联系（Chen 表示法）。默认 true */
   mergeManyToMany?: boolean
   predictRole?: RolePredictor
@@ -715,7 +721,7 @@ export function findCollapsibleJunctions(tables: SqlTable[]): SqlTable[] {
 /** 概念层 ER 模型：实体 + 联系（可选折叠纯连接表为 M:N） */
 export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}, namer = createRelationNamer(tables, opts.predictRole)): ErModel {
   if (opts.mergeManyToMany === false) {
-    return { entities: tables, relationships: deriveRelationships(tables, namer) }
+    return { entities: tables, relationships: deriveRelationships(tables, namer, opts.trackOrigin) }
   }
 
   const junctions = findCollapsibleJunctions(tables)
@@ -739,6 +745,7 @@ export function buildErModel(tables: SqlTable[], opts: DeriveOptions = {}, namer
 // ====== Convert parse result to ER diagram node/edge config ======
 
 export interface ERNodeConfig {
+  sqlOrigin?: SqlOrigin
   junction?: boolean
   junctionRelation?: JunctionRelation
   fields?: ReturnType<typeof fieldsFromTable>
@@ -785,6 +792,7 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
     const node: ERNodeConfig = {
       id: entityId.get(table.name)!, type: 'erEntity', label: table.label || table.name, fields: fieldsFromTable(table),
     }
+    if (opts.trackOrigin) node.sqlOrigin = { table: table.qualifiedName ?? table.name, original: node.label }
     if (junctions.has(table)) {
       const [a, b] = table.foreignKeys
       const rel = namer.junction(table, a.refTable, b.refTable)
@@ -799,7 +807,7 @@ export function sqlToERConfig(result: SqlParseResult, opts: DeriveOptions = {}):
   for (const rel of relationships) {
     // 用联系自身的 id 做菱形 id：同一对实体之间的多条联系（如收件人 / 发件人）不会撞名
     const diamondId = claimId(`dia_${rel.id}`)
-    nodes.push({ id: diamondId, type: 'erDiamond', label: rel.label })
+    nodes.push({ id: diamondId, type: 'erDiamond', label: rel.label, ...(rel.sqlOrigin && { sqlOrigin: rel.sqlOrigin }) })
 
     const source = entityId.get(rel.sourceTable) ?? `ent_${rel.sourceTable}`
     const target = entityId.get(rel.targetTable) ?? `ent_${rel.targetTable}`

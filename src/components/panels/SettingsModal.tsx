@@ -108,7 +108,7 @@ export default function SettingsModal({ onClose }: Props) {
           </label>
         </div>
 
-        <div className="border-t border-[#e2e6ef] pt-5">
+        <div className="border-t border-[var(--line)] pt-5">
           <label className="dm-label" htmlFor={`${formId}-url`}>{t('settings.apiUrl')}</label>
           <input id={`${formId}-url`} type="url" inputMode="url" className="dm-input mt-2" spellCheck={false}
             value={apiUrl} onChange={event => setApiUrl(event.target.value)}

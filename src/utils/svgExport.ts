@@ -1,7 +1,9 @@
 import { classLayout } from './classLayout'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
-import { groupLayout, type GroupType } from './groupLayout'
+import { boundary, center, isPlaced } from './canvasGeometry'
+import { orthogonalLinks } from './flowRouting'
+import { ACTOR_HEIGHT, groupBox, groupLayout, getUseCasePath, getUseCasePort, type GroupType } from './groupLayout'
 import { safeLabel, fontSize, fontFamily, textWidth, bounds, structureBox } from './diagramGeometry'
 import { esc, openMarkerDef, markerDef, wrapSvg } from './svgCommon'
 import { layoutTreeStructure, deploymentLayout } from './layout'
@@ -18,12 +20,19 @@ function groupedSvg(type: GroupType, nodes: DNode[], edges: Edge[]) {
   for (const edge of graph.edges) {
     const owner = byId.get(edge.source)!
     const child = byId.get(edge.target)!
-    const { x, y } = owner.position
-    const cy = child.position.y + child.data.ry!
+    const a = groupBox(owner), b = groupBox(child)
     if (type === 'usecase') {
-      svg += `<line x1="${x + 55}" y1="${y + 40}" x2="${child.position.x}" y2="${cy}" stroke="#000" stroke-width="1" marker-end="url(#arrow)"/>`
+      const points = getUseCasePath(a, b)
+      const [hand, left] = points
+      const arrow = 'stroke="#000" stroke-width="1" marker-end="url(#arrow)"'
+      svg += points.length === 2
+        ? `<line x1="${hand.x}" y1="${hand.y}" x2="${left.x}" y2="${left.y}" ${arrow}/>`
+        : `<polyline points="${points.map(p => p.x + ',' + p.y).join(' ')}" fill="none" ${arrow}/>`
     } else {
-      svg += `<line x1="${x + owner.data.nodeW! / 2}" y1="${y + 18}" x2="${child.position.x + child.data.rx!}" y2="${cy}" stroke="#000" stroke-width="1.2"/>`
+      const manual = isPlaced(owner.data.views?.main) || isPlaced(child.data.views?.main)
+      const s = manual ? boundary(a, center(b)) : center(a)
+      const t = manual ? boundary(b, center(a), true) : center(b)
+      svg += `<line x1="${s.x}" y1="${s.y}" x2="${t.x}" y2="${t.y}" stroke="#000" stroke-width="1.2"/>`
     }
   }
   for (const node of graph.nodes) {
@@ -32,7 +41,8 @@ function groupedSvg(type: GroupType, nodes: DNode[], edges: Edge[]) {
     const label = esc(safeLabel(node.data))
     if (node.type === 'actor') {
       const ax = x, ay = y
-      svg += `<g stroke="#000" stroke-width="1.5" fill="none"><circle cx="${ax + 27}" cy="${ay + 12}" r="10"/><line x1="${ax + 27}" y1="${ay + 22}" x2="${ax + 27}" y2="${ay + 68}"/><line x1="${ax + 55}" y1="${ay + 40}" x2="${ax}" y2="${ay + 40}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 10}" y2="${ay + 102}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 44}" y2="${ay + 102}"/></g>`
+      const hand = getUseCasePort(groupBox(node), 'actor')
+      svg += `<g stroke="#000" stroke-width="1.5" fill="none"><circle cx="${ax + 27}" cy="${ay + 12}" r="10"/><line x1="${ax + 27}" y1="${ay + 22}" x2="${ax + 27}" y2="${ay + 68}"/><line x1="${hand.x}" y1="${hand.y}" x2="${ax}" y2="${hand.y}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 10}" y2="${ay + ACTOR_HEIGHT}"/><line x1="${ax + 27}" y1="${ay + 68}" x2="${ax + 44}" y2="${ay + ACTOR_HEIGHT}"/></g>`
       svg += `<text x="${ax + 27}" y="${ay + 142}" font-family="${ff}" font-size="${fs}" text-anchor="middle" fill="#000">${label}</text>`
     } else if (node.type === 'rectangle') {
       const w = node.data.nodeW!, h = node.data.nodeH!
@@ -63,6 +73,8 @@ export { structureBox } from './diagramGeometry'
 export function structureSvg(nodes: DNode[], edges: Edge[]): string {
   const { nodes: ln } = layoutTreeStructure(nodes, edges)
   const nodeMap = new Map(ln.map((n) => [n.id, n]))
+  const shapes = ln.map(n => ({ ...n.position, ...structureBox(n), id:n.id }))
+  const routes = nodes.some(n => isPlaced(n.data.views?.main)) ? orthogonalLinks(shapes, edges) : undefined
   let svg = ''
 
   ln.forEach((n) => {
@@ -94,6 +106,11 @@ export function structureSvg(nodes: DNode[], edges: Edge[]): string {
   edges.forEach((e) => {
     const src = nodeMap.get(e.source); const tgt = nodeMap.get(e.target)
     if (!src || !tgt) return
+    const route = routes?.get(e.id)
+    if (route) {
+      svg += `<polyline points="${route.points.map(p => p.x + ',' + p.y).join(' ')}" stroke="#000" fill="none"/>`
+      return
+    }
     const sb = structureBox(src); const tb = structureBox(tgt)
     const sx = src.position.x + sb.w / 2
     const sy = src.position.y + sb.h
@@ -103,7 +120,7 @@ export function structureSvg(nodes: DNode[], edges: Edge[]): string {
     svg += `<path d="M ${sx} ${sy} L ${sx} ${sy + oy} L ${tx} ${sy + oy} L ${tx} ${ty}" fill="none" stroke="#000" stroke-width="1"/>`
   })
 
-  const bb = bounds(ln.map((n) => ({ x: n.position.x, y: n.position.y, ...structureBox(n) })))
+  const bb = bounds([...shapes,...[...routes?.values() ?? []].flatMap(r => r.points.map(p => ({ ...p,w:1,h:1 })))])
   return wrapSvg(svg, bb.x - 20, bb.y - 20, bb.w + 40, bb.h + 40)
 }
 
@@ -357,5 +374,5 @@ export function deploymentSvg(nodes: DNode[], edges: Edge[]): string {
     if (tech) parts.push(`<text x="${cx}" y="${nameY+18}" font-size="10" fill="#555">${esc(tech)}</text>`)
     parts.push('</g>')
   }
-  return wrapSvg(parts.join(''), 0, 0, layout.width, layout.height)
+  return wrapSvg(parts.join(''), layout.x, layout.y, layout.width, layout.height)
 }

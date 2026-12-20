@@ -5,6 +5,7 @@ import { ER_ENT_H, estimateEntityWidth } from './erLayout'
 
 // Partial manual layouts are supported by the SVG renderer, which fills empty slots.
 export function needsErLayout(nodes: { type?: string; data: Record<string, unknown> }[]) {
+  if (nodes.some(n => (n.data.views as { chen?: unknown } | undefined)?.chen)) return false
   const entities = nodes.filter(node => node.type === 'erEntity')
   return entities.length > 0 && !entities.some(({ data }) =>
     (Number.isFinite(data.x) && Number.isFinite(data.y)) ||
@@ -30,6 +31,7 @@ function hasSplitGroup({ nodes, edges }: DiagramConfig) {
 
 /** Preserve explicit routes and card positions, even on legacy diagrams. */
 export function canArrangeChen(config: DiagramConfig) {
+  if (config.nodes.some(n => n.data.views?.chen)) return false
   if (config.edges.some(e => e.data?.line || e.data?.sourceCardAt || e.data?.targetCardAt)) return false
   if (!needsErLayout(config.nodes)) return isPresetPlacement(config) || hasSplitGroup(config)
   return !config.nodes.some(n => n.type === 'erDiamond' && (n.data.x != null || n.data.y != null))

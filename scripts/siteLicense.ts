@@ -26,12 +26,12 @@ export function licensePage(dev: boolean) {
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,follow"><title>非商用许可 · 软件工程图生成器</title>
 <style>
-body{margin:0;color:#1f2940;font:16px/1.8 system-ui,sans-serif}
+body{margin:0;color:#162d2c;font:16px/1.8 system-ui,sans-serif}
 main{max-width:46rem;margin:auto;padding:clamp(20px,5vw,64px) 22px;overflow-wrap:anywhere}
-a{color:#4438bf;text-underline-offset:4px}h1,h2{line-height:1.4}
+a{color:#0f766e;text-underline-offset:4px}h1,h2{line-height:1.4}
 h1{font-size:clamp(22px,4vw,30px);margin:1em 0 .4em;text-wrap:balance}h2{font-size:20px;margin-top:2em}
-h1+div,h1+div+p{font-size:14px;color:#58647c}hr{border:0;border-top:1px solid #dde1ef;margin:2em 0 1em}
-aside{background:#f2f4ff;padding:12px 16px;border-left:3px solid #6257d6}
+h1+div,h1+div+p{font-size:14px;color:#526968}hr{border:0;border-top:1px solid #d6e2df;margin:2em 0 1em}
+aside{background:#eff9f6;padding:12px 16px;border-left:3px solid #0f766e}
 </style></head><body>${body}</body></html>\n`
 }
 

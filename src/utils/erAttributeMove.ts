@@ -7,11 +7,12 @@ export type AttributeMove = AttributeTarget & { delta: AttributeOffset }
 // Compare the structure independently of manual positions. A gesture must not
 // reset zoom, re-run layout search, or discard edits still in the form.
 export function attributeStructure(value: unknown) {
-  return JSON.stringify(value, (key, item) => key === 'attributeOffset' ? undefined : item)
+  return JSON.stringify(value, (key, item) => key === 'attributeOffset' || key === 'views' ? undefined : item)
 }
 
 export function hasAttributeMoves(nodes: Nodes) {
-  return nodes.some(({ data }) => data.attributeOffset || data.fields?.some(f => f.attributeOffset))
+  return nodes.some(({ data }) => !data.views?.attribute?.locked &&
+    (data.attributeOffset || data.views?.attribute?.x != null || data.fields?.some(f => f.attributeOffset)))
 }
 
 function shifted<T extends Movable>(item: T, delta?: AttributeOffset): T {
@@ -39,7 +40,16 @@ export function moveAttribute(nodes: Nodes, move: AttributeMove): Nodes {
 
 export function resetAttributeMoves(nodes: Nodes): Nodes {
   return nodes.map(node => {
-    const data = shifted(node.data)
+    let data = shifted(node.data)
+    if (data.views?.attribute?.x != null) {
+      const views = { ...data.views }
+      const attribute = { ...views.attribute }
+      delete attribute.x
+      delete attribute.y
+      if (Object.keys(attribute).length) views.attribute = attribute
+      else delete views.attribute
+      data = { ...data, views: Object.keys(views).length ? views : undefined }
+    }
     if (data.fields?.some(f => f.attributeOffset)) {
       return { ...node, data: { ...data, fields: data.fields.map(f => shifted(f)) } }
     }

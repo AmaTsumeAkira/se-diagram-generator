@@ -18,7 +18,7 @@ const packageRel = 'http://schemas.openxmlformats.org/package/2006/relationships
 const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
 
 // Only data in w:t comes from SQL. Keep it literal, including Word field-like text.
-function run(text: string) {
+export function run(text: string) {
   const value = text.replace(/[\p{Cc}\p{Cs}\uFFFE\uFFFF]/gu, c => /[\t\n\r]/.test(c) ? c : '�')
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replace(/\r\n?|\n/g, '</w:t><w:br/><w:t xml:space="preserve">')
@@ -60,31 +60,56 @@ function row(columns: WordColumn[], values?: string[]) {
   return `<w:tr><w:trPr><w:cantSplit/>${values ? '' : '<w:tblHeader/>'}</w:trPr>${cells.join('')}</w:tr>`
 }
 
-export async function threeLineDocx(columns: WordColumn[], tables: WordTable[], prefix: string) {
+export function wordTables(columns: WordColumn[], tables: WordTable[], prefix: string, start = 1) {
   const width = columns.reduce((sum, col) => sum + col.width, 0)
   const grid = columns.map(col => `<w:gridCol w:w="${col.width}"/>`).join('')
   const header = row(columns)
-  const body = tables.map(({ title, rows }, index) => {
-    const seq = `<w:fldSimple w:instr="SEQ Table">${run(String(index + 1))}</w:fldSimple>`
+  return tables.map(({ title, rows }, index) => {
+    const seq = `<w:fldSimple w:instr="SEQ Table">${run(String(start + index))}</w:fldSimple>`
     return `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${run(prefix + ' ')}${seq}${run('　' + title)}</w:p>
 <w:tbl><w:tblPr><w:tblW w:w="${width}" w:type="dxa"/><w:jc w:val="center"/>${borders}
 <w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="72" w:type="dxa"/><w:right w:w="72" w:type="dxa"/></w:tblCellMar></w:tblPr>
 <w:tblGrid>${grid}</w:tblGrid>${header}${rows.map(values => row(columns, values)).join('')}</w:tbl>`
   }).join('')
 
+}
+
+export async function threeLineDocx(columns: WordColumn[], tables: WordTable[], prefix: string) {
+  return packageWord(wordTables(columns,tables,prefix))
+}
+
+export type DocumentOptions = {
+  margin: number
+  font: '宋体'|'微软雅黑'|'仿宋'
+  images: string[]
+}
+
+const headings = [1,2,3].map((level,i)=>`<w:style w:type="paragraph" w:styleId="Heading${level}">
+<w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="140"/><w:outlineLvl w:val="${i}"/></w:pPr>
+<w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="${[36,30,26][i]}"/></w:rPr></w:style>`).join('')
+
+export async function packageWord(body: string, options?:DocumentOptions) {
   const zip = new JSZip()
+  const images = options?.images ?? []
+  const margin = options?.margin ?? 1440
+  const imageLinks = images.map((data,i)=>{
+    zip.file('word/media/figure'+(i+1)+'.png',data,{base64:true,compression:'STORE'})
+    return `<Relationship Id="rPic${i+1}" Type="${rel}/image" Target="media/figure${i+1}.png"/>`
+  }).join('')
+  const font=options && ['宋体','微软雅黑','仿宋'].includes(options.font)?options.font:'宋体'
   zip.file('[Content_Types].xml', `${xml}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="xml" ContentType="application/xml"/>${images.length?'<Default Extension="png" ContentType="image/png"/>':''}
 <Override PartName="/word/document.xml" ContentType="${mime}.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="${mime}.styles+xml"/></Types>`)
   zip.file('_rels/.rels', `${xml}<Relationships xmlns="${packageRel}">
 <Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`)
   zip.file('word/_rels/document.xml.rels', `${xml}<Relationships xmlns="${packageRel}">
-<Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/></Relationships>`)
-  zip.file('word/styles.xml', styles)
-  zip.file('word/document.xml', `${xml}<w:document xmlns:w="${word}"><w:body>${body}
-<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
+<Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/>${imageLinks}</Relationships>`)
+  zip.file('word/styles.xml', options?styles.replace('宋体',font).replace('</w:styles>',headings+'</w:styles>'):styles)
+  zip.file('word/document.xml', `${xml}<w:document xmlns:w="${word}" xmlns:r="${rel}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body}
+<w:sectPr><w:pgSz w:w="${options?11906:12240}" w:h="${options?16838:15840}"/><w:pgMar w:top="${margin}" w:right="${margin}" w:bottom="${margin}" w:left="${margin}" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
 </w:body></w:document>`)
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }

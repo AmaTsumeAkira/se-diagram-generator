@@ -3,12 +3,14 @@ import { useErElkLayout } from './hooks/useErElkLayout'
 import { Undo2, Redo2, Download, Settings2, Keyboard, Grid2X2, Languages, RotateCcw, Check, Ellipsis, Upload, Eye, PanelLeftClose, BookOpen, Scale, FolderOpen, ChevronDown, LayoutTemplate, Archive } from 'lucide-react'
 import { lazy, Suspense, useState, useMemo, useRef, useEffect, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ReactFlowProvider } from '@xyflow/react'
-import { UseCaseDiagram, EntityAttributeDiagram } from './components/diagrams/GroupDiagram'
+import { learnChanges } from './utils/erPreferences'
+import { restoreViews } from './utils/canvasActions'
 import DocumentEditor from './components/DocumentEditor'
 import ExportDataModal from './components/panels/ExportDataModal'
 import SettingsModal from './components/panels/SettingsModal'
 import DiagramNav from './components/DiagramNav'
+import { ErViewContext } from './components/diagrams/erViewContext'
+import './studio.css'
 import EditorFooter from './components/EditorFooter'
 import { pagePath } from './seo/pages'
 import Guide from './seo/Guide'
@@ -30,14 +32,10 @@ import { parseDiagram, TAB_KEYS } from './utils/configSerialize'
 import { chenProjection, configToERState, erToJson } from './utils/erEditor'
 import i18n from './i18n'
 
+const DiagramReview = lazy(()=>import('./components/panels/DiagramReview'))
 const BundleModal = lazy(() => import('./components/panels/BundleModal'))
 const ProjectPanel = lazy(() => import('./components/panels/ProjectPanel'))
-const StructureDiagram = lazy(() => import('./components/diagrams/StructureDiagram'))
-const ERDiagram = lazy(() => import('./components/diagrams/ERDiagram'))
-const SequenceDiagram = lazy(() => import('./components/diagrams/SequenceDiagram'))
-const ClassDiagram = lazy(() => import('./components/diagrams/ClassDiagram'))
-const ActivityDiagram = lazy(() => import('./components/diagrams/ActivityDiagram'))
-const DeploymentDiagram = lazy(() => import('./components/diagrams/DeploymentDiagram'))
+const CanvasStudio = lazy(() => import('./components/diagrams/CanvasStudio'))
 const FlowchartDiagram = lazy(() => import('./components/diagrams/FlowchartDiagram'))
 const ExportModal = lazy(() => import('./components/panels/ExportModal'))
 
@@ -47,7 +45,7 @@ function watchWidth(change: () => void) {
   return () => narrow.removeEventListener('change', change)
 }
 
-const menuItem = 'flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-blue-500 [&>svg]:shrink-0 [&>svg]:text-gray-500'
+const menuItem = 'flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-teal-500 [&>svg]:shrink-0 [&>svg]:text-gray-500'
 
 function downloadJson(text: string, filename: string) {
   downloadFile(filename, new Blob([text], { type: 'application/json' }))
@@ -122,7 +120,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
   const handleApply = (json: string, options?: { keepEditorOpen: boolean }) => {
     try {
       if (draft && draft.base !== current.contentId && !confirmStale(en)) return false
-      workspace.applyPatch({ [active]: parseEditorDiagram(active, json) })
+      workspace.applyPatch({ [active]: restoreViews(active,current.config,parseEditorDiagram(active,json)) })
       if (!options?.keepEditorOpen) setMobileEditor(false)
       return true
     } catch {
@@ -134,6 +132,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
   const erState = useMemo(() => configToERState(configs.er), [configs.er])
   // ====== Modal state ======
   const [panel, setPanel] = useState<'projects' | 'templates' | null>(null)
+  const [review,setReview] = useState<'checks'|'paper'>()
   const [showSettings, setShowSettings] = useState(false)
   const erNotation = workspace.open.er.notation ?? 'chen'
   const [mergeMn, setMergeMn] = useState(() => safeGetItem('diagram-er-merge-mn') !== 'false')
@@ -273,6 +272,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
               aria-label={t(mobile ? 'toolbar.preview' : 'toolbar.closeEditor')}>
               {mobile ? <><Eye size={16} />{t('toolbar.preview')}</> : <PanelLeftClose size={17} />}
             </button>
+            <ErViewContext.Provider value={{ mode: erNotation, rendered: erNotation === 'chen' ? elkEr.config : configs.er }}>
             <DocumentEditor key={current.id + '-' + (active === 'er' || active === 'flowchart' ? workspace.epoch : current.contentId + '-' + workspace.epoch)}
               scope={workspace.scope} config={current.config} onApply={handleApply}
               flowTools={flowTools}
@@ -285,6 +285,7 @@ function Workbench({ repository, session }: { repository: Repository; session: R
                 setMergeMn(enabled)
                 safeSetItem('diagram-er-merge-mn', String(enabled))
               }} />
+            </ErViewContext.Provider>
             {draft && <div className="draft-state" role="status">
               <span>{draft.base !== current.contentId ? t('workspace.staleDraft') :
                 drafts.hasFailures ? t('workspace.unsaved') : t('workspace.pending')}</span>
@@ -293,63 +294,28 @@ function Workbench({ repository, session }: { repository: Repository; session: R
             <EditorFooter key={base + page} base={base} path={base + pagePath(page)} />
           </aside>
           <div className="workspace-canvas" data-grid={showGrid} inert={mobile && editorOpen}>
-            <CanvasToolbar flowchart={active === 'flowchart'} notation={active === 'er' ? erNotation : undefined} onNotation={changeErNotation}
+            <CanvasToolbar review={setReview} unavailable={!current.config.nodes.length || active==='er' && erNotation==='chen' && elkEr.pending} flowchart={active === 'flowchart'} notation={active === 'er' ? erNotation : undefined} onNotation={changeErNotation}
               showEditor={editorOpen} onOpenEditor={() => setEditor(true)} mobile={mobile}
               grid={showGrid} onGrid={() => setShowGrid(!showGrid)} focused={focused} onFocus={() => setFocused(!focused)} />
             <div className="canvas-content" key={current.id}>
-              <ReactFlowProvider key={active}>
-                {active === 'usecase' && configs.usecase.nodes.length > 0 && (
-                  <UseCaseDiagram config={configs.usecase} />
-                )}
-                {active === 'usecase' && configs.usecase.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addActor')}</div>
-                )}
-                {active === 'entity' && configs.entity.nodes.length > 0 && (
-                  <EntityAttributeDiagram config={configs.entity} />
-                )}
-                {active === 'entity' && configs.entity.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addEntityNode')}</div>
-                )}
-              </ReactFlowProvider>
               <Suspense fallback={<div className="canvas-loading" role="status" aria-label={t('toolbar.loading')} />}>
-                {active === 'structure' && (
-                  <StructureDiagram nodes={configs.structure.nodes} edges={configs.structure.edges} />
-                )}
-                {active === 'er' && configs.er.nodes.length > 0 && (
-                  elkEr.pending && erNotation === 'chen' ? <div className="flex h-full items-center justify-center text-sm text-gray-500">{t('editor.erLayoutPending')}</div> : <>
-                    {elkEr.error && <div role="alert" className="p-2 text-xs text-amber-700">{t(elkEr.partial ? 'editor.erLayoutPartial' : 'editor.erLayoutFallback')}</div>}
-                    <ERDiagram nodes={(erNotation === 'chen' ? elkEr.config : configs.er).nodes}
-                      edges={(erNotation === 'chen' ? elkEr.config : configs.er).edges} notation={erNotation}
-                      onNodesChange={nodes => workspace.commit(new Map([[current.id, { ...configs.er, nodes }]]), undefined, true)} />
-                  </>
-                )}
-                {active === 'er' && configs.er.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addErEntityHint')}</div>
-                )}
-                {active === 'sequence' && configs.sequence.nodes.length > 0 && (
-                  <SequenceDiagram nodes={configs.sequence.nodes} edges={configs.sequence.edges} />
-                )}
-                {active === 'sequence' && configs.sequence.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addParticipantHint')}</div>
-                )}
-                {active === 'class' && configs.class.nodes.length > 0 && (
-                  <ClassDiagram nodes={configs.class.nodes} edges={configs.class.edges} />
-                )}
-                {active === 'class' && configs.class.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addClassHint')}</div>
-                )}
-                {active === 'activity' && configs.activity.nodes.length > 0 && (
-                  <ActivityDiagram nodes={configs.activity.nodes} edges={configs.activity.edges} />
-                )}
-                {active === 'activity' && configs.activity.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addActivityHint')}</div>
-                )}
-                {active === 'deployment' && configs.deployment.nodes.length > 0 && (
-                  <DeploymentDiagram nodes={configs.deployment.nodes} edges={configs.deployment.edges} />
-                )}
-                {active === 'deployment' && configs.deployment.nodes.length === 0 && (
-                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.addDeploymentHint')}</div>
-                )}
+                {active !== 'flowchart' && (current.config.nodes.length === 0 ?
+                  <div className="flex items-center justify-center h-full text-gray-400">{t('editor.'+({
+                    usecase:'addActor',entity:'addEntityNode',structure:'addRoot',er:'addErEntityHint',
+                    sequence:'addParticipantHint',class:'addClassHint',activity:'addActivityHint',deployment:'addDeploymentHint',
+                  })[active])}</div> :
+                  active === 'er' && elkEr.pending && erNotation === 'chen' ?
+                    <div className="flex h-full items-center justify-center text-sm text-gray-500">{t('editor.erLayoutPending')}</div> : <>
+                    {active === 'er' && elkEr.error && erNotation === 'chen' && <div role="alert" className="studio-tip">{t(elkEr.partial ? 'editor.erLayoutPartial' : 'editor.erLayoutFallback')}</div>}
+                    <CanvasStudio key={active === 'er' ? erNotation : active} config={current.config}
+                      rendered={active === 'er' && erNotation === 'chen' ? elkEr.config : current.config}
+                      type={active} notation={erNotation} onChange={(next,geometry) => {
+                        if (draft && !geometry && !confirmLoss()) return false
+                        if (active==='er' && localModel) learnChanges(erState,configToERState(next),geometry)
+                        workspace.commit(new Map([[current.id,next]]),undefined,geometry)
+                        return true
+                      }} />
+                  </>)}
                 {active === 'flowchart' && (
                   <FlowchartDiagram config={configs.flowchart} tools={flowTools} onChange={next => {
                     workspace.commit(new Map([[current.id, next]]))
@@ -363,6 +329,9 @@ function Workbench({ repository, session }: { repository: Repository; session: R
       </div>
 
       {/* Modals */}
+      {review && <Suspense fallback={null}><DiagramReview panel={review} type={active} config={current.config} title={current.name}
+        rendered={active==='er'&&erNotation==='chen'?elkEr.config:current.config} notation={erNotation} close={()=>setReview(undefined)}
+        change={next=>{if (!draft || confirmLoss()) { workspace.commit(new Map([[current.id,next]]));setReview(undefined) }}}/></Suspense>}
       {panel && <Suspense fallback={null}>
         <ProjectPanel initialView={panel} workspace={workspace} onClose={() => setPanel(null)} onNavigate={navigate}
           onBundle={() => { setPanel(null); files.requestExport('zip') }} />

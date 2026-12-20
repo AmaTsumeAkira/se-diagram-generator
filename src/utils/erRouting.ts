@@ -549,6 +549,7 @@ export function diamondOnPath(points: number[][], preferred?: { x: number; y: nu
 }
 
 export interface RouteOptions {
+  rankRoutes?: import('./erRouteRank').RouteRanker
   /** Ordered fan paths still pass the same obstacle and port validation. */
   fanLines?: Map<string, number[][]>
   /**
@@ -588,7 +589,7 @@ export interface RouteOptions {
 
 export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], opts: RouteOptions = {}): ERRoutedRelation[] {
   const search = opts.avoidDiamonds || (opts.spreadAnchors && opts.separateOverlaps && !opts.skipCards)
-  if (!search || rels.length < 3 || rels.length > 30) return routeRelationsOnce(boxesIn, rels, opts)
+  if ((!search && !opts.rankRoutes) || rels.length < 3 || rels.length > 30) return routeRelationsOnce(boxesIn, rels, opts)
   const boxes = new Map(boxesIn.map((box) => [box.id, box]))
   const distance = (relation: ERRelationInput) => {
     const a = boxes.get(relation.srcId), b = boxes.get(relation.tgtId)
@@ -604,9 +605,19 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
     }
     orders.push([...shortFirst].sort((a, b) => aligned(b) - aligned(a)))
   }
-  let bestOrder = orders[0], bestScore = Infinity
-  for (const order of orders) {
+  const count = orders.length
+  const candidates:ERRoutedRelation[][]=[]
+  if (opts.rankRoutes) {
+    const degree = new Map<string,number>()
+    for (const r of rels) for (const id of [r.srcId,r.tgtId]) degree.set(id,(degree.get(id)??0)+1)
+    const weight=(r:ERRelationInput)=>degree.get(r.srcId)!+degree.get(r.tgtId)!
+    orders.push([...shortFirst].sort((a,b)=>weight(b)-weight(a)),[...shortFirst].sort((a,b)=>weight(a)-weight(b)))
+  }
+  let bestOrder = search ? orders[0] : rels, bestScore = Infinity
+  for (const [index,order] of orders.entries()) {
     const routes = routeRelationsOnce(boxesIn, order, { ...opts, skipCards: true })
+    if (opts.rankRoutes) candidates.push(routes)
+    if (!search || index>=count) continue
     let score = (rels.length - routes.length) * 1e8
     const segments: OrthoSeg[] = []
     for (const route of routes) {
@@ -623,6 +634,12 @@ export function routeRelations(boxesIn: ERBoxInput[], rels: ERRelationInput[], o
       segments.push(...current)
     }
     if (score < bestScore) { bestScore = score; bestOrder = order }
+  }
+  if (opts.rankRoutes) {
+    try {
+      const selected=opts.rankRoutes(candidates,orders.indexOf(bestOrder),boxesIn)
+      if (Number.isInteger(selected) && orders[selected]) bestOrder=orders[selected]
+    } catch { /* Keep the exact rule-based order on prediction failure. */ }
   }
   return routeRelationsOnce(boxesIn, bestOrder, opts)
 }

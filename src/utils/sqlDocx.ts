@@ -81,9 +81,10 @@ function wordColumns(tables: SqlTable[], language: keyof typeof labels): WordCol
   }))
 }
 
-export async function buildSqlDocx(sql: string, language: keyof typeof labels = 'zh') {
+export function sqlDictionary(sql:string,language:keyof typeof labels='zh') {
   const t = labels[language]
-  const { tables, errors, warnings } = parseSql(sql)
+  const input = parseSql(sql)
+  const { tables, errors, warnings } = input
   if (errors.length || !tables.length || tables.some(table => !table.columns.length))
     throw new SqlDocxInputError(language === 'zh' && errors.length ? errors.join('\n') : t.invalid)
   const columnCount = tables.reduce((count, table) => count + table.columns.length, 0)
@@ -94,6 +95,11 @@ export async function buildSqlDocx(sql: string, language: keyof typeof labels = 
     title: tableTitle(table, language),
     rows: tableRows(table, names, t),
   }))
-  const bytes = await threeLineDocx(wordColumns(tables, language), data, t.table)
-  return { bytes, filename: t.filename, warnings, tableCount: tables.length, columnCount }
+  return {input,columns:wordColumns(tables,language),data,prefix:t.table,filename:t.filename,warnings,tableCount:tables.length,columnCount}
+}
+
+export async function buildSqlDocx(sql: string, language: keyof typeof labels = 'zh') {
+  const {columns,data,prefix,filename,warnings,tableCount,columnCount}=sqlDictionary(sql,language)
+  const bytes = await threeLineDocx(columns,data,prefix)
+  return { bytes, filename, warnings, tableCount, columnCount }
 }

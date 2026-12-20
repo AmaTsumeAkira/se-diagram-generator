@@ -1,3 +1,5 @@
+import { ACTOR_BOX_HEIGHT, ACTOR_HAND_Y, ACTOR_HEIGHT, ACTOR_WIDTH } from './groupLayout'
+import { canvasScene } from './canvasScene'
 import { erScene } from './erScene'
 import type { ERNotation } from '../types/diagram'
 import JSZip from 'jszip'
@@ -182,6 +184,16 @@ function boxGeometry(b: NodeBox) {
   if (b.kind === 'ellipse') return ellipseGeometry()
   const path = (points: [number, number][], start = 1) => points.map(([x, y], i) =>
     row(i ? 'RelLineTo' : 'RelMoveTo', start + i, cell('X', x) + cell('Y', 1 - y))).join('')
+  if (b.kind === 'actor') {
+    const head = Array.from({ length: 33 }, (_, i): [number, number] => {
+      const angle = i * Math.PI / 16
+      return [(27 + 10 * Math.cos(angle)) / b.w, (12 + 10 * Math.sin(angle)) / b.h]
+    })
+    const cx = 27 / b.w, hip = 68 / b.h, hand = ACTOR_HAND_Y / b.h, foot = ACTOR_HEIGHT / b.h
+    return section('Geometry', cell('NoFill', 1) + cell('NoLine', 0) + path(head) +
+      path([[cx, 22 / b.h], [cx, hip]], 34) + path([[0, hand], [1, hand]], 36) +
+      path([[10 / b.w, foot], [cx, hip], [44 / b.w, foot]], 38))
+  }
   const closed = (rows: string) => section('Geometry', cell('NoFill', 0) + cell('NoLine', 0) + rows)
   if (b.kind === 'inputOutput') return closed(path([[.14, 0], [1, 0], [.86, 1], [0, 1], [.14, 0]]))
   if (b.kind === 'subprocess') return closed(path([[0,0],[1,0],[1,1],[0,1],[0,0]]) +
@@ -331,6 +343,13 @@ function boxStyle(box: NodeBox): string {
     return cell('LinePattern', 0) + cell('FillPattern', box.halo ? 1 : 0) + cell('FillForegnd', '#FFFFFF') +
       cell('LeftMargin', 0) + cell('RightMargin', 0) + cell('TopMargin', 0) + cell('BottomMargin', 0)
   }
+  if (box.kind === 'actor') {
+    const w = Math.max(box.w, textWidth(box.label, box.fontSize ?? 13) + 12) / PX_PER_INCH
+    return cell('FillPattern', 0) + cell('LineColor', '#000000') + cell('LineWeight', LINE_WEIGHT) +
+      cell('LinePattern', 1) + cell('TxtWidth', w) + cell('TxtLocPinX', w / 2) +
+      cell('TxtPinX', 27 / PX_PER_INCH) + cell('TxtPinY', 10 / PX_PER_INCH) +
+      cell('TxtHeight', 24 / PX_PER_INCH) + cell('TxtLocPinY', 12 / PX_PER_INCH)
+  }
   const fill = box.fill && /^#[a-f0-9]{6}$/i.test(box.fill) ? box.fill : '#FFFFFF'
   return cell('FillForegnd', fill) + cell('FillPattern', box.fill === 'none' ? 0 : 1) +
     cell('LineColor', '#000000') + cell('LineWeight', LINE_WEIGHT) + cell('LinePattern', box.dashed ? 2 : 1) +
@@ -381,7 +400,7 @@ function measureNode(n: DNode) {
   const tw = Math.max(0, ...textOf(n).split('\n').map(l => textWidth(l, 14)))
   switch (n.type) {
     case 'actor':
-      return { w: 60, h: 96 }
+      return { w: ACTOR_WIDTH, h: ACTOR_BOX_HEIGHT, kind: 'actor' as const }
     case 'usecase':
       return { w: Math.max(120, tw + 40), h: 60, kind: 'ellipse' as const }
     case 'erEntity':
@@ -631,6 +650,27 @@ export async function exportToVisio(
   if (nodes.length && nodes.every(n => ['start', 'end', 'action', 'decision', 'fork', 'join'].includes(n.type || ''))) {
     const { boxes, lines } = umlScene('activity', nodes, edges)
     return emitVisio(boxes, lines, diagramName, filename)
+  }
+  const useCase = nodes.some(n => n.type === 'actor' || n.type === 'usecase')
+  if (useCase || nodes.some(n => n.data.views?.main)) {
+    const type = useCase ? 'usecase' :
+      nodes.some(n=>n.type==='ellipse') || diagramName==='实体属性图'?'entity':
+      nodes.every(n=>n.type==='rectangle')?'structure':'deployment'
+    const scene=canvasScene(type,{nodes,edges})
+    const byId=new Map(nodes.map(n=>[n.id,n]))
+    const boxes:NodeBox[]=scene.boxes.map(({id,x,y,w,h})=>{
+      const n=byId.get(id)!
+      return {id,x,y,w,h,label:textOf(n), fontSize:13,kind:measureNode(n).kind}
+    })
+    const lines:EdgeLine[]=scene.lines.map(({id,points})=>({id,points,arrow:type==='usecase'?'filled':undefined}))
+    edges.forEach((e,i)=>{
+      const text=edgeLabel(e)
+      const path=lines.find(l=>l.id===e.id)?.points
+      if(!text||!path?.length) return
+      const p=path[Math.floor((path.length-1)/2)],q=path[Math.ceil((path.length-1)/2)]
+      boxes.push(caption('label'+i,text,(p.x+q.x)/2,(p.y+q.y)/2-12))
+    })
+    return emitVisio(boxes,lines,diagramName,filename)
   }
   const boxes = layoutNodes(nodes, edges)
   const lines: EdgeLine[] = []

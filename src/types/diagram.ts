@@ -39,6 +39,26 @@ export interface ERField {
 
 /** ER 图表示法：陈氏（实体+菱形联系）/ 实体直连 / 实体+字段环绕 / 表格型 */
 export type ERNotation = 'chen' | 'entity' | 'attribute' | 'table'
+export type ViewMode = ERNotation | 'main'
+export type PortSide = 'NORTH' | 'EAST' | 'SOUTH' | 'WEST'
+/** Absolute top-left in unscaled drawing coordinates. Each notation has its own geometry. */
+export interface ShapeView {
+  x?: number
+  y?: number
+  locked?: boolean
+  fieldStyle?: 'auto' | 'name' | 'type'
+  sourceSide?: PortSide
+  targetSide?: PortSide
+}
+export type ShapeViews = Partial<Record<ViewMode, ShapeView>>
+export interface SqlOrigin {
+  table: string
+  original: string
+  columns?: string[]
+  parent?: string
+  referenced?: string[]
+  accepted?: boolean
+}
 
 /** Inferred verb and orientation for the Chen projection only. */
 export interface JunctionRelation {
@@ -49,6 +69,8 @@ export interface JunctionRelation {
 
 export interface DiagramNodeData extends Record<string, unknown> {
   label: string
+  views?: ShapeViews
+  sqlOrigin?: SqlOrigin
   rx?: number
   ry?: number
   vertical?: boolean

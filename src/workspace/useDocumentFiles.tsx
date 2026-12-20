@@ -165,7 +165,7 @@ export function useDocumentFiles(workspace: Workspace, navigate: (t: DiagramType
           {review.replacements.map(({ target, config }) =>
             <li key={target.id} className="flex items-center justify-between gap-3 py-2 text-sm">
               <span>{target.name}{target.name !== t('app.' + target.type) ? ' · ' + t('app.' + target.type) : ''}</span>
-              <span className="shrink-0 font-medium text-indigo-600">{target.config.nodes.length} → {config.nodes.length}</span>
+              <span className="shrink-0 font-medium text-teal-700">{target.config.nodes.length} → {config.nodes.length}</span>
             </li>)}
         </ul>
         {review.sql && <p className="dm-caption">{en ? 'Parsed locally. Use the ER editor to review optional inferred relationships.' :

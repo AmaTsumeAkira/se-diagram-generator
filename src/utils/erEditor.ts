@@ -1,4 +1,4 @@
-import type { AttributeOffset, ERField, JunctionRelation } from '../types/diagram'
+import type { AttributeOffset, ERField, JunctionRelation, ShapeViews, SqlOrigin } from '../types/diagram'
 import { parseDiagram, type ConfigLike } from './configSerialize'
 import { parseEditorDiagram } from './editorInput'
 import { compactChenLayout } from './erCompactLayout'
@@ -6,10 +6,11 @@ import { parseFieldsText } from './erFields'
 import { layoutErEntities } from './erLayout'
 import { collectERRelations } from './erRouting'
 import { indexErDiamonds } from './erRelationNormalize'
-import { attributeStructure } from './erAttributeMove'
 
 export interface ERState {
   entities: {
+    views?: ShapeViews
+    sqlOrigin?: SqlOrigin
     id: string
     label: string
     row?: number
@@ -26,6 +27,8 @@ export interface ERState {
     fieldsText?: string
   }[]
   relationships: {
+    views?: ShapeViews
+    sqlOrigin?: SqlOrigin
     id: string
     label: string
     source: string
@@ -56,7 +59,7 @@ export function labelKey(rel: Relation) {
 export function configToERState(cfg: ConfigLike): ERState {
   const entities = cfg.nodes.filter(n => n.type === 'erEntity').map(({ id, data }) => ({
     id, label: data.label, row: data.row, col: data.col, group: data.group,
-    x: data.x, y: data.y, fields: data.fields, junction: data.junction === true || undefined,
+    x: data.x, y: data.y, views: data.views, sqlOrigin: data.sqlOrigin, fields: data.fields, junction: data.junction === true || undefined,
     junctionRelation: data.junctionRelation, attributeOffset: data.attributeOffset,
   }))
   const diamonds = cfg.nodes.filter(n => n.type === 'erDiamond')
@@ -74,6 +77,7 @@ export function configToERState(cfg: ConfigLike): ERState {
       sourceCard: rel.srcCard, targetCard: rel.tgtCard,
       diamondId: diamond?.id, diamondX: diamond?.data.x, diamondY: diamond?.data.y,
       attributeOffset: diamond?.data.attributeOffset,
+      views: diamond?.data.views, sqlOrigin: diamond?.data.sqlOrigin,
       line: manual.get(rel.id),
       sourceCardAt: placed?.sourceCardAt as { x: number; y: number } | undefined,
       targetCardAt: placed?.targetCardAt as { x: number; y: number } | undefined,
@@ -125,9 +129,9 @@ export function syncAttributeMoves(draft: ERState, saved: ERState): ERState {
     entities: draft.entities.map(e => {
       const table = tables.get(e.id)
       if (!table) return e
-      return { ...e, attributeOffset: table.attributeOffset, fields: withFieldMoves(e.fields, table.fields) }
+      return { ...e, views: table.views, attributeOffset: table.attributeOffset, fields: withFieldMoves(e.fields, table.fields) }
     }),
-    relationships: draft.relationships.map(r => ({ ...r, attributeOffset: links.get(r.id)?.attributeOffset })),
+    relationships: draft.relationships.map(r => ({ ...r, views: links.get(r.id)?.views, attributeOffset: links.get(r.id)?.attributeOffset })),
   }
 }
 
@@ -157,7 +161,7 @@ export function chenProjection(state: ERState): ERState {
     const valid = hint && typeof hint.label === 'string' &&
       ((hint.source === a.source && hint.target === b.source) || (hint.source === b.source && hint.target === a.source))
     links.push({
-      id: a.id, diamondId: a.diamondId, label: valid ? hint.label : entity.label,
+      id: a.id, diamondId: a.diamondId, views: a.views, label: valid ? hint.label : entity.label,
       source: valid ? hint.source : a.source, target: valid ? hint.target : b.source, sourceCard: 'M', targetCard: 'N',
     })
   }
@@ -186,7 +190,7 @@ export function erToJson(state: ERState, clearAttributeMoves = false): string {
     nodes.push({
       id: ent.id, type: 'erEntity', label: ent.label, row: ent.row, col: ent.col,
       group: ent.group?.trim() || undefined, x: ent.x, y: ent.y, fields,
-      attributeOffset: ent.attributeOffset,
+      attributeOffset: ent.attributeOffset, views: ent.views, sqlOrigin: ent.sqlOrigin,
       junction: ent.fieldsText === undefined ? ent.junction : undefined,
       junctionRelation: ent.fieldsText === undefined && ent.junction ? ent.junctionRelation : undefined,
     })
@@ -194,7 +198,7 @@ export function erToJson(state: ERState, clearAttributeMoves = false): string {
   state.relationships.forEach((rel) => {
     const diamondId = rel.diamondId ?? `dia_${rel.id}`
     nodes.push({ id: diamondId, type: 'erDiamond', label: rel.label, x: rel.diamondX, y: rel.diamondY,
-      attributeOffset: rel.attributeOffset })
+      attributeOffset: rel.attributeOffset, views: rel.views, sqlOrigin: rel.sqlOrigin })
     if (rel.line && rel.line.length >= 2) {
       // 显式几何：单条完整正交折线
       edges.push({
@@ -220,7 +224,7 @@ export function erToJson(state: ERState, clearAttributeMoves = false): string {
       })
     }
   })
-  return clearAttributeMoves ? attributeStructure({ nodes, edges }) : JSON.stringify({ nodes, edges }, null, 2)
+  return clearAttributeMoves ? JSON.stringify({ nodes, edges }, (key, value) => key === 'attributeOffset' ? undefined : value) : JSON.stringify({ nodes, edges }, null, 2)
 }
 
 /** Auto mode defers routing to the renderer. Only a manual center pins coordinates. */

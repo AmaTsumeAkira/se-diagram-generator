@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Grid2X2, Expand, Shrink, PanelLeftOpen, Shapes, SlidersHorizontal } from 'lucide-react'
+import { FileScan, ScanSearch, Grid2X2, Expand, Shrink, PanelLeftOpen, Shapes, SlidersHorizontal } from 'lucide-react'
 import type { ERNotation } from '../types/diagram'
 
 interface Props {
@@ -11,6 +11,8 @@ interface Props {
   onOpenEditor: () => void
   grid: boolean
   onGrid: () => void
+  review:(panel:'paper'|'checks')=>void
+  unavailable:boolean
   focused: boolean
   onFocus: () => void
 }
@@ -21,9 +23,10 @@ const notations = [
 ] as const
 
 export default function CanvasToolbar({
-  notation, flowchart, onNotation, mobile, showEditor, onOpenEditor, grid, onGrid, focused, onFocus,
+  notation, flowchart, onNotation, review, unavailable, mobile, showEditor, onOpenEditor, grid, onGrid, focused, onFocus,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const en=i18n.language.startsWith('en')
   const focusLabel = t(focused ? 'toolbar.exitFocus' : 'toolbar.focus')
   return <div className="canvas-tools">
     {!focused && !showEditor && (
@@ -41,6 +44,8 @@ export default function CanvasToolbar({
       ))}
     </div>}
     <div className="tool-group view-tools">
+      <button title={en?'Diagram checks':'图表检查'} aria-label={en?'Diagram checks':'图表检查'} onClick={()=>review('checks')} disabled={unavailable}><ScanSearch size={16}/></button>
+      <button title={en?'Page preview':'排版预览'} aria-label={en?'Page preview':'排版预览'} onClick={()=>review('paper')} disabled={unavailable}><FileScan size={16}/></button>
       <button title={t('toolbar.canvasGrid')} onClick={onGrid} aria-label={t('toolbar.canvasGrid')} aria-pressed={grid}>
         <Grid2X2 size={16} aria-hidden />
       </button>

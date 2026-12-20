@@ -3,7 +3,8 @@ import type { ConfigMap, DiagramType, ERNotation } from '../types/diagram'
 import { parseEditorDiagram } from '../utils/editorInput'
 import { attributeStructure } from '../utils/erAttributeMove'
 import { configToERState, erToJson, syncAttributeMoves, finalizeErDraft } from '../utils/erEditor'
-import { TAB_KEYS } from '../utils/configSerialize'
+import { restoreViews } from '../utils/canvasActions'
+import { TAB_KEYS, serializeDiagram } from '../utils/configSerialize'
 import { uid } from '../utils/uid'
 import { DraftStore } from './drafts'
 import {
@@ -93,8 +94,9 @@ export function useWorkspace(repository: Repository, active: DiagramType, labels
   /** Position edits and their undo are independent of unsubmitted ER fields. */
   function isPositionEdit(d: Drawing, changes: ContentPatch) {
     const value = changes.get(d.id)
-    return d.type === 'er' && value &&
-      attributeStructure(configToERState(d.config)) === attributeStructure(configToERState(value))
+    if (!value || d.type === 'flowchart') return false
+    const structure = d.type === 'er' ? configToERState : serializeDiagram
+    return attributeStructure(structure(d.config)) === attributeStructure(structure(value))
   }
   function commit(changes: ContentPatch, history?: Histories, preserveMoves = false) {
     if (!changes.size) return
@@ -102,15 +104,21 @@ export function useWorkspace(repository: Repository, active: DiagramType, labels
     for (const drawing of next.drawings) {
       if (!changes.has(drawing.id)) continue
       const entry = drafts.get(drawing.id)
-      if (entry && preserveMoves && drawing.type === 'er') {
+      if (entry && preserveMoves && drawing.type !== 'flowchart') {
         // Moving an applied diagram must never silently rebase another tab's older draft.
         if (entry.base !== library.drawings.find(d => d.id === drawing.id)?.contentId) continue
-        let form
-        try { form = configToERState(parseEditorDiagram('er', entry.json)) } catch {
+        let json: string
+        try {
+          const form = parseEditorDiagram(drawing.type, entry.json)
+          if (drawing.type === 'er') json = erToJson(syncAttributeMoves(configToERState(form), configToERState(drawing.config)))
+          else {
+            const poses = new Map(drawing.config.nodes.map(n=>[n.id,n.data.views]))
+            json = JSON.stringify(serializeDiagram({...form,nodes:form.nodes.map(n=>({...n,data:{...n.data,views:poses.get(n.id)}}))}))
+          }
+        } catch {
           // Keep invalid or incomplete draft text for correction. Do not rebase it.
           continue
         }
-        const json = erToJson(syncAttributeMoves(form, configToERState(drawing.config)))
         drafts.save(drawing.id, { ...entry, json, base: drawing.contentId })
       } else drafts.save(drawing.id)
     }
@@ -128,7 +136,7 @@ export function useWorkspace(repository: Repository, active: DiagramType, labels
       const draft = drafts.get(drawing.id)
       if (!draft) continue
       const json = drawing.type === 'er' ? finalizeErDraft(draft.json, drafts.input(drawing.id, 'er.center')) : draft.json
-      changes.set(drawing.id, parseEditorDiagram(drawing.type, json))
+      changes.set(drawing.id, restoreViews(drawing.type,drawing.config,parseEditorDiagram(drawing.type, json)))
     }
     commit(changes)
   }

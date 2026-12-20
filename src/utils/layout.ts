@@ -1,3 +1,6 @@
+import { applyPositions, isPlaced, union } from './canvasGeometry'
+import { structureBox } from './diagramGeometry'
+import { orthogonalLinks } from './flowRouting'
 import dagre from 'dagre'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
@@ -179,6 +182,10 @@ export function layoutTreeStructure(
     placeRow(children.get(id)!, cx - childrenWidths.get(id)! / 2, gap(id))
   }
   const layoutedNodes = nodes.map(n => nodeMap.get(n.id)!)
+  if (nodes.some(n => isPlaced(n.data.views?.main))) {
+    const positions = applyPositions({ nodes }, layoutedNodes.map(n => ({ id: n.id, ...n.position, ...structureBox(n) })))
+    positions.forEach(({x,y},i) => { layoutedNodes[i].position = { x,y } })
+  }
 
   // 自定义 StructureEdge：步进折线，同一父节点所有子边水平段精确对齐
   const styledEdges = edges.map((e) => ({
@@ -392,15 +399,23 @@ export function deploymentLayout(nodes: Node<DiagramNodeData>[], edges: Edge[]) 
     return [{ edge, key, label }]
   })
   if (nodes.length) dagre.layout(graph)
+  const placed = applyPositions({ nodes }, nodes.map(node => {
+    const { x, y, width, height } = graph.node(ids.get(node.id)!)
+    return { node, id: node.id, x: x - width / 2, y: y - height / 2, w: width, h: height }
+  }))
+  const manual = nodes.some(n => isPlaced(n.data.views?.main))
+  const routed = manual ? orthogonalLinks(placed, edges) : undefined
+  const b = manual ? union([...placed, ...links.flatMap(({edge,label}) => {
+    const r = routed!.get(edge.id)!
+    const w = widthOf(label,11)
+    return [...r.points.map(p => ({...p,w:0,h:0})), {x:r.x-w/2,y:r.y-10,w,h:20}]
+  })]) : null
   return {
-    nodes: nodes.map(node => {
-      const { x, y, width, height } = graph.node(ids.get(node.id)!)
-      return { node, x: x - width / 2, y: y - height / 2, w: width, h: height }
-    }),
+    nodes: placed, x: b ? b.x-36 : 0, y: b ? b.y-36 : 0,
     links: links.map(({ edge, key, label }) => {
-      const route = graph.edge(key)
+      const route = routed?.get(edge.id) ?? graph.edge(key)
       return { edge, label, points: route.points, x: Number(route.x), y: Number(route.y) }
     }),
-    width: graph.graph().width || 400, height: graph.graph().height || 300,
+    width: b ? b.w+72 : graph.graph().width || 400, height: b ? b.h+72 : graph.graph().height || 300,
   }
 }

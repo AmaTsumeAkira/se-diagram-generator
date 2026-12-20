@@ -103,8 +103,10 @@ export function measureErLayout(config: DiagramConfig): ErLayoutQuality {
       else crossings++
     }
   }
-  const area = boxes.length ? (Math.max(...boxes.map((b) => b.x + b.w)) - Math.min(...boxes.map((b) => b.x))) *
-    (Math.max(...boxes.map((b) => b.y + b.h)) - Math.min(...boxes.map((b) => b.y))) : 0
+  const width = boxes.length ? Math.max(...boxes.map(b=>b.x+b.w))-Math.min(...boxes.map(b=>b.x)) : 0
+  const height = boxes.length ? Math.max(...boxes.map(b=>b.y+b.h))-Math.min(...boxes.map(b=>b.y)) : 0
+  const area = width*height
+  const excess = Math.max(0,Math.max(width,1.35*height)-1.22*Math.sqrt(area*1.35))
   let indirectRelations = 0
   for (const edge of config.edges) {
     if (edge.source === edge.target) continue
@@ -115,5 +117,5 @@ export function measureErLayout(config: DiagramConfig): ErLayoutQuality {
   }
   const portCongestion = [...ports.values()].reduce((sum, count) => sum + Math.max(0, count - 1) ** 2, 0)
   return { violations, indirectRelations, portCongestion, shortSegments, crowdedLength, crossings, sharedLength, bends, length, area,
-    cost: indirectRelations * 2000 + portCongestion * 120 + crossings * 10000 + sharedLength * 16 + crowdedLength * 5 + shortSegments * 35 + bends * 20 + length * 0.35 + Math.sqrt(area) * 0.1 }
+    cost: indirectRelations * 2000 + portCongestion * 120 + crossings * 10000 + sharedLength * 16 + crowdedLength * 5 + shortSegments * 35 + bends * 20 + length * 0.35 + Math.sqrt(area) * 0.1 + excess * .13 }
 }

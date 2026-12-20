@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { MousePointer2, MoveUpRight, Shapes } from 'lucide-react'
+import { arrangeBoxes, type Arrangement } from '../../utils/canvasGeometry'
+import { StudioButton } from './StudioButton'
+import { arrangementTools } from './arrangementTools'
+import { MousePointer2, MoveUpRight, Shapes, Copy, ClipboardPaste, Trash2, PencilLine } from 'lucide-react'
 import {
   ReactFlow, ReactFlowProvider, ConnectionMode, ConnectionLineType, MarkerType, useReactFlow, useStore,
   type Connection, type Edge, type ResizeParams, type XYPosition,
@@ -19,6 +22,7 @@ import FlowOverlay, { type Target } from './flow/FlowOverlay'
 import FlowShapePicker from './flow/FlowShapePicker'
 import CanvasControls from './CanvasControls'
 import { sidePad, TOOLBAR_PAD, ZOOM_MAX, ZOOM_MIN } from './canvasViewport'
+import '@xyflow/react/dist/style.css'
 import './flow/flowCanvas.css'
 
 const nodeTypes = { symbol: FlowSymbolNode }
@@ -70,6 +74,8 @@ function Guides({ x, y }: Partial<XYPosition>) {
 
 function Board({ config, tools, onChange }: Props) {
   const { t } = useTranslation()
+  const en = useTranslation().i18n.language.startsWith('en')
+  const [menu,setMenu]=useState<XYPosition>()
   const root = useRef<HTMLDivElement>(null)
   const { screenToFlowPosition, getZoom, setCenter } = useReactFlow<BoardNode, BoardEdge>()
   const [selected, setSelected] = useState<string[]>([])
@@ -82,7 +88,7 @@ function Board({ config, tools, onChange }: Props) {
   const [guides, setGuides] = useState<Partial<XYPosition>>()
   const [dropId, setDropId] = useState<string>()
   const [joining, setJoining] = useState(false)
-  const clipboard = useRef<DiagramConfig>(undefined)
+  const [clipboard,setClipboard] = useState<DiagramConfig>()
   const canceled = useRef(false)
   const reconnecting = useRef(false)
   const pressedPane = useRef(false)
@@ -93,7 +99,31 @@ function Board({ config, tools, onChange }: Props) {
   const node = scene.placed.get(selected[0])
   const path = scene.paths.find(p => p.edge.id === edgeId)
 
+  useEffect(()=>{
+    const locate=(event:Event)=>{
+      const id=(event as CustomEvent<string>).detail
+      const box=base.placed.get(id)
+      const line=base.paths.find(p=>p.edge.id===id)
+      if (!box && !line) return
+      const [x,y]=box?[box.cx,box.cy]:line!.points[0]
+      setSelected(box?[id]:[])
+      setEdgeId(box?undefined:id)
+      setEditing(undefined)
+      void setCenter(x,y,{zoom:1.5})
+    }
+    window.addEventListener('diagram-locate',locate)
+    return ()=>window.removeEventListener('diagram-locate',locate)
+  },[base,setCenter])
+  function arrange(action:Arrangement) {
+    const boxes=selected.flatMap(id=>{ const b=base.placed.get(id);return b?[{...b,id}]:[] })
+    const positions=arrangeBoxes(boxes,action)
+    update({...pinned,nodes:pinned.nodes.map(n=>{
+      const p=positions.get(n.id), b=base.placed.get(n.id)
+      return !p||!b?n:{...n,data:{...n.data,x:p.x+b.w/2,y:p.y+b.h/2}}
+    })},selected)
+  }
   function select(ids: string[] = [], edge?: string) {
+    setMenu(undefined)
     setSelected(ids)
     setEdgeId(edge)
     setEditing(undefined)
@@ -236,8 +266,8 @@ function Board({ config, tools, onChange }: Props) {
     } else if (event.target instanceof Element && event.target.closest('button')) return
     else if ((event.key === 'Backspace' || event.key === 'Delete') && (node || path)) remove()
     else if (shortcut === 'a') select([...scene.placed.keys()])
-    else if (shortcut === 'c' && node) clipboard.current = copyFlow(pinned, selected)
-    else if (shortcut === 'v' && clipboard.current) paste(clipboard.current)
+    else if (shortcut === 'c' && node) setClipboard(copyFlow(pinned, selected))
+    else if (shortcut === 'v' && clipboard) paste(clipboard)
     else if (shortcut === 'd' && node) duplicate()
     else if (event.key === 'F2' || event.key === 'Enter') {
       const id = (event.target as Element).closest('.react-flow__node, .react-flow__edge')?.getAttribute('data-id')
@@ -267,10 +297,10 @@ function Board({ config, tools, onChange }: Props) {
       sourceHandle: closestPort(scene.placed.get(edge.source)!, points[0]),
       targetHandle: closestPort(scene.placed.get(edge.target)!, points.at(-1)!),
       selected: active, reconnectable: active, ariaLabel: route.caption?.text ?? t('flowSteps.link'),
-      markerEnd: { type: MarkerType.ArrowClosed, width: 13, height: 13, color: active ? '#4f46e5' : '#111827' } }
+      markerEnd: { type: MarkerType.ArrowClosed, width: 13, height: 13, color: active ? '#0f766e' : '#111827' } }
   })
   return <div ref={root} className="flow-board" data-connecting={joining || connect} tabIndex={-1} onKeyDownCapture={keyDown}
-    onPointerDownCapture={e => { pressedPane.current = (e.target as Element).classList.contains('react-flow__pane') }}>
+    onPointerDownCapture={e => { if (!(e.target as Element).closest('.studio-menu')) setMenu(undefined); pressedPane.current = (e.target as Element).classList.contains('react-flow__pane') }}>
     <ResizeContext.Provider value={resize}>
     <ReactFlow<BoardNode, BoardEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       minZoom={ZOOM_MIN} maxZoom={ZOOM_MAX} attributionPosition="bottom-left" zoomOnDoubleClick={false}
@@ -293,6 +323,9 @@ function Board({ config, tools, onChange }: Props) {
           return [...ids]
         })
       }}
+      onNodeContextMenu={(e,n)=>{e.preventDefault();if (!selected.includes(n.id)) select([n.id]);setMenu({x:e.clientX,y:e.clientY})}}
+      onEdgeContextMenu={(e,edge)=>{e.preventDefault();select([],edge.id);setMenu({x:e.clientX,y:e.clientY})}}
+      onPaneContextMenu={e=>{e.preventDefault();reset();setMenu({x:e.clientX,y:e.clientY})}}
       onNodeClick={(_, n) => {
         if (!connect) return
         if (source && source !== n.id) link({ source, target: n.id })
@@ -330,6 +363,20 @@ function Board({ config, tools, onChange }: Props) {
       <Zoom fit={fit}/>
     </ReactFlow>
     </ResizeContext.Provider>
+    {selected.length>1 && !preview && !menu && <div className="tool-group flow-arrange">
+      {arrangementTools(en,selected.length).map(({action,...tool})=><StudioButton key={tool.label} tool={{...tool,run:()=>arrange(action)}}/>)}
+    </div>}
+    {menu && <div className="studio-menu" style={{left:Math.min(menu.x,window.innerWidth-192),top:Math.max(8,Math.min(menu.y,window.innerHeight-310))}}>
+      <StudioButton text tool={{label:en?'Edit':'编辑',Icon:PencilLine,disabled:!node&&!path,
+        run:()=>{setMenu(undefined); beginEdit()}}}/>
+      <StudioButton text tool={{label:en?'Copy selection':'复制选中项',Icon:Copy,disabled:!node,
+        run:()=>{setMenu(undefined); setClipboard(copyFlow(pinned,selected))}}}/>
+      <StudioButton text tool={{label:en?'Paste':'粘贴',Icon:ClipboardPaste,disabled:!clipboard,
+        run:()=>{if(clipboard) paste(clipboard)}}}/>
+      <StudioButton text tool={{label:en?'Delete selection':'删除选中项',Icon:Trash2,disabled:!node&&!path,run:remove}}/>
+      {selected.length>1 && arrangementTools(en,selected.length).map(({action,...tool})=>
+        <StudioButton key={tool.label} text tool={{...tool,run:()=>arrange(action)}}/>)}
+    </div>}
     {guides && <Guides {...guides}/>}
     {pending && scene.placed.has(pending.source) && <FlowShapePicker at={pending.at} close={reset} onPick={(type, label) => {
       const step = flowNode(type, label)

@@ -20,7 +20,7 @@ export function gridFeatures({ boxes, lines, crossings }: GridChoice): number[] 
   const nodes = [...boxes.values()]
   const width = Math.max(...nodes.map(b => b.x + b.w)) - Math.min(...nodes.map(b => b.x))
   const height = Math.max(...nodes.map(b => b.y + b.h)) - Math.min(...nodes.map(b => b.y))
-  return [crossings, indirect, turns, length / 100, longest / 100, Math.sqrt(width * height) / 100]
+  return [crossings, indirect, turns, length / 100, longest / 100, Math.sqrt(width * height) / 100, Math.max(width,1.35*height) / 100]
 }
 
 /** Model predictions only buy a few extra placement attempts. Geometry has the final say. */
@@ -34,13 +34,13 @@ export function beatsBaseline(next: ErLayoutQuality, base: ErLayoutQuality) {
 
 export function gridRanker(weights: number[]): GridRefiner {
   return (baseline, first, remaining, place) => {
-    if (!Array.isArray(weights) || weights.length !== 6 || !Array.from(weights).every(Number.isFinite)) return
+    if (!Array.isArray(weights) || ![6,7].includes(weights.length) || !Array.from(weights).every(Number.isFinite)) return
     const base = measureErLayout(baseline)
     if (base.violations) return
     // A straight drawing can still span too many cells. Let it try one shorter
     // arrangement without spending the full search budget on an easy case.
     const budget = base.bends || base.crossings ? 4 : 1
-    const predict = (xs: number[]) => xs.reduce((s, x, i) => s + weights[i] * x, 0)
+    const predict = (xs: number[]) => xs.reduce((s, x, i) => s + (weights[i] ?? 0) * x, 0)
     const threshold = predict(gridFeatures(first))
     if (!Number.isFinite(threshold)) return
     const ranked = []

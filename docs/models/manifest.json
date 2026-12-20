@@ -1,29 +1,32 @@
 {
   "format": 1,
   "inputs": {
-    "scripts/train/archive.ts": "67eccf8dc85c72e76c3654dccd3a29d9aab04503b8f3fd4567ec7a6893d3a1cf",
+    "scripts/train/archive.ts": "d11df8980c9e44103c0cca09e528f993b564e7afb5d1bf7bc5ab698b854ebad9",
     "scripts/train/gridSamples.ts": "db39de0c0fbbd70298191274f247054d68415a1e145c1cd5d2e694a1634c3bff",
     "scripts/train/roleSamples.ts": "3547fc19834828505a4910a608ea9e8c34320299c98dd009502d2c43891357ff",
     "scripts/train/roleTraining.ts": "0659b98ca7cdea99be6f5c836240de622f7212e34e688d9cbce3e786269b4a34",
-    "scripts/train/trainGrid.ts": "aa5c1720aea5e816e11a9c1a9f6977254940f6e18ef4caa766a3407c52375f2a",
-    "scripts/train/trainModels.ts": "ba9331a09313580a9462a0360e7ae9093be5571a8d32616b7d6d68ae7118c7e1",
+    "scripts/train/routeSamples.ts": "14f050a9a851de58e493f65d2a1e4dd63d0f3805d82902f79b78d6537bbe5320",
+    "scripts/train/trainGrid.ts": "ad2cb48b4ea417e4954dde558989c203b6feae76431f9d8913e2479b0276a9f9",
+    "scripts/train/trainModels.ts": "bcec6ec6d1c5ca0248fb242a83df9fe41465b51bff643b5be18d89e44118c19c",
     "scripts/train/trainRoles.ts": "1c2bebba7cc066a49fcb7dcb2d26024a4f6dfbda8aa6744fb8ca92c91b8143e0",
+    "scripts/train/trainRoutes.ts": "2fc4714b1f3492105b385146b572c7d4c9b1b11005a30d6c7d4624b4ba858571",
     "src/data/erPresetPlacement.ts": "9fbc77c5267a67dffaf2a5ff49225feceb3ad17c2b938841f704daa1bc0be203",
-    "src/types/diagram.ts": "cfb1c890751ccfbf0ea12c0f01547cdca2360839c9ce2aa3181d7458a8227a69",
-    "src/utils/configSerialize.ts": "ece5635784a8f97f63d73b2e2b7b8c49e08dc661a529ab3b9c089ab2c1b2838e",
+    "src/types/diagram.ts": "b00b8a1fb0ca1f8c84f80dc9ef273ee6bd4d839befb0d8634c0c71f901d2106d",
+    "src/utils/configSerialize.ts": "85632e0db5faa95f236c408b9368a94c7cfa04f64c9de2a87c99dd44bafa92d9",
     "src/utils/diagramGeometry.ts": "c89d1c076fc8a70f933df3a3db34c27a3f37e6ec0b1f25d1063eb692a42d372f",
-    "src/utils/erCompactLayout.ts": "3b92c02f6f2847249fbefb1c6849442fa451dcd0799e4cd43e2911173415a18e",
+    "src/utils/erCompactLayout.ts": "b913897c0189698da2d1904e5f1342f03133c385b94c1c8cd2122f2d5942cd15",
     "src/utils/erFields.ts": "4c320a236c2324a1b30178c9fc5a054b29a58001652681bd4806054e7e091d11",
     "src/utils/erGridLayout.ts": "d33965ed3c1c6bc9a62a0db78ca4004498981ca5f140b61615cb2fc8939ffdc7",
-    "src/utils/erGridRank.ts": "6a00ddac24c34e38e867fec4da6fab3a3b49bdc73fe364b68f9cb02cc761cac1",
+    "src/utils/erGridRank.ts": "6a84273d491cef549fa120a4f7eb8a20143e74d292db32617c61ed05dc3b5d55",
     "src/utils/erLayout.ts": "52f6db808221ef3ba4b3bfc42f5864851ec207109a95b1e5cae1ca19314186af",
-    "src/utils/erLayoutQuality.ts": "70be5c009405b591bbd21e0af7f4bfcf38a34d539f6e92e07c5b7c6b8294dbf6",
-    "src/utils/erPlacement.ts": "3dd611818576db0d698ca8cf6db6b4e9ce311ede2a7ef1128fa8ebffdc82f16d",
+    "src/utils/erLayoutQuality.ts": "ecf7bbcbcedbf1760c83b2de846340363d32ef605c257459e1a66e32eaf71ec9",
+    "src/utils/erPlacement.ts": "6fc821995c89c5517f8bb8fca49ef1900cc8d39638a4b76a518a8c7baf41669b",
     "src/utils/erRelationNormalize.ts": "f0741642a868da535b3f3bad4eded67ffbc122ec2053225238632e637f7f77d9",
-    "src/utils/erRouting.ts": "1640f11ed4765e3da5fdd3906064e12bd67c369989fd85ad399dc42c2dad6c17",
+    "src/utils/erRouteRank.ts": "1d3f55555d0ef1da915205dc4152eb73de83b9a6c25d2d91c0d078b324257514",
+    "src/utils/erRouting.ts": "99e2df9b688d5e4fa3e8cd46bc907b4368239d7f83210ba76a4128b53425abd8",
     "src/utils/sqlLex.ts": "a953cb46d7c8665297aa332e5d6ac1deb5b0f38933cf9ff78a5abd8585084367",
     "src/utils/sqlNaming.ts": "a8bde46abd4f22efec97bfa33452cd1d759eb34752b3483c22b46ee9d56d317e",
-    "src/utils/sqlParser.ts": "ceb0f90e791c08c2a75878c2cb3a1f1647ca183da10d8693aaa8c7db48ae6b8e",
+    "src/utils/sqlParser.ts": "bbd8f399569125975ef1eedeac3cce5abeafdf1a13b6872ed319a82f7e78923a",
     "src/utils/sqlRelationRules.ts": "26948fb452f1fe20d4332de116465ca9a07fa856d3de976e829e28265b75dd68",
     "src/utils/sqlRoleModel.ts": "710f2e0ddf39bc3c19914eb3cdb1647d42723072a6ff70f825a35d6d8f8f9d48"
   },
@@ -44,17 +47,38 @@
     },
     {
       "file": "src/models/grid.json",
-      "sha256": "0826679f1bdf05219c38f5ca024753bdfabb6c2da20246b71c1a20d631d930fe",
-      "bytes": 58,
+      "sha256": "ad5fa18fe1717bd291281dcc16fe78c29a626aed5f1b35c32eb809f4ac6cc718",
+      "bytes": 68,
       "training": {
         "algorithm": "pairwise-logistic",
         "seedFactor": 7919,
         "epochs": 350,
-        "generated": 360,
-        "graphs": 340,
-        "pairs": 79558,
-        "features": 6,
-        "datasetSha256": "024387c381739afbb803853a47726bc72a364960ce7ea39948e93271405fa2ef"
+        "generated": 720,
+        "graphs": 686,
+        "pairs": 163427,
+        "features": 7,
+        "datasetSha256": "a7da7e258cdfc9784e581b0173d9bdd4ae286c7b068dadf8910b85e95d3560b5"
+      }
+    },
+    {
+      "file": "src/models/routes.json",
+      "sha256": "64a9b47ac7a5ad84dc8a9962b09d604d935b53281dd7223bc6d220b713e24cf4",
+      "bytes": 68,
+      "training": {
+        "algorithm": "nonnegative-pairwise-logistic",
+        "generated": 560,
+        "epochs": 160,
+        "seedFactor": 72893,
+        "graphs": 527,
+        "families": [
+          "branch",
+          "mesh",
+          "cycle",
+          "hub"
+        ],
+        "features": 9,
+        "pairs": 3578,
+        "datasetSha256": "45e169e0b5a5ff26c83058dda7589ff90038cbb73754d8328c22a504f5b501fb"
       }
     }
   ]

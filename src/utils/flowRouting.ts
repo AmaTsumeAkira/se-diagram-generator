@@ -1,5 +1,8 @@
 import { flowSides, type FlowPoint, type FlowSide } from './flowShapes'
-import type { FlowBox } from './flowSvg'
+import type { FlowBox as Shape } from './flowSvg'
+import type { CanvasBox } from './canvasGeometry'
+import type { DiagramConfig } from '../types/diagram'
+type FlowBox = Pick<Shape,'x'|'y'|'w'|'h'|'cx'|'cy'> & { symbol?: Shape['symbol']; node: { id: string } }
 
 const vectors: Record<FlowSide, FlowPoint> = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] }
 
@@ -96,6 +99,19 @@ export function routeFlow(boxes: FlowBox[], source: FlowBox, target: FlowBox,
   used.add(source.node.id + ':' + closestPort(source, best[0]))
   used.add(target.node.id + ':' + closestPort(target, best.at(-1)!))
   return best
+}
+
+export function orthogonalLinks(boxes: CanvasBox[], edges: DiagramConfig['edges']) {
+  const shapes = boxes.map(b => ({ ...b, node: { id: b.id }, cx: b.x + b.w / 2, cy: b.y + b.h / 2 }))
+  const byId = new Map(shapes.map(s => [s.id, s]))
+  const used = new Set<string>()
+  return new Map(edges.flatMap(edge => {
+    const a = byId.get(edge.source), b = byId.get(edge.target)
+    if (!a || !b) return []
+    const points = routeFlow(shapes, a, b, used)
+    const [x, y] = edgeMidpoint(points)
+    return [[edge.id, { points: points.map(([x,y]) => ({ x,y })), x,y }] as const]
+  }))
 }
 
 export function edgeMidpoint(points: FlowPoint[]): FlowPoint {

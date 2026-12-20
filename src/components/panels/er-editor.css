@@ -1,7 +1,7 @@
 .er-editor {
   --er-ink: #1e293b;
-  --er-divider: #e2e6ef;
-  --er-accent: #4f46e5;
+  --er-divider: var(--line);
+  --er-accent: var(--accent);
   container-type: inline-size;
   min-width: 0;
   color: #475569;
@@ -21,7 +21,7 @@
 }
 .er-editor button:enabled { cursor: pointer; }
 .er-editor button:focus-visible {
-  outline: 2px solid #818cf8;
+  outline: 2px solid #0d9488;
   outline-offset: 2px;
 }
 .er-editor button:disabled:not(.er-mode) { opacity: .45; }
@@ -35,7 +35,7 @@
   border: 1px solid var(--er-divider);
   border-radius: 12px;
 }
-.er-editor .er-card:focus-within { border-color: #c7d2fe; }
+.er-editor .er-card:focus-within { border-color: #a8ded3; }
 .er-editor .er-card-list:not([hidden]) { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .er-editor .er-row,
 .er-editor h3,
@@ -80,7 +80,7 @@
   color: var(--er-ink);
 }
 .er-editor .er-code:focus { background-color: white; }
-.er-editor .er-code::placeholder { color: #75849a; }
+.er-editor .er-code::placeholder { color: #697e7c; }
 .er-editor .er-mode {
   min-height: 26px;
   padding: 3px 7px;
@@ -88,7 +88,7 @@
   color: #475569;
   background: #f1f5f9;
 }
-.er-editor .er-mode[aria-pressed="true"] { color: #4338ca; background: #eef2ff; }
+.er-editor .er-mode[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
 .er-editor button.er-local-model {
   min-height: 34px;
   justify-content: flex-start;
@@ -96,7 +96,7 @@
   font-weight: 600;
   background: #f8fafc;
 }
-.er-editor .er-local-model[aria-pressed="true"] { color: #4338ca; background: #eef2ff; }
+.er-editor .er-local-model[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
 .er-editor .er-local-model small { color: #475569; font-weight: 400; font-size: 11px; }
 .er-editor .er-examples { display: flex; align-items: stretch; }
 .er-editor .er-examples button {
@@ -116,13 +116,13 @@
   background: var(--er-divider);
 }
 .er-editor .er-action { color: var(--er-accent); padding: 5px 6px; font-weight: 500; }
-.er-editor :is(.er-action, .er-examples button, .er-mode):enabled:hover { background: #eef2ff; color: #4338ca; }
+.er-editor :is(.er-action, .er-examples button, .er-mode):enabled:hover { background: var(--accent-soft); color: var(--accent-hover); }
 .er-editor .er-sql-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
 .er-editor .er-sql-actions button { min-height: 36px; padding: 5px; font-weight: 600; font-size: 13px; text-wrap: balance; }
 .er-editor .er-generate { background: var(--er-accent); }
-.er-editor .er-generate:enabled:hover { background: #4338ca; }
-.er-editor .er-word { color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; }
-.er-editor .er-word:enabled:hover { background: #dbeafe; border-color: #93c5fd; }
+.er-editor .er-generate:enabled:hover { background: var(--accent-hover); }
+.er-editor .er-word { color: var(--accent); background: var(--accent-soft); border: 1px solid #a8ded3; }
+.er-editor .er-word:enabled:hover { background: #cdebe4; border-color: #57b7aa; }
 .er-editor .er-message {
   display: flex;
   align-items: flex-start;
@@ -138,12 +138,12 @@
 .er-editor .er-error { background: #fff1f2; color: #be123c; }
 .er-editor .er-suggestions {
   min-width: 0;
-  border: 1px solid #c7d2fe;
+  border: 1px solid #a8ded3;
   border-radius: 10px;
   padding: 3px 9px 10px;
-  background: #f8faff;
+  background: #f4faf8;
 }
-.er-suggestions legend { padding: 0 4px; font-weight: 600; color: #4338ca; }
+.er-suggestions legend { padding: 0 4px; font-weight: 600; color: var(--accent-hover); }
 .er-suggestions .er-action { flex: none; }
 .er-suggestions-list { max-height: 260px; overflow-y: auto; margin: 4px 0 10px; }
 .er-suggestions-list label {
@@ -154,7 +154,7 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.er-suggestions-list label:hover { background: #eef2ff; }
+.er-suggestions-list label:hover { background: var(--accent-soft); }
 .er-editor .er-suggestions-list input[type=checkbox] {
   flex: none;
   width: 15px;
@@ -171,7 +171,7 @@
   color: #334155;
   margin-top: 3px;
   padding-top: 10px;
-  border-top: 1px solid #eff1f6;
+  border-top: 1px solid #f0f5f4;
   border-radius: 0;
   font-weight: 500;
 }
@@ -201,7 +201,7 @@
 .er-editor .er-section-heading span {
   font-size: 11px;
   color: #64748b;
-  background: #edf0f6;
+  background: #e9f0ef;
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
   border-radius: 6px;
@@ -226,14 +226,14 @@
 
 .er-editor .er-review {
   align-items: center;
-  background: #eef2ff;
-  color: #4338ca;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
   width: 100%;
 }
 .er-editor .er-review span, .er-editor .er-label-review button {
   margin-left: auto;
   font-weight: 600;
-  color: #4338ca;
+  color: var(--accent-hover);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

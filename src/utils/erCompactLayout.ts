@@ -40,12 +40,12 @@ function components(entities: Entity[], adj: Map<string, Link[]>) {
 }
 
 /** Snake long chains down adjacent columns, keeping every relationship straight. */
-function chain(nodes: Entity[], adj: Map<string, Link[]>, pitch: number) {
+function chain(nodes: Entity[], adj: Map<string, Link[]>, pitch: number, standalone: boolean) {
   const block: Block = new Map()
   const widest = Math.max(...nodes.map(width))
   const diamond = Math.max(...nodes.flatMap(n => adj.get(n.id)!.map(l => diamondHalfWidth(l.relation.label))))
-  const stride = widest + (diamond * 2 + 80) * pitch / 182
-  const cols = nodes.length <= 8 ? 1 : Math.max(2, Math.round(Math.sqrt(nodes.length * pitch * 1.25 / stride)))
+  const stride = widest + (diamond * 2 + 72) * pitch / 164
+  const cols = nodes.length === 3 && !standalone ? 1 : Math.max(2, Math.round(Math.sqrt(nodes.length * pitch * 1.25 / stride)))
   const rows = nodes.length === 2 ? 1 : Math.ceil(nodes.length / cols)
   let next: Entity | undefined = nodes.find(node => adj.get(node.id)!.length === 1)
   while (next) {
@@ -66,13 +66,13 @@ function ring(hub: Entity, links: Link[], pitch: number, scale: number) {
   const span = (node: Entity) => node.data.group
     ? erGroupBox([centered(node, 0, 0)], node.data.group).w : width(node)
   const side = (leaf: Entity, sign: number) => {
-    const x = (width(hub) + span(leaf)) / 2 + 136 * scale
+    const x = (width(hub) + span(leaf)) / 2 + 122 * scale
     block.set(leaf.id, centered(leaf, sign * x, 0))
   }
   const row = (leaves: Link[], sign: number) => {
     const count = leaves.length
     // For a pair, keep the inner edges close enough to project onto the hub even with unequal labels.
-    const gap = 34
+    const gap = 26
     const y = sign * (pitch + Math.max(0, count - 2) * 30 * scale)
     const step = Math.max(...leaves.map(l => span(l.other))) + gap
     leaves.forEach(({ other }, i) => {
@@ -187,24 +187,25 @@ function pack(blocks: Block[], entities: Entity[], singles: Entity[]) {
     }
   }
   const placed: Block = new Map()
-  const gap = 80
+  const gap = 48
   const place = (part: typeof parts[number], x: number, y: number) => {
     for (const [id, box] of part.block) placed.set(id, { ...box, x: x + box.x - part.x, y: y + box.y - part.y })
   }
   const totalArea = parts.reduce((sum, part) => sum + (part.w + gap) * (part.h + gap), 0)
-  const limit = Math.max(Math.sqrt(totalArea * 2), ...parts.map(p => p.w))
+  const widestPart = Math.max(...parts.map(p => p.w))
+  const limit = Math.max(Math.sqrt(totalArea * 2), widestPart)
   let y = 60
   for (let i = 0; i < parts.length;) {
     let end = i, rowW = 0, above = 0, below = 0
     while (end < parts.length) {
       const part = parts[end]
-      if (end > i && rowW + part.w > limit && !(i === 0 && end === 1 && blocks.length === 2)) break
+      if (end > i && rowW + part.w > limit && !(i === 0 && end === 1 && blocks.length === 2 && rowW + part.w < 2.15 * Math.max(parts[0].h,part.h))) break
       rowW += part.w + gap
       above = Math.max(above, part.axis)
       below = Math.max(below, part.h - part.axis)
       end++
     }
-    let x = 60
+    let x = 60 + Math.max(0, widestPart - rowW + gap) / 2
     for (; i < end; i++) {
       const part = parts[i]
       place(part, x, y + above - part.axis)
@@ -449,13 +450,13 @@ export function compactChenLayout(config: DiagramConfig, centerId?: string): Dia
     if (!tree) return
     if (centerId && part.some(n => n.id === centerId) &&
         (hub.id !== centerId || links.length !== part.length - 1)) return
-    if (links.length <= 2) return (pitch: number) => chain(part, adj, pitch)
+    if (links.length <= 2) return (pitch: number) => chain(part, adj, pitch, parts.length === 1)
     if (links.length === part.length - 1) return (pitch: number, scale: number) => ring(hub, links, pitch, scale)
     return (pitch: number, scale: number) => layeredTree(part, adj, pitch, scale)
   })
   if (trees.some(t => !t) || !parts.some(part => part.length >= 3)) return
-  for (const scale of [1, 1.2, 1.5, 2]) {
-    const pitch = 182 * scale
+  for (const scale of [1, 1.12, 1.35, 1.7, 2.15]) {
+    const pitch = 164 * scale
     // Keep narrow chains to the left of wider hubs regardless of table declaration order.
     const blocks = trees.map(layout => layout!(pitch, scale))
       .sort((a, b) => bounds([...a.values()]).w - bounds([...b.values()]).w)

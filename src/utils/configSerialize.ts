@@ -127,6 +127,17 @@ function validDiagram(value: unknown, key: DiagramType) {
     if (!record(node) || !validId(node.id) || ids.has(String(node.id))) return false
     if (typeof node.type !== 'string' || !nodeTypes[key].includes(node.type)) return false
     if (!validOffset(node.attributeOffset)) return false
+    if (node.views !== undefined && (!record(node.views) || Object.entries(node.views).some(([mode, v]) =>
+      !['main', 'chen', 'entity', 'attribute', 'table'].includes(mode) || !record(v) ||
+      ((v.x !== undefined || v.y !== undefined) && !validOffset(v)) ||
+      (v.fieldStyle !== undefined && !['auto','name','type'].includes(String(v.fieldStyle))) ||
+      (v.locked !== undefined && typeof v.locked !== 'boolean') ||
+      [v.sourceSide, v.targetSide].some(s => s !== undefined && !['NORTH', 'EAST', 'SOUTH', 'WEST'].includes(String(s)))))) return false
+    const origin = node.sqlOrigin
+    if (origin !== undefined && (!record(origin) || typeof origin.table !== 'string' || typeof origin.original !== 'string' ||
+        (origin.parent !== undefined && typeof origin.parent !== 'string') ||
+        (origin.accepted !== undefined && typeof origin.accepted !== 'boolean') ||
+        [origin.columns, origin.referenced].some(a => a !== undefined && (!Array.isArray(a) || a.some(x => typeof x !== 'string'))))) return false
     if (['label', 'fontFamily', 'group', 'stereotype', 'technology'].some(k =>
       node[k] !== undefined && typeof node[k] !== 'string')) return false
     if (['x', 'y', 'fontSize', 'spacing', 'row', 'col', 'rx', 'ry'].some(k => node[k] !== undefined && !Number.isFinite(node[k]))) return false
@@ -233,6 +244,10 @@ export function normalizeUseCaseConfig(cfg: ConfigLike): ConfigLike {
       seenTargets.add(src.id)
 
       let id = src.id
+      if (usedIds.has(id) && (e.data?.shared === true || edges.some(l => l.target === id && l.data?.shared === true))) {
+        outEdges.push(e)
+        return
+      }
       if (usedIds.has(id)) {
         let k = 1
         let candidate = `${src.id}__${actor.id}`

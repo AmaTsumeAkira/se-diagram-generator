@@ -11,7 +11,7 @@ import type { RolePredictor } from './sqlRoleModel'
 export function sqlWithReview(input: SqlParseResult, predictRole?: RolePredictor) {
   let used = false
   const { nodes, edges, relationships } = sqlToERConfig(input, {
-    mergeManyToMany: false,
+    mergeManyToMany: false, trackOrigin: true,
     predictRole: predictRole && ((name, note) => {
       const label = predictRole(name, note)
       if (label) used = true

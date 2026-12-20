@@ -19,8 +19,8 @@ export function trainingInputs() {
     }
   }
   visit('scripts/train/trainModels.ts')
-  if (!sources.has('scripts/train/trainRoles.ts') || !sources.has('scripts/train/trainGrid.ts')) {
-    throw new Error('Both training recipes must be included in the manifest')
+  if (!sources.has('scripts/train/trainRoles.ts') || !sources.has('scripts/train/trainGrid.ts') || !sources.has('scripts/train/trainRoutes.ts')) {
+    throw new Error('All training recipes must be included in the manifest')
   }
   return Object.fromEntries([...sources].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
 }

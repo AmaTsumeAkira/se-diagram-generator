@@ -18,7 +18,7 @@ export default function PromoPopup() {
         <img src={wxQr} alt={t('promo.qrAlt')} className="mx-auto size-48 max-w-full rounded-lg border border-slate-100 object-contain" />
         <p className="my-4 text-sm text-slate-600">{t('promo.scanHint')}</p>
         <ul className="flex flex-wrap justify-center gap-1.5">
-          {services.map(s => <li key={s} className="rounded-md bg-indigo-50 px-2 py-1 text-xs text-indigo-700">{s}</li>)}
+          {services.map(s => <li key={s} className="rounded-md bg-teal-50 px-2 py-1 text-xs text-teal-700">{s}</li>)}
         </ul>
         <p className="mt-4 text-xs text-slate-500">{t('promo.note')}</p>
       </div>

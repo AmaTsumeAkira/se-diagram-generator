@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import CanvasControls from './CanvasControls'
 import { sidePad, TOOLBAR_PAD, ZOOM_MAX, ZOOM_MIN } from './canvasViewport'
 import type { AttributeMove } from '../../utils/erAttributeMove'
+import type { Point, Rect } from '../../utils/canvasGeometry'
 import type { AttributeTarget } from '../../types/diagram'
 
 /** 取出自绘 SVG 的固有尺寸 */
@@ -16,10 +17,17 @@ const DBLCLICK_FACTOR = 1.2
 const WHEEL_K = 0.002
 
 interface View { x: number; y: number; zoom: number }
+export type Gesture = 'marquee'|'sourceSide'|'targetSide'|'connect'
+export type CanvasMove = AttributeMove & { gesture?: Gesture; start: Point; free: boolean }
+export type Pick = (id: string | undefined, additive: boolean, twice: boolean, menu?: Point) => void
+
 interface Props {
   svg: string
   viewKey?: string
-  onItemMove?: (move: AttributeMove | null, commit: boolean) => void
+  onItemMove?: (move: CanvasMove | null, commit: boolean) => void
+  onPick?: Pick
+  focus?: Rect
+  marquee?: boolean
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -35,7 +43,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  * 初始视图 = 自适应（`fitView` 语义：整张图放进视口，最多放大到 3×）；
  * 用户一旦拖动/缩放即切到自己的视图，点「适应画布」回到自适应，点百分比恢复 100%。
  */
-export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
+export default function SvgCanvas({ svg, viewKey = svg, onItemMove, onPick, focus, marquee }: Props) {
   const markup = useMemo(() => ({ __html: svg }), [svg])
   const { w: svgW, h: svgH, x, y } = useMemo(() => svgSize(svg), [svg])
 
@@ -76,6 +84,14 @@ export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
   }, [box.w, box.h, svgW, svgH])
 
   const view = userView ?? fitView()
+  const located = useRef<Rect | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!focus || focus === located.current || !box.w || !box.h) return
+    located.current = focus
+    const zoom = clamp(Math.min(box.w / (focus.w + 140), box.h / (focus.h + 180)), ZOOM_MIN, 2)
+    setUserView({x: box.w/2 - (focus.x + focus.w/2 - x)*zoom,
+      y: box.h/2 - (focus.y + focus.h/2 - y)*zoom, zoom})
+  }, [focus,box,x,y])
 
   /** 以视口内某点为锚点缩放到指定倍数 */
   const zoomTo = useCallback((px: number, py: number, nextZoom: number) => {
@@ -99,7 +115,7 @@ export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
     })
   }, [fitView])
 
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number; zoom: number; item?: AttributeTarget } | null>(null)
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number; zoom: number; item?: AttributeTarget & { gesture?: Gesture }; start: Point } | null>(null)
   const frame = useRef<number | undefined>(undefined)
   useEffect(() => () => cancelAnimationFrame(frame.current ?? 0), [])
   // 滚轮：需要 preventDefault（尤其 ctrl+滚轮 = 浏览器缩放 / 触控板捏合），
@@ -125,19 +141,19 @@ export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
   // 而指针被捕获后浏览器不再派发 click / dblclick（实测两种浏览器行为都不一致），
   // 所以按「两次 pointerdown 间隔 <350ms 且位移 <8px」自己判定，语义与 React Flow 的
   // zoomOnDoubleClick 一致。
-  const lastDown = useRef<{ t: number; x: number; y: number } | null>(null)
+  const lastDown = useRef<{ id?:string; t: number; x: number; y: number } | null>(null)
 
   const localPoint = (e: React.PointerEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
 
-  const moveAt = (e: React.PointerEvent): AttributeMove | null => {
+  const moveAt = (e: React.PointerEvent): CanvasMove | null => {
     const d = drag.current
     if (!d?.item) return null
     const dx = e.clientX - d.x, dy = e.clientY - d.y
     if (Math.hypot(dx, dy) < 3) return null
-    return { ...d.item, delta: { x: dx / d.zoom, y: dy / d.zoom } }
+    return { ...d.item, start: d.start, free: e.altKey, delta: { x: dx / d.zoom, y: dy / d.zoom } }
   }
 
   const cancelMove = () => {
@@ -151,17 +167,19 @@ export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
     const handle = onItemMove && (e.target as Element).closest<SVGElement>('[data-er-id]')
-    const item = handle && { id: handle.dataset.erId!,
-      field: handle.dataset.erField === undefined ? undefined : Number(handle.dataset.erField) }
+    const item = handle ? { id: handle.dataset.erId!, gesture: handle.dataset.gesture as Gesture | undefined,
+      field: handle.dataset.erField === undefined ? undefined : Number(handle.dataset.erField) } :
+      onPick && (e.shiftKey || marquee) ? { id: '', gesture: 'marquee' as const } : undefined
     const now = Date.now()
     const prev = lastDown.current
-    if (!item && !pointers.current.size && prev && now - prev.t < 350 && Math.abs(e.clientX - prev.x) < 8 && Math.abs(e.clientY - prev.y) < 8) {
+    if (!item?.gesture && (onPick || !item) && !pointers.current.size && prev && prev.id === item?.id && now - prev.t < 350 && Math.abs(e.clientX - prev.x) < 8 && Math.abs(e.clientY - prev.y) < 8) {
       lastDown.current = null
+      if (item) { onPick?.(item.id, false, true); return }
       const pt = localPoint(e)
       zoomTo(pt.x, pt.y, view.zoom * DBLCLICK_FACTOR)
       return
     }
-    lastDown.current = item || pointers.current.size ? null : { t: now, x: e.clientX, y: e.clientY }
+    lastDown.current = item?.gesture || pointers.current.size ? null : { id:item?.id, t: now, x: e.clientX, y: e.clientY }
     pointers.current.set(e.pointerId, localPoint(e))
     ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
     if (pointers.current.size === 1) {
@@ -169,7 +187,10 @@ export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
         (e.currentTarget as HTMLElement).focus({ preventScroll: true })
         setUserView(view)
       }
-      drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, zoom: view.zoom, item: item || undefined }
+      if (!item?.gesture) onPick?.(item?.id, e.shiftKey || e.metaKey || e.ctrlKey, false)
+      const pt = localPoint(e)
+      const start = { x: (pt.x - view.x)/view.zoom + x, y: (pt.y - view.y)/view.zoom + y }
+      drag.current = { start, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, zoom: view.zoom, item: item || undefined }
       setDragging(true)
     } else if (pointers.current.size === 2) {
       cancelMove()
@@ -195,6 +216,7 @@ export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
     if (!d) return
     if (d.item) {
       const move = moveAt(e)
+      if (move) lastDown.current = null
       cancelAnimationFrame(frame.current ?? 0)
       frame.current = requestAnimationFrame(() => onItemMove?.(move, false))
       return
@@ -227,6 +249,13 @@ export default function SvgCanvas({ svg, viewKey = svg, onItemMove }: Props) {
             event.stopPropagation()
             cancelMove()
           }
+        }}
+        onContextMenu={e => {
+          if (!onPick) return
+          e.preventDefault()
+          const el = (e.target as Element).closest<SVGElement>('[data-er-id]')
+          e.currentTarget.focus({preventScroll:true})
+          onPick(el?.dataset.erId, false, false, {x:e.clientX,y:e.clientY})
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

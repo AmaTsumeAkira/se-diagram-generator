@@ -143,7 +143,30 @@ near(turns[0].y, flow.y('Nodecheck'))
 near(turns[3].y, flow.y('Nodeinput'))
 assert.ok(turns[1].x > turns[0].x && turns[2].x > turns[3].x)
 
-const er = await page(CATALOG.er.example, 'attribute')
+// A use case connector must touch the drawn hand, including when saved positions override layout.
+for (const moved of [false, true]) {
+  const example = structuredClone(CATALOG.usecase.example)
+  if (moved) example.nodes[1].views = { main: { x: 320, y: 187 } }
+  const diagram = await page(example)
+  const line = diagram.get('Connectore1')
+  const arm = diagram.get('Nodea1').match(/<Row T="RelLineTo"[^>]*><Cell N="X" V="1"\/><Cell N="Y" V="([^"]+)"/)
+  assert.ok(arm)
+  const ends = Array.from(line.matchAll(/<Row T="(?:MoveTo|LineTo)"[^>]*>.*?<\/Row>/g), ([r]) => ({
+    x: diagram.x('Connectore1') - Number(cell(line, 'LocPinX')) + Number(cell(r, 'X')),
+    y: diagram.y('Connectore1') - Number(cell(line, 'LocPinY')) + Number(cell(r, 'Y')),
+  }))
+  assert.equal(cell(line, 'EndArrow'), '4')
+  near(ends[0].x, diagram.x('Nodea1') + Number(cell(diagram.get('Nodea1'), 'Width')) / 2)
+  near(ends[0].y, diagram.y('Nodea1') + (Number(arm[1]) - .5) * Number(cell(diagram.get('Nodea1'), 'Height')))
+  near(ends.at(-1)!.x, diagram.x('Nodeu1') - Number(cell(diagram.get('Nodeu1'), 'Width')) / 2)
+  near(ends.at(-1)!.y, diagram.y('Nodeu1'))
+}
+
+const compact = await page(CATALOG.er.example, 'attribute')
+assert.equal(compact.all.filter(s => cell(s, 'Style') === '4' && s.includes('<Text>id</Text>')).length, 2)
+const typed = structuredClone(CATALOG.er.example)
+for (const n of typed.nodes) n.views = { attribute: { fieldStyle: 'type' } }
+const er = await page(typed, 'attribute')
 const underlined = er.all.filter(shape => cell(shape, 'Style') === '4')
 const dashed = er.all.filter(shape => cell(shape, 'LinePattern') === '2')
 assert.equal(underlined.length, 2)

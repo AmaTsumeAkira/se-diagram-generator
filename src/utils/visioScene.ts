@@ -1,3 +1,6 @@
+import { orthogonalLinks } from './flowRouting'
+import { classLayout } from './classLayout'
+import { flowScene } from './flowSvg'
 import dagre from 'dagre'
 import type { Edge, Node } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
@@ -11,7 +14,7 @@ export interface NodeBox extends Point {
   label: string
   w: number
   h: number
-  kind?: 'rectangle' | 'capsule' | 'diamond' | 'ellipse' | 'text' | 'inputOutput' | 'document' | 'subprocess'
+  kind?: 'actor' | 'rectangle' | 'capsule' | 'diamond' | 'ellipse' | 'text' | 'inputOutput' | 'document' | 'subprocess'
   fontSize?: number
   underline?: boolean
   bold?: boolean
@@ -153,6 +156,14 @@ function classRelation(line: EdgeLine, edge: Edge, boxes: NodeBox[]) {
 /** 类图与活动图按实际形状和文字尺寸布线，保留自环、平行边及折点。 */
 export function umlScene(kind: 'class' | 'activity', nodes: DNode[], edges: Edge[]) {
   const boxes = nodes.map(kind === 'class' ? classBox : activityBox)
+  const manual=nodes.some(n=>n.data.views?.main)
+  const layout=manual ? new Map((kind==='class'?classLayout(nodes,edges):
+    [...flowScene(nodes,edges,true).placed.values()].map(b=>({...b,id:b.node.id}))).map(b=>[b.id,b])):undefined
+  for (const b of boxes) {
+    const pos=layout?.get(b.id)
+    if(pos) Object.assign(b,{x:pos.x,y:pos.y,w:pos.w,h:pos.h,fontSize:kind==='class'?11:13})
+  }
+  const routes=manual?orthogonalLinks(boxes,edges):undefined
   const lines: EdgeLine[] = []
   const graph = new dagre.graphlib.Graph({ multigraph: true })
   graph.setGraph({ rankdir: kind === 'class' ? 'BT' : 'TB', ranksep: 86, nodesep: 88, edgesep: 50 })
@@ -175,7 +186,7 @@ export function umlScene(kind: 'class' | 'activity', nodes: DNode[], edges: Edge
   if (nodes.length) dagre.layout(graph)
   for (const node of nodes) {
     const b = byId.get(node.id)!
-    const { x, y } = graph.node(ids.get(node.id)!)
+    const { x, y } = manual?{x:b.x+b.w/2,y:b.y+b.h/2}:graph.node(ids.get(node.id)!)
     b.x = x - b.w / 2
     b.y = y - b.h / 2
     if (node.type === 'end') {
@@ -188,7 +199,7 @@ export function umlScene(kind: 'class' | 'activity', nodes: DNode[], edges: Edge
     }
   }
   for (const { edge, key, text } of links) {
-    const route = graph.edge(key)
+    const route = routes?.get(edge.id) ?? graph.edge(key)
     const points = route.points
     points[0] = clipEndpoint(byId.get(edge.source)!, points[0])
     points[points.length - 1] = clipEndpoint(byId.get(edge.target)!, points.at(-1)!)

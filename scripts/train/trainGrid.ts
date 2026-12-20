@@ -9,7 +9,7 @@ import { gridSample } from './gridSamples.ts'
 // Labels come from fully placed and validated drawings, never from the beam score.
 const pairs: number[][] = []
 let graphs = 0
-const generated = 360
+const generated = 720
 const seedFactor = 7919
 const epochs = 350
 for (let seed = 1; seed <= generated; seed++) {

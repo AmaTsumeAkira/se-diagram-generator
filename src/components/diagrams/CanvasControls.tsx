@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ZOOM_MAX, ZOOM_MIN } from './canvasViewport'
 
 const steps = [ZOOM_MIN, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, ZOOM_MAX]
-const button = 'inline-flex h-8 items-center justify-center rounded-[6px] text-slate-600 transition-colors hover:bg-indigo-50 hover:text-[#4f46e5] focus-visible:outline-2 focus-visible:outline-[#4f46e5] active:bg-indigo-100 disabled:pointer-events-none disabled:opacity-35'
+const button = 'inline-flex h-8 items-center justify-center rounded-[6px] text-slate-600 transition-colors hover:bg-teal-50 hover:text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] active:bg-teal-100 disabled:pointer-events-none disabled:opacity-35'
 
 interface Props {
   zoom: number

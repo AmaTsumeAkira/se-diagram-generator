@@ -1,3 +1,4 @@
+import { readPreferences, clearPreferences, savePreferences, learnChanges, personalized } from '../../utils/erPreferences'
 import { downloadFile } from '../../utils/fileDownload'
 import { useEditorDraft, useEditorInput } from '../../hooks/useEditorDraft'
 import { useDraftReplacement } from './useDraftReplacement'
@@ -6,10 +7,12 @@ import SqlSuggestions from './SqlSuggestions'
 import type { InferredRelationship } from '../../utils/sqlInference'
 import type { RolePredictor } from '../../utils/sqlRoleModel'
 import { loadLocalRoles } from '../../utils/loadLocalRoles'
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { ErViewContext } from '../diagrams/erViewContext'
+import { autoPlace, relConfig } from '../../utils/canvasActions'
+import { useContext, useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  AlertCircle, CheckCircle2, ChevronDown, Cpu, Database, Diamond, FileCode2, FileDown,
+  AlertCircle, GitCompareArrows, CheckCircle2, ChevronDown, Cpu, Database, Diamond, FileCode2, FileDown,
   FileInput, FolderOpen, Focus, GitMerge, Info, LoaderCircle, Network, Plus, ShieldCheck,
   Sparkles, Table2, Trash2, WandSparkles,
 } from 'lucide-react'
@@ -21,6 +24,10 @@ import { suggestCenter } from '../../utils/erLayout'
 import { fieldsToText } from '../../utils/erFields'
 import { labelKey, type LabelReview, configToERState, erToJson, finalizeErDraft, layoutErState, syncAttributeMoves, type ERState } from '../../utils/erEditor'
 import { attributeStructure } from '../../utils/erAttributeMove'
+
+import type { ReportSettings } from '../../utils/databaseDocx'
+import type { UpdateInput } from './SqlUpdateModal'
+const SqlUpdateModal = lazy(() => import('./SqlUpdateModal'))
 
 interface Props {
   state?: ERState
@@ -36,8 +43,9 @@ function centerFor(state: ERState | undefined, preferred: string) {
   return preferred !== 'auto' && state?.entities.some(entity => entity.id === preferred) ? preferred : 'auto'
 }
 
-export default function EREditor({ state: initial, onApply, attributeMode, mergeMn, onMergeMnChange, localModel, onLocalModelChange }: Props) {
+export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnChange, localModel, onLocalModelChange }: Props) {
   const { t, i18n } = useTranslation()
+  const erView = useContext(ErViewContext)
   const [showEntities, setShowEntities] = useState(true)
   const [showRelations, setShowRelations] = useState(true)
   const [state, setState] = useState<ERState>(initial || { entities: [], relationships: [] })
@@ -49,6 +57,10 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
     | { status: 'error'; message: string }
     | { status: 'done'; tables: number; columns: number; warnings: string[] }
   >()
+  const [remember,setRemember] = useState(()=>readPreferences().enabled)
+  const [reportSettings,setReportSettings] = useState<ReportSettings>({chapter:4,font:'宋体',margin:22})
+  const [wordProgress,setWordProgress] = useState('')
+  const enReport = i18n.language.startsWith('en')
   const wordJob = useRef<AbortController | null>(null)
   const sqlPicker = useRef<HTMLInputElement>(null)
   const sqlReader = useRef<FileReader | null>(null)
@@ -57,6 +69,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
     wordJob.current?.abort()
     sqlReader.current?.abort()
   }, [])
+  const [updateInput, setUpdateInput] = useState<UpdateInput>()
   const [parseError, setParseError] = useState('')
   const [isParsing, setIsParsing] = useState(false)
   const [aiEnabled, setAiEnabled] = useState(isAiSqlEnabled)
@@ -110,14 +123,19 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
     setParsePreview(null)
   }
 
-  const exportWord = async () => {
+  const exportWord = async (report=false) => {
+    wordJob.current?.abort()
+    setWordProgress('')
     const job = new AbortController()
     wordJob.current = job
     setWord({ status: 'working' })
     try {
       const { buildSqlDocx, DOCX_MIME } = await import('../../utils/sqlDocx')
       if (job.signal.aborted) return
-      const file = await buildSqlDocx(sqlText, i18n.resolvedLanguage === 'en' ? 'en' : 'zh')
+      const file = report ? await (await import('../../utils/databaseDocx')).databaseDocx({
+        sql:sqlText,en:enReport,current:state,settings:reportSettings,model:!!localModel,fold:!!mergeMn,signal:job.signal,
+        progress:text=>{if(!job.signal.aborted) setWordProgress(text)},
+      }) : await buildSqlDocx(sqlText, enReport?'en':'zh')
       if (job.signal.aborted) return
       const blob = new Blob([new Uint8Array(file.bytes)], { type: DOCX_MIME })
       downloadFile(file.filename, blob)
@@ -127,10 +145,10 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
     }
   }
 
-  const handleParseSql = async (approved: string[] = []) => {
+  const handleParseSql = async (approved: string[] = [], update = false) => {
     const signal = parseController.current?.signal
     if (!signal || signal.aborted) return
-    if (!approved.length && !confirmReplacement()) return
+    if (!update && !approved.length && !confirmReplacement()) return
     setParseError('')
     setParsePreview(null)
     setIsParsing(true)
@@ -141,7 +159,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
       let predictor: RolePredictor | undefined
       let labels: LabelReview = {}
       let next: ERState
-      if (useAi) {
+      if (useAi && !update) {
         const { generateERFromAI } = await import('../../utils/aiService')
         if (signal.aborted) return
         const apiKey = getApiKey()
@@ -160,12 +178,21 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
         // Confirm using the same model (including a fallback) as the reviewed snapshot.
         if (localModel) predictor = approved.length ? parsePreview?.predictor : await loadLocalRoles(signal)
         if (signal.aborted) return
+        if (update) {
+          setUpdateInput({ current: state, input: result, predictor })
+          return
+        }
         if (!approved.length) suggestions = inferRelationships(result, predictor)
-        const model = approved.length ? applyInferredRelationships(result, approved, predictor) : result
+        const { eligiblePriorLinks, mergeSchema } = await import('../../utils/sqlUpdate')
+        if (signal.aborted) return
+        const existing = approved.length ? eligiblePriorLinks(result, state, inferRelationships(result, predictor)) : []
+        const model = approved.length ? applyInferredRelationships(result, [...approved, ...existing], predictor) : result
         const generated = sqlWithReview(model, predictor)
         labels = generated.review
         next = configToERState(generated.config)
-        if (approved.length) next = syncAttributeMoves(next, state)
+        if (!approved.length && remember && localModel) next=personalized(next)
+        if (approved.length) next = syncAttributeMoves(mergeSchema(state, next,
+          { positions: true, names: true, accepted: true, manual: true }), state)
       }
       if (signal.aborted) return
       if (!next.entities.length) throw new Error(t('editor.sqlParseError'))
@@ -197,8 +224,8 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
 
   const handleAutoArrange = () => {
     if (!state.entities.length) return
-    const next = layoutErState(state, 'auto')
-    if (onApply(erToJson(next, attributeMode))) setCenterId('auto')
+    const next = autoPlace(relConfig(state), erView.mode)
+    if (onApply(erToJson(configToERState(next)))) setCenterId('auto')
   }
 
   const readSqlFile = (file?: File) => {
@@ -286,7 +313,10 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
     state.entities.every(e => e.fieldsText === undefined) && parsePreview.snapshot === erToJson(state) ? parsePreview : null
   const apply = () => {
     if (review?.selected.size) return handleParseSql([...review.selected])
-    try { onApply(finalizeErDraft(serialize(), centerId)) }
+    try {
+      const applied=onApply(finalizeErDraft(serialize(), centerId))
+      if (applied && initial && remember && localModel) learnChanges(initial,state,false)
+    }
     catch { setParseError(t('import.jsonError')) }
   }
 
@@ -361,7 +391,7 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
             {isParsing ? t(useAi ? 'editor.sqlAiParsing' : 'editor.sqlLocalParsing') : t('editor.sqlGenerate')}
           </button>
           <button
-            onClick={exportWord}
+            onClick={()=>exportWord()}
             disabled={!sqlText.trim() || word?.status === 'working' || readingSql}
             title={t('editor.sqlWordHint')}
             className="er-word"
@@ -370,6 +400,58 @@ export default function EREditor({ state: initial, onApply, attributeMode, merge
             {t(word?.status === 'working' ? 'editor.sqlWordWorking' : 'editor.sqlWord')}
           </button>
         </div>
+        <div className="er-sql-more">
+          <button disabled={!sqlText.trim() || !state.entities.length || isParsing || readingSql}
+            title={i18n.language === 'en' ? 'Compare the full DDL locally' : '在本地比对完整 SQL，预览后更新'}
+            onClick={() => handleParseSql([], true)}>
+            <GitCompareArrows size={15}/>{i18n.language === 'en' ? 'Update from SQL' : '增量更新'}</button>
+          <button disabled={!sqlText.trim() || word?.status==='working' || readingSql || isParsing}
+            onClick={()=>exportWord(true)} title={enReport?'ER overview, attributes, relationships and table dictionary':'总体 ER 图、各实体属性图、关系列表和三线表'}>
+            <FileDown size={15}/>{enReport?'Design DOCX':'数据库设计 Word'}</button>
+        </div>
+        {!useAi && localModel && <details className="report-settings prefs">
+          <summary>{enReport?'Local preferences':'本机偏好记忆'}{remember?(enReport?' · On':' · 已开启'):''}</summary>
+          <label><input type="checkbox" checked={remember} onChange={e=>{
+            const enabled=e.target.checked
+            if (savePreferences({...readPreferences(),enabled})) setRemember(enabled)
+            else setParseError(enReport?'Unable to store preferences':'浏览器无法保存偏好')
+          }}/>{enReport?'Remember manual names and layout':'记住手改关系名称和布局'}</label>
+          <p>{enReport?'Stores identifiers, labels and positions on this browser only. Reused for matching SQL.':'仅在本浏览器保存表名、外键字段、手改名称和最近一张匹配图的布局。重新生成相同结构时复用。'}</p>
+          <button type="button" className="studio-btn" onClick={()=>{
+            if (clearPreferences()) setRemember(false)
+            else setParseError(enReport?'Unable to clear preferences':'浏览器无法清空偏好')
+          }}>{enReport?'Clear and disable':'清空并关闭'}</button>
+        </details>}
+        <details className="report-settings">
+          <summary>{enReport?'Design document settings':'设计文档排版'}</summary>
+          <div className="studio-form">
+            <div className="pair">
+              <label>{enReport?'Chapter':'起始章号'}<input type="number" min={1} max={99} value={reportSettings.chapter}
+                onChange={e=>setReportSettings({...reportSettings,chapter:Number(e.target.value)})}/></label>
+              <label>{enReport?'Margins (mm)':'页边距 (mm)'}<input type="number" min={12} max={35} value={reportSettings.margin}
+                onChange={e=>setReportSettings({...reportSettings,margin:Number(e.target.value)})}/></label>
+            </div>
+            <label>{enReport?'CJK body font':'中文正文字体'}<select value={reportSettings.font}
+              onChange={e=>setReportSettings({...reportSettings,font:e.target.value as ReportSettings['font']})}>
+              {['宋体','仿宋','微软雅黑'].map(font=><option key={font}>{font}</option>)}
+            </select></label>
+            <p>{enReport?'A4 · Uses the full SQL and matching approved relationships.':'A4 纸张，按完整 SQL 生成，沿用匹配的手改名称和已确认关系。'}</p>
+          </div>
+        </details>
+        {word?.status==='working' && <div className="er-sql-more"><span role="status">{wordProgress}</span>
+          <button onClick={()=>{wordJob.current?.abort();setWord(undefined)}}>{enReport?'Cancel export':'取消导出'}</button></div>}
+        {updateInput && <Suspense fallback={null}><SqlUpdateModal source={updateInput}
+          close={() => setUpdateInput(undefined)} apply={result => {
+            if (updateInput.current !== state) { setUpdateInput(undefined); setParseError(t('workspace.staleDraft')); return }
+            const snapshot = erToJson(result.next)
+            if (!onApply(snapshot, { keepEditorOpen: result.candidates.length > 0 })) return
+            setCenterId('auto')
+            setLabelReview(result.review)
+            setParsePreview({ tables: result.next.entities.length, relations: result.next.relationships.length,
+              predictor: updateInput.predictor, fallback: !!localModel && !updateInput.predictor, source: 'Local',
+              warnings: updateInput.input.warnings, suggestions: result.candidates, selected: new Set(), snapshot })
+            setUpdateInput(undefined)
+          }}/></Suspense>}
         {word?.status === 'error' && (
           <div role="alert" className="er-message er-error"><AlertCircle size={15} />{word.message}</div>
         )}

@@ -7,7 +7,7 @@ import type { ErPlaced } from './erScene'
 type Segment = [number[], number[]]
 type Area = Point & { hw: number; hh: number }
 type Ring = { a: number; b: number; hw: number; hh: number }
-export const FIELD_RY = 17
+export const FIELD_RY = 15
 export const LINK_RY = 18
 
 /** Compact H-tree layout. Alternating the split axis leaves a clear path
@@ -44,14 +44,17 @@ export function treeCells(ids: string[], relations: ERRelationInput[]) {
 
 /** Reserve an ellipse around the entity. Adjacent boxes are disjoint if
  * their chord is longer than the box diagonal in normalized circle space. */
-export function fieldRing(owner: ErPlaced, widths: number[], exits: number): Ring {
+export function fieldRing(owner: ErPlaced, widths: number[], exits: number, scale = 1): Ring {
   if (!widths.length) return { a: 0, b: 0, hw: owner.w / 2, hh: owner.h / 2 }
   const rx = Math.max(...widths)
   const slots = Math.max(2, widths.length + (exits > 3 ? 1 : 0))
-  const aspect = 0.56
-  const chord = Math.hypot(rx + 5, (FIELD_RY + 5) / aspect) / Math.sin(Math.PI / slots)
-  const a = Math.ceil(Math.max(owner.w / 2 + rx + 34, 126, chord, exits > 4 ? exits * 18 + rx : 0))
-  const b = Math.ceil(Math.max(88, a * aspect))
+  // Keep a full orbit. The widest field only needs room beside its neighbours,
+  // not a slot of the same width at every point around the ellipse.
+  const pair = Math.max(...widths.map((r,i) => (r + widths[(i+1)%widths.length])/2))
+  const aspect = Math.min(.82,Math.max(.54, Math.sqrt(FIELD_RY / pair)))
+  const chord = Math.hypot(pair + 3, (FIELD_RY + 3) / aspect) / Math.sin(Math.PI / slots)
+  const a = Math.ceil(scale * Math.max(owner.w / 2 + rx + 18, 76, chord, exits > 4 ? exits * 12 + rx : 0))
+  const b = Math.ceil(Math.max(owner.h / 2 + FIELD_RY + 19, a * aspect))
   return { a, b, hw: a + rx, hh: b + FIELD_RY }
 }
 
@@ -66,7 +69,7 @@ export function arrangeStar(pos: Map<string, ErPlaced>, units: Map<string, Ring>
   const leaves = [...pos.keys()].filter(id => id !== hub).sort()
   const radius = (axis: 'hw' | 'hh') => {
     const half = Math.max(...leaves.map(id => units.get(id)![axis]))
-    return Math.ceil(Math.max(units.get(hub)![axis] + half + 100, (half + 28) / Math.sin(Math.PI / n)) * Math.SQRT2)
+    return Math.ceil(Math.max(units.get(hub)![axis] + half + 38, (half + 14) / Math.sin(Math.PI / n)) * 1.36)
   }
   const rx = radius('hw'), ry = radius('hh')
   for (const [i, id] of [...leaves, hub].entries()) {
@@ -95,7 +98,7 @@ export function fieldLine(p: ErPlaced, field: Point & { rx: number }) {
 
 // Segment vs axis-aligned box, including diagonals. The third separating
 // axis is perpendicular to the line. No pixel sampling or slope division.
-function intersects([a, b]: Segment, box: Area, gap: number) {
+export function intersects([a, b]: Segment, box: Area, gap: number) {
   const hw = box.hw + gap, hh = box.hh + gap
   const dx = b[0] - a[0], dy = b[1] - a[1]
   const x = box.x - a[0], y = box.y - a[1]
@@ -109,7 +112,7 @@ function overlaps(a: Area, b: Area, gap: number) {
 }
 
 // Scale the field to a unit circle and project its center onto the segment.
-function hitsEllipse([a, b]: Segment, e: Area, gap: number) {
+export function hitsEllipse([a, b]: Segment, e: Area, gap: number) {
   const w = e.hw + gap, h = e.hh + gap
   const x = (a[0] - e.x) / w, y = (a[1] - e.y) / h
   const dx = (b[0] - a[0]) / w, dy = (b[1] - a[1]) / h
@@ -121,10 +124,20 @@ function segments(points: number[][]): Segment[] {
   return points.slice(1).map((b, i) => [points[i], b])
 }
 
+// Keep multiplicities beside their own wire. Try the other side and short
+// shifts along the same ray before resorting to displacement in page axes.
 function cardAt([x, y]: number[], [tx, ty]: number[]) {
   const dist = Math.hypot(tx - x, ty - y) || 1
   const dx = (tx - x) / dist, dy = (ty - y) / dist
-  return { x: x + 22 * dx + 13 * dy, y: y + 22 * dy - 13 * dx }
+  const alts: [number, number][] = []
+  for (const along of [20, 13, 31, 44, 56, 70, 84, 98]) {
+    if (along > 20 && along > dist - 10) break
+    for (const across of [14, -14, 20, -20]) {
+      alts.push([x + along * dx + across * dy, y + along * dy - across * dx])
+    }
+  }
+  const [xx, yy] = alts.shift()!
+  return { x: xx, y: yy, alts }
 }
 
 type Link = { rel: ERRelationInput; offset: Point; hw: number; fraction: number }
@@ -222,7 +235,7 @@ export function planLinks(pos: Map<string, ErPlaced>, units: Map<string, Ring>, 
  * corridors for relationships. Only skip slots when rotation isn't enough. */
 export function arrangeFields(p: ErPlaced, ring: Ring, widths: number[], routes: ReturnType<typeof connect>[]) {
   const n = widths.length
-  if (!n) return []
+  if (!n) return { spots: [] as Area[], crowded: false }
   const area = { x: p.cx, y: p.cy, hw: ring.hw, hh: ring.hh }
   const lines = routes.flatMap(r => segments(r.points)).filter(s => intersects(s, area, 6))
   const diamonds = routes.map(r => r.diamond).filter(d => overlaps(area, d, 6))
@@ -239,14 +252,14 @@ export function arrangeFields(p: ErPlaced, ring: Ring, widths: number[], routes:
           hw: widths[spots.length], hh: FIELD_RY }
         const blocked = lines.some(s => hitsEllipse(s, f, 6))
         const overlap = overlaps(f, center, 8) || diamonds.some(d => overlaps(f, d, 5)) ||
-          (slots > n && spots.some(other => overlaps(f, other, 5)))
+          spots.some(other => overlaps(f, other, 4))
         if ((blocked || overlap) && slots - i > n - spots.length) continue
         if (blocked) cost++
         if (overlap) cost += 10000
         spots.push(f)
       }
       if (cost < least) { best = spots; least = cost }
-      if (cost === 0) return spots
+      if (cost === 0) return { spots, crowded: false }
     }
   }
   // Dense cycles can occupy several sectors of an otherwise empty ring.
@@ -270,8 +283,8 @@ export function arrangeFields(p: ErPlaced, ring: Ring, widths: number[], routes:
         }
         if (spots.length <= i) break
       }
-      if (spots.length === n) return spots
+      if (spots.length === n) return { spots, crowded: false }
     }
   }
-  return best
+  return { spots: best, crowded: true }
 }

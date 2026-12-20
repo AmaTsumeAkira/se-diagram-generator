@@ -1,3 +1,4 @@
+import { ACTOR_HAND_Y, groupBox, groupLayout, getUseCasePath, type GroupType } from './groupLayout'
 import { flowScene, type FlowBox } from './flowSvg'
 import { classLayout } from './classLayout'
 import { erScene } from './erScene'
@@ -40,11 +41,6 @@ function rect(id: string, x: number, y: number, w: number, h: number, label: str
 
 function edge(id: string, src: string, tgt: string, st = LINE) {
   return `<mxCell id="${id}" style="${st}" edge="1" parent="1" source="${src}" target="${tgt}"><mxGeometry relative="1" as="geometry"/></mxCell>`
-}
-
-function anchoredEdge(id: string, src: string, tgt: string, st: string, exitX: number, exitY: number, entryX: number, entryY: number) {
-  const style = `${st}exitX=${exitX};exitY=${exitY};exitDx=0;exitDy=0;entryX=${entryX};entryY=${entryY};entryDx=0;entryDy=0;`
-  return edge(id, src, tgt, style)
 }
 
 /**
@@ -100,110 +96,39 @@ function wrap(name: string, cells: string) {
 
 // ====== Use Case ======
 
-export function useCaseDrawio(nodes: DNode[], edges: Edge[]): string {
-  let cellId = 2
-  const nid = () => String(cellId++)
-  const cells: string[] = []
-  const all = buildExportGroups('usecase', nodes, edges)
-  const groupList = all.flatMap(g => g.owner ? [{ actor: g.owner, useCases: g.children }] : [])
-  const cols = Math.max(1, Math.ceil(Math.sqrt(groupList.length)))
-  const rows: { actor: DNode; useCases: DNode[] }[][] = []
-  for (let i = 0; i < groupList.length; i += cols) rows.push(groupList.slice(i, i + cols))
+// Draw.io 的原生 umlActor 将手臂画在全高的 1/3，调整高度使手与画布同高。
+const DRAWIO_ARM = 1 / 3
 
-  const actorOff = 40
-  const ucOff = 280
-  const cellW = 380
-  const ucSpacing = 48
-  const ucMinH = 30
-  const rowGap = 50
-  const actorW = 55
-  const actorH = 102
-  const actorArmY = 40 / actorH
-
-  const rowHeights = rows.map((row) => {
-    const maxUc = Math.max(...row.map((g) => g.useCases.length), 1)
-    return (maxUc - 1) * ucSpacing + ucMinH + rowGap
+function groupDrawio(type: GroupType, nodes: DNode[], edges: Edge[]) {
+  const graph = groupLayout(type, { nodes, edges })
+  const ids = new Map(graph.nodes.map((n, i) => [n.id, String(i + 2)]))
+  const boxes = new Map(graph.nodes.map(n => [n.id, groupBox(n)]))
+  const cells = graph.nodes.map(n => {
+    const { x, y, w, h } = boxes.get(n.id)!
+    const actor = n.type === 'actor'
+    const style = actor ? UML_ACTOR : n.type === 'rectangle' ? RECT : ELLIPSE
+    return rect(ids.get(n.id)!, x, y, w, actor ? ACTOR_HAND_Y / DRAWIO_ARM : h, n.data.label, style + fontStyle(n.data))
   })
-
-  let y = 110
-  rows.forEach((row, ri) => {
-    const rowH = rowHeights[ri]
-    const blockH = rowH - rowGap
-
-    row.forEach((g, ci) => {
-      const bx = ci * cellW
-      const totalH = (g.useCases.length - 1) * ucSpacing
-      const ay = y + blockH / 2 - 70
-      const sy = y + blockH / 2 - totalH / 2
-      const ux = bx + ucOff
-
-      const aid = nid()
-      cells.push(rect(aid, bx + actorOff, ay, actorW, actorH, g.actor.data.label || '', UML_ACTOR + fontStyle(g.actor.data)))
-
-      const maxW = g.useCases.reduce((m, uc) => {
-        return Math.max(m, textWidth(String(uc.data.label || ''), fontSize(uc.data)))
-      }, 0)
-      const rx = Math.max(55, Math.ceil(maxW / 2) + 18)
-
-      g.useCases.forEach((uc, ui) => {
-        const ry = (uc.data.ry as number) ?? 15
-        const uid = nid()
-        cells.push(rect(uid, ux - rx, sy + ui * ucSpacing - ry, rx * 2, ry * 2, uc.data.label || '', ELLIPSE + fontStyle(uc.data)))
-        cells.push(anchoredEdge(nid(), aid, uid, ARROW, 1, actorArmY, 0, 0.5))
-      })
-    })
-
-    y += rowH
-  })
-
-  const maxRadius = Math.max(55, ...nodes.filter(n => n.type === 'usecase').map(n => Math.ceil(textWidth(n.data.label, fontSize(n.data)) / 2) + 18))
-  for (const { node, cx, cy, rx, ry } of unlinkedEllipses(all, y, maxRadius, 15)) {
-    cells.push(rect(nid(), cx - rx, cy - ry, rx * 2, ry * 2, node.data.label, ELLIPSE + fontStyle(node.data)))
+  for (const link of graph.edges) {
+    const id = String(cells.length + 2), src = ids.get(link.source)!, tgt = ids.get(link.target)!
+    if (type === 'entity') {
+      cells.push(edge(id, src, tgt, LINE))
+      continue
+    }
+    const style = ARROW + `exitX=1;exitY=${DRAWIO_ARM};exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;`
+    const points = getUseCasePath(boxes.get(link.source)!, boxes.get(link.target)!)
+    const bends = points.slice(1, -1).map(p => `<mxPoint x="${p.x}" y="${p.y}"/>`).join('')
+    cells.push(`<mxCell id="${id}" style="${style}" edge="1" parent="1" source="${src}" target="${tgt}">` +
+      `<mxGeometry relative="1" as="geometry"><Array as="points">${bends}</Array></mxGeometry></mxCell>`)
   }
-  return wrap('用例图', cells.join('\n'))
+  return wrap(type === 'usecase' ? '用例图' : '实体属性图', cells.join('\n'))
 }
 
-export function useCaseDrawioLegacy(nodes: DNode[], edges: Edge[]): string {
-  let cellId = 2
-  const nid = () => String(cellId++)
-  const idMap = new Map<string, string>()
-  const cells: string[] = []
-  const groups = new Map<string, { actor: DNode; useCases: DNode[] }>()
-  nodes.filter((n) => n.type === 'actor').forEach((a) => {
-    const ucIds = new Set(edges.filter((e) => e.source === a.id).map((e) => e.target))
-    groups.set(a.id, { actor: a, useCases: nodes.filter((n) => n.type === 'usecase' && ucIds.has(n.id)) })
-  })
-
-  const cols = Math.ceil(Math.sqrt(groups.size))
-  const cw = 380; const sp = 48
-  let gi = 0
-  groups.forEach((g) => {
-    const ci = gi % cols; const ri = Math.floor(gi / cols)
-    const bx = ci * cw; const by = ri * 360
-    const ay = by + 120
-    const bh = (g.useCases.length - 1) * sp + 30
-    const sy = by + 140 - bh / 2
-    const ux = bx + 280
-    const maxW = g.useCases.reduce((m, uc) => {
-      let w = 0; for (const ch of (uc.data.label || '')) w += ch.charCodeAt(0) > 127 ? 14 : 8
-      return Math.max(m, w)
-    }, 0)
-    const rx = Math.max(55, Math.ceil(maxW / 2) + 18)
-
-    // 火柴人用矩形 + 无填充模拟
-    const aid = nid(); idMap.set(g.actor.id, aid)
-    cells.push(rect(aid, bx + 15, ay, 55, 100, g.actor.data.label || '', RECT + 'fillColor=none;verticalAlign=bottom;verticalLabelPosition=bottom;'))
-
-    g.useCases.forEach((uc, ui) => {
-      const uid = nid(); idMap.set(uc.id, uid)
-      cells.push(rect(uid, ux - rx, sy + ui * sp - 15, rx * 2, 30, uc.data.label || '', ELLIPSE))
-      cells.push(edge(nid(), aid, uid, ARROW))
-    })
-    gi++
-  })
-
-  return wrap('用例图', cells.join('\n'))
+export function useCaseDrawio(nodes: DNode[], edges: Edge[]): string {
+  return groupDrawio('usecase', nodes, edges)
 }
+
+export const useCaseDrawioLegacy = useCaseDrawio
 
 // ====== Structure (drawio原生正交路由) ======
 
@@ -241,6 +166,7 @@ export function structureDrawio(nodes: DNode[], edges: Edge[]): string {
 // ====== Entity ======
 
 export function entityDrawio(nodes: DNode[], edges: Edge[]): string {
+  if (nodes.some(n=>n.data.views?.main)) return groupDrawio('entity',nodes,edges)
   let cellId = 2
   const nid = () => String(cellId++)
   const cells: string[] = []
@@ -437,6 +363,7 @@ export function classDrawio(nodes: DNode[], edges: Edge[]): string {
 // ====== Activity ======
 
 export function activityDrawio(nodes: DNode[], edges: Edge[]): string {
+  const manual=nodes.some(n=>n.data.views?.main)?flowScene(nodes,edges,true).placed:undefined
   let cellId = 2
   const nid = () => String(cellId++)
   const idMap = new Map<string, string>()
@@ -478,10 +405,11 @@ export function activityDrawio(nodes: DNode[], edges: Edge[]): string {
     const r = rank.get(node.id) ?? 0
     const row = byRank.get(r) || [node.id]
     const col = row.indexOf(node.id)
-    const size = sizeOf(node.type, node.data.label || '')
+    const at = manual?.get(node.id)
+    const size = at ?? sizeOf(node.type, node.data.label || '')
     // 每层整体居中；层内节点在格子里居中（圆心/菱形中心对齐）
-    const x = startX + (totalW - row.length * cellW) / 2 + col * cellW + (cellW - size.w) / 2
-    const y = startY + r * rowPitch + (rowPitch - size.h) / 2
+    const x = at?.x ?? startX + (totalW - row.length * cellW) / 2 + col * cellW + (cellW - size.w) / 2
+    const y = at?.y ?? startY + r * rowPitch + (rowPitch - size.h) / 2
     nodeGeom.set(node.id, { x: Math.round(x), y: Math.round(y), w: size.w, h: size.h })
 
     switch (node.type) {

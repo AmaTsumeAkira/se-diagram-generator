@@ -4,13 +4,13 @@
 @import "./seo/guide.css";
 
 :root {
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --accent-soft: #eeefff;
-  --ink: #1b2338;
-  --muted: #657088;
-  --line: #e2e6ef;
-  --floating: 0 2px 5px #26356908, 0 4px 14px #24305508;
+  --accent: #0f766e;
+  --accent-hover: #115e59;
+  --accent-soft: #e6f6f1;
+  --ink: #162d2c;
+  --muted: #607573;
+  --line: #dce7e4;
+  --floating: 0 2px 5px #0b3f3a08, 0 4px 14px #0b3f3a08;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   color: var(--ink);
   background: white;

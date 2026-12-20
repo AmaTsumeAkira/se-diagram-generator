@@ -1,3 +1,4 @@
+import { applyPositions } from './canvasGeometry'
 import type { DiagramConfig } from '../types/diagram'
 import { layeredLayoutOf } from './layout'
 import { textWidth } from './diagramGeometry'
@@ -24,5 +25,5 @@ export function classLayout(nodes: DiagramConfig['nodes'], edges: DiagramConfig[
     geo.map(({ node, w, h }) => ({ id: node.id, w, h })), edges,
     { hGap: edges.some(e => e.source === e.target) ? 115 : 70, vGap: 90, startX: 100, startY: 60, rankEdges },
   )
-  return geo.map(g => ({ ...g, ...layout.get(g.node.id)! }))
+  return applyPositions({ nodes }, geo.map(g => ({ ...g, id: g.node.id, ...layout.get(g.node.id)! })))
 }

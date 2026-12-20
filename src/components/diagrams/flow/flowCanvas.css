@@ -2,28 +2,28 @@
 .flow-board .react-flow__node-symbol { background: transparent; border: none; box-shadow: none; border-radius: 0; }
 .flow-board .flow-symbol { display: block; overflow: visible; }
 .flow-board .flow-node-label { pointer-events: none; }
-.flow-board .react-flow__node:hover .flow-shape { stroke: #716bec; }
+.flow-board .react-flow__node:hover .flow-shape { stroke: var(--accent); }
 .flow-board .react-flow__node:is(.selected, .flow-source) .flow-shape { stroke: var(--accent); stroke-width: 1.9; }
-.flow-board .react-flow__node.flow-source .flow-shape { fill: #eeefff; }
+.flow-board .react-flow__node.flow-source .flow-shape { fill: var(--accent-soft); }
 .flow-board .react-flow__handle.flow-port {
   width: 10px; height: 10px; min-height: 10px; min-width: 10px;
-  border: 1.6px solid white; background-color: var(--accent); box-shadow: 0 0 0 1px #7b76ec;
+  border: 1.6px solid white; background-color: var(--accent); box-shadow: 0 0 0 1px #158379;
   opacity: 0; z-index: 4; cursor: crosshair;
 }
 .flow-port::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
 .flow-board .react-flow__node:is(.selected,:hover,:focus-within) .flow-port,
 .flow-board[data-connecting="true"] .flow-port { opacity: 1; }
 .flow-board .react-flow__handle.flow-port:is(:hover,.connectingto,.valid) { background: #0a987a; box-shadow: 0 0 0 4px #19ae8840; }
-.flow-board .react-flow__resize-control.handle { width: 8px; height: 8px; border: 1px solid #6961ec; background: white !important; }
+.flow-board .react-flow__resize-control.handle { width: 8px; height: 8px; border: 1px solid var(--accent); background: white !important; }
 .flow-board .react-flow__resize-control.handle:not(.top):not(.bottom),
 .flow-board .react-flow__resize-control.handle:not(.left):not(.right) { display: none; }
-.flow-board .react-flow__resize-control.line { border-color: #9089fa !important; border-style: dashed; }
+.flow-board .react-flow__resize-control.line { border-color: #0d9488 !important; border-style: dashed; }
 .flow-board .react-flow__edge { cursor: pointer; }
 .flow-board .react-flow__edge:hover .flow-edge { stroke: var(--accent) !important; }
 .flow-board .flow-drop-target .flow-edge { stroke: #0a987a !important; stroke-width: 3 !important; }
 .flow-guides { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
-.flow-guides i { position: absolute; border: 0 dashed #766ff5; }
-.flow-board .flow-edge-label { pointer-events: all; user-select: none; cursor: text; font-family: sans-serif; paint-order: stroke; stroke: #fafaff; stroke-width: 3px; }
+.flow-guides i { position: absolute; border: 0 dashed var(--accent); }
+.flow-board .flow-edge-label { pointer-events: all; user-select: none; cursor: text; font-family: sans-serif; paint-order: stroke; stroke: #f4faf8; stroke-width: 3px; }
 .flow-board .react-flow__edgeupdater { fill: var(--accent); stroke: white; stroke-width: 1.6; r: 5px; }
 .flow-board .react-flow__connection-path { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 5 3; }
 .flow-board :where(.flow-modes,.flow-actions,.flow-text-editor,.flow-empty,.flow-prompt) { position: absolute; z-index: 3; }
@@ -35,7 +35,7 @@
 .flow-text-editor { z-index: 5; }
 .flow-edit {
   display: block; width: 100%; padding: 7px 8px; border-radius: 6px; line-height: 1.45; text-align: center;
-  background: white; border: 1.5px solid var(--accent); outline: none; box-shadow: 0 0 0 3px #4f46e51a, var(--floating); resize: none;
+  background: white; border: 1.5px solid var(--accent); outline: none; box-shadow: 0 0 0 3px #0f766e1a, var(--floating); resize: none;
 }
 .flow-empty { display: grid; justify-items: center; text-align: center; gap: 13px; top: 50%; left: 50%; pointer-events: none; color: var(--muted); font-size: 14px; }
 .flow-empty svg { color: var(--accent); }
@@ -49,7 +49,7 @@
 }
 .flow-quick-add {
   position: absolute; z-index: 4; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px;
-  width: min(276px, 100% - 16px); max-height: calc(100% - 16px); overflow: auto; padding: 8px; background: white; color: #39445c;
+  width: min(276px, 100% - 16px); max-height: calc(100% - 16px); overflow: auto; padding: 8px; background: white; color: #374f50;
   box-shadow: var(--floating); border: 1px solid var(--line); border-radius: 10px;
 }
 .flow-quick-add > div { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding-left: 6px; font-size: 13px; font-weight: 600; }

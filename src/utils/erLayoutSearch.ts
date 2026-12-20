@@ -1,7 +1,9 @@
 import { diamondsByEdge, indexErDiamonds } from './erRelationNormalize'
 import { measureErLayout } from './erLayoutQuality'
 import { gridChenLayout } from './erCompactLayout'
-import { gridRanker } from './erGridRank'
+import { routeRanker, type RouteRanker } from './erRouteRank'
+import routeWeights from '../models/routes.json'
+import { beatsBaseline, gridRanker } from './erGridRank'
 import gridWeights from '../models/grid.json'
 import type { ELK, ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api'
 import type { Node, Edge } from '@xyflow/react'
@@ -85,6 +87,14 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
     for (const variant of variants(candidate)) consider(rerouteWholeGraph(variant))
   }
   if (!best) throw new Error('No valid ER layout satisfying midpoint and collision constraints')
+  if (useModel && best.edges.length <= 15) {
+    const rank = routeRanker(routeWeights)
+    if (rank) {
+      const ranked = rerouteWholeGraph(best, rank)
+      const next=measureErLayout(ranked), base=measureErLayout(best)
+      if (next.length<=base.length && beatsBaseline(next,base)) return ranked
+    }
+  }
   return best
 }
 
@@ -280,7 +290,7 @@ function cardNearDiamond(points: number[][], atEnd: boolean, role?: string) {
 
 
 /** Refine all relationship halves together against every entity and diamond. */
-export function rerouteWholeGraph(config: Placement) {
+export function rerouteWholeGraph(config: Placement, rankRoutes?:RouteRanker) {
   const boxes = config.nodes.map((node) => {
     const diamond = node.type === 'erDiamond'
     const w = diamond ? 56 : estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14), h = diamond ? 32 : 44
@@ -320,7 +330,7 @@ export function rerouteWholeGraph(config: Placement) {
     return Math.abs(a.x + a.w / 2 - b.x - b.w / 2) + Math.abs(a.y + a.h / 2 - b.y - b.h / 2)
   }
   halves.sort((a, b) => Number(b.straight) - Number(a.straight) || distance(a) - distance(b))
-  const routed = new Map(routeRelations(boxes, halves, { routeOnly: true, separateOverlaps: true, skipCards: true }).map((route) => [route.id, route.points]))
+  const routed = new Map(routeRelations(boxes, halves, { rankRoutes, routeOnly: true, separateOverlaps: true, skipCards: true }).map((route) => [route.id, route.points]))
   return { nodes: config.nodes, edges: config.edges.map((edge) => {
     const a = routed.get(`${edge.id}:a`), b = routed.get(`${edge.id}:b`)
     const diamond = byEdge.get(edge.id)

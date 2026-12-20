@@ -1,3 +1,4 @@
+import { applyPositions, isPlaced } from './canvasGeometry'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
 import { safeLabel, fontSize, fontFamily, textWidth } from './diagramGeometry'
@@ -407,14 +408,17 @@ export function flowScene(nodes: DNode[], edges: Edge[], activity = false): Flow
   const paths: FlowPath[] = []
   if (!valid.length) return { placed: new Map(), paths, bounds: { x: 0, y: 0, width: 400, height: 300 } }
   const edgeList = edges || []
-  const manual = !activity && (valid.some(positioned) || valid.some(n => flowSymbol(n) !== flowKind(n.type)) ||
+  const manual = activity ? valid.some(n => isPlaced(n.data.views?.main)) : (valid.some(positioned) || valid.some(n => flowSymbol(n) !== flowKind(n.type)) ||
     edgeList.some(e => flowSide(e.data?.sourceSide) || flowSide(e.data?.targetSide)))
   // A fully positioned page can skip graph layout even during a live drag.
-  const layout: FlowLayout = manual && valid.every(positioned)
+  const layout: FlowLayout = manual && !activity && valid.every(positioned)
     ? { placed: new Map(), tree: new Map(), rank: new Map(), back: new Set(), rowBottom: new Map(), rowTop: new Map() }
     : flowLayout(valid, edgeList, activity)
   const { placed, tree, rank, back, rowBottom, rowTop } = layout
-  if (manual) for (const node of valid) {
+  if (activity && manual) {
+    const positions = applyPositions({ nodes }, [...placed.values()].map(box => ({ ...box, id: box.node.id })))
+    for (const b of positions) placed.set(b.id, { ...b, cx: b.x+b.w/2, cy: b.y+b.h/2 })
+  } else if (manual) for (const node of valid) {
     if (positioned(node)) placed.set(node.id, boxAt(node, nodeSize(node), node.data.x!, node.data.y!))
   }
   const boxes = [...placed.values()]

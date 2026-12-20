@@ -17,7 +17,8 @@ const started = new Date()
 const inputs = trainingInputs()
 const { roles } = await import('./trainRoles.ts')
 const { grid } = await import('./trainGrid.ts')
-const models = { roles, grid }
+const { routes } = await import('./trainRoutes.ts')
+const models = { roles, grid, routes }
 const outputs = Object.entries(models).map(([name, { content, training }]) => ({
   file: 'src/models/' + name + '.json', sha256: sha256(content), bytes: Buffer.byteLength(content), training,
 }))

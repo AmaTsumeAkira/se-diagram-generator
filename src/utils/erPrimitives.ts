@@ -29,6 +29,7 @@ export type ErBox = BoxStyle & {
   origin?: Point
 }
 type ErPath = {
+  relationship?: string
   kind: 'path'
   points: Point[]
   weight: number
