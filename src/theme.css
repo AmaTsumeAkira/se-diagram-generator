@@ -1,0 +1,120 @@
+:root {
+  --surface: #fff;
+  --subtle: #fbfdfc;
+  --raised: #f6f9f8;
+  --hover: #e9f0ef;
+  --ink: #162d2c;
+  --body-text: #374f50;
+  --muted: #607573;
+  --quiet: #819693;
+  --line: #dce7e4;
+  --border-strong: #c9dad6;
+  --accent: #0f766e;
+  --accent-hover: #115e59;
+  --accent-soft: #e6f6f1;
+  --accent-border: #7bcabe;
+  --selected-bg: #daf3ec;
+  --primary: #0f766e;
+  --primary-hover: #115e59;
+  --toast: #213b3a;
+  --warning-bg: #fffbeb;
+  --warning-text: #92400e;
+  --danger-bg: #fff1f2;
+  --danger: #c92436;
+  --blank-canvas: white;
+  --canvas: #f6f9f8;
+  --dot: #d6e2df;
+  --drawing: black;
+  --floating: 0 2px 5px #0b3f3a08, 0 4px 14px #0b3f3a08;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #172322;
+    --subtle: #14201f;
+    --raised: #202f2e;
+    --hover: #2a3b39;
+    --ink: #edf6f4;
+    --body-text: #cddedb;
+    --muted: #a0b6b2;
+    --quiet: #8fa6a2;
+    --line: #304341;
+    --border-strong: #48615e;
+    --accent: #64deca;
+    --accent-hover: #98f2df;
+    --accent-soft: #193f39;
+    --accent-border: #3f897d;
+    --selected-bg: #1a4b43;
+    --primary: #10776c;
+    --primary-hover: #117f72;
+    --toast: #354e4b;
+    --warning-bg: #40311c;
+    --warning-text: #ffd085;
+    --danger-bg: #46242a;
+    --danger: #ff939b;
+    --canvas: #101918;
+    --blank-canvas: #101918;
+    --dot: #2b3f3c;
+    --drawing: #dcebe8;
+    --floating: 0 2px 6px #0003, 0 6px 18px #0002;
+    --color-gray-50: var(--subtle);
+    --color-gray-100: var(--raised);
+    --color-gray-200: var(--line);
+    --color-gray-300: var(--border-strong);
+    --color-gray-400: var(--quiet);
+    --color-gray-500: var(--muted);
+    --color-gray-600: var(--body-text);
+    --color-gray-700: var(--ink);
+    --color-slate-50: var(--subtle);
+    --color-slate-100: var(--raised);
+    --color-slate-200: var(--line);
+    --color-slate-400: var(--quiet);
+    --color-slate-500: var(--muted);
+    --color-slate-600: var(--body-text);
+    --color-slate-700: var(--ink);
+    --color-teal-50: var(--accent-soft);
+    --color-teal-100: var(--selected-bg);
+    --color-teal-200: var(--accent-border);
+    --color-teal-700: var(--accent);
+    --color-amber-50: var(--warning-bg);
+    --color-amber-200: #765a31;
+    --color-amber-300: #836039;
+    --color-amber-600: var(--warning-text);
+    --color-amber-700: var(--warning-text);
+    --color-amber-800: var(--warning-text);
+    --color-amber-900: var(--warning-text);
+    --color-red-50: var(--danger-bg);
+    --color-red-500: var(--danger);
+    --color-red-600: var(--danger);
+    --color-red-700: var(--danger);
+    --color-red-800: var(--danger);
+    --color-green-50: var(--accent-soft);
+    --color-green-600: var(--accent);
+  }
+
+  .bg-white { background-color: var(--surface); }
+  .text-black { color: var(--ink); }
+  .border-black { border-color: var(--accent); }
+  .bg-black { background-color: var(--primary); }
+  .workspace-canvas .canvas-content { --xy-edge-stroke-default: var(--drawing); }
+
+  /* Only recolor live shapes. SVG and bitmap exports keep the original paper colors. */
+  .canvas-content [fill="#fff"] { fill: var(--surface); }
+  .canvas-content [fill="#f7f7f7"] { fill: var(--raised); }
+  .canvas-content [fill="#888"] { fill: var(--muted); }
+  .canvas-content [fill="#f0f0f0"] { fill: var(--hover); }
+  .canvas-content :is([fill="#000"], [fill="#333"], [fill="#555"]) { fill: var(--drawing); }
+  .canvas-content [stroke="#000"] { stroke: var(--drawing); }
+  .canvas-content [stroke="#fff"] { stroke: var(--canvas); }
+  .canvas-content [fill="#0f766e"] { fill: var(--accent); }
+  .canvas-content [stroke="#0f766e"] { stroke: var(--accent); }
+  .canvas-content .react-flow__edge:not(.selected) .react-flow__edge-path { stroke: var(--drawing) !important; }
+  .canvas-content .react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent) !important; }
+  .canvas-content .react-flow__arrowhead polyline { fill: var(--drawing) !important; stroke: var(--drawing) !important; }
+  .canvas-content .flow-edge-label { stroke: var(--canvas); }
+  .flow-symbols svg [fill]:not([fill="none"]) { fill: var(--raised); }
+  .flow-symbols svg { fill: var(--raised); }
+  .canvas-content [stroke="#eee"] { stroke: var(--line); }
+  .shelf-template img, #guide figure img { background: white; filter: invert(1) brightness(.88); }
+  #guide figure img { border-radius: 8px; }
+}

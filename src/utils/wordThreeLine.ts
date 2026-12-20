@@ -81,7 +81,16 @@ export async function threeLineDocx(columns: WordColumn[], tables: WordTable[], 
 export type DocumentOptions = {
   margin: number
   font: '宋体'|'微软雅黑'|'仿宋'
-  images: string[]
+  images: { svg: string; pngBase64: string }[]
+}
+
+/** A single DrawingML picture with an Office SVG extension. Older
+ * readers use the ordinary PNG reference at the same physical size. */
+export function wordImageFill(id: number) {
+  return `<pic:blipFill><a:blip r:embed="rPic${id}">
+<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">
+<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rSvg${id}"/>
+</a:ext></a:extLst></a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
 }
 
 const headings = [1,2,3].map((level,i)=>`<w:style w:type="paragraph" w:styleId="Heading${level}">
@@ -93,14 +102,20 @@ export async function packageWord(body: string, options?:DocumentOptions) {
   const zip = new JSZip()
   const images = options?.images ?? []
   const margin = options?.margin ?? 1440
-  const imageLinks = images.map((data,i)=>{
-    zip.file('word/media/figure'+(i+1)+'.png',data,{base64:true,compression:'STORE'})
-    return `<Relationship Id="rPic${i+1}" Type="${rel}/image" Target="media/figure${i+1}.png"/>`
+  const imageLinks = images.map(({ svg, pngBase64 }, i) => {
+    const id = i + 1
+    const stem = `media/figure${id}`
+    zip.file(`word/${stem}.png`, pngBase64, { base64: true, compression: 'STORE' })
+    zip.file(`word/${stem}.svg`, svg)
+    return `<Relationship Id="rPic${id}" Type="${rel}/image" Target="${stem}.png"/>
+<Relationship Id="rSvg${id}" Type="${rel}/image" Target="${stem}.svg"/>`
   }).join('')
   const font=options && ['宋体','微软雅黑','仿宋'].includes(options.font)?options.font:'宋体'
   zip.file('[Content_Types].xml', `${xml}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>${images.length?'<Default Extension="png" ContentType="image/png"/>':''}
+<Default Extension="xml" ContentType="application/xml"/>${images.length ? `
+<Default Extension="png" ContentType="image/png"/>
+<Default Extension="svg" ContentType="image/svg+xml"/>` : ''}
 <Override PartName="/word/document.xml" ContentType="${mime}.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="${mime}.styles+xml"/></Types>`)
   zip.file('_rels/.rels', `${xml}<Relationships xmlns="${packageRel}">

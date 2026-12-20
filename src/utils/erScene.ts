@@ -1,4 +1,6 @@
-import { compactIslands, retainedOrbits } from './erIslandLayout'
+import { treeCells } from './erTreeGrid'
+import { erFootprint } from './erAspect'
+import { compactIslands, retainedOrbits, tableStar } from './erIslandLayout'
 import { isPresetPlacement } from '../data/erPresetPlacement'
 import { localRoutes, manualErView, viewRoutes } from './erViewRoutes'
 import { compactChenLayout, diamondHalfWidth, orthogonalLines } from './erCompactLayout'
@@ -7,10 +9,10 @@ import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData, DiagramConfig, ERField, ERNotation } from '../types/diagram'
 import { safeLabel, fontFamily, textWidth, bounds, erGroupBox } from './diagramGeometry'
 import { indexErDiamonds } from './erRelationNormalize'
-import { arrangeFields, arrangeStar, connect, fieldLine, fieldRing, intersects, planLinks, treeCells, FIELD_RY, LINK_RY } from './erFieldRouting'
+import { arrangeFields, arrangeStar, connect, fieldLine, fieldRing, intersects, planLinks, FIELD_RY, LINK_RY } from './erFieldRouting'
 import { hasOrthogonalAnchors, isOrtho, diamondOnPath, collectERRelations, routeRelations, scoreLayout, anchorOutside, type ERRelationInput, type ERBoxInput } from './erRouting'
 import { erTextWidth, estimateEntityWidth, ringOrderedCells, ER_ENTITY_FONT } from './erLayout'
-import { rectangle, path, centeredShape, textBox, scene, type Primitive } from './erPrimitives'
+import { rectangle, path, centeredShape, textBox, scene, type ErBox, type Primitive } from './erPrimitives'
 
 type DNode = Node<DiagramNodeData>
 
@@ -87,6 +89,27 @@ function erHubGrid(entities: DNode[], edges: Edge[], rows: number, cols: number)
     if (id) ringAssign.set(id, cell)
   })
   return ringAssign
+}
+
+/** A square grid of wide labels is already landscape. Measure both axis
+ * assignments before routing, keeping labels upright and pinned grids intact. */
+function fitGrid(
+  entities: DNode[],
+  size: (node: DNode) => { w: number; h: number },
+  gapX: number,
+  gapY: number,
+) {
+  if (entities.length < 3 || entities.some(({ data }) => data.row == null || data.col == null)) return entities
+  const slots = entities.map(n => ({ row: n.data.row!, col: n.data.col!, ...size(n) }))
+  const span = (axis: 'row' | 'col', dim: 'w' | 'h', gap: number) => {
+    const sizes = new Map<number, number>()
+    for (const s of slots) sizes.set(s[axis], Math.max(sizes.get(s[axis]) ?? 0, s[dim]))
+    return [...sizes.values()].reduce((a, b) => a + gap + b, -gap)
+  }
+  const normal = erFootprint(span('col', 'w', gapX), span('row', 'h', gapY))
+  const swapped = erFootprint(span('row', 'w', gapX), span('col', 'h', gapY))
+  if (swapped >= normal) return entities
+  return entities.map(n => ({ ...n, data: { ...n.data, row: n.data.col, col: n.data.row } }))
 }
 
 // 自动布局的直连图和字段图共用表格型的枢纽位置，手动坐标保持原样。
@@ -479,7 +502,7 @@ function erGroupFrames(
     members.push(p)
     groups.set(g, members)
   }
-  const out: Primitive[] = []
+  const out: ErBox[] = []
   for (const [name, members] of groups) {
     const { x, y, w, h } = erGroupBox(members, name)
     out.push(rectangle(x, y, w, h, { fill: 'none', dashed: true, weight: 1.2 }))
@@ -602,11 +625,14 @@ function routeSpread(boxes: ERBoxInput[], relations: ERRelationInput[], avoidDia
   return routeRelations(boxes, relations, options)
 }
 
-function prepareEr(nodes: DNode[], edges: Edge[], packed?: DiagramConfig) {
-  const entities = autoErGrid(nodes.filter((n) => n.type === 'erEntity'), edges)
+function prepareEr(nodes: DNode[], edges: Edge[], packed?: DiagramConfig, automatic = false) {
+  const grid = autoErGrid(nodes.filter((n) => n.type === 'erEntity'), edges)
   const diamonds = nodes.filter((n) => n.type === 'erDiamond')
   const entWOf = (ent: DNode) =>
     estimateEntityWidth(String(ent.data.label || ''), (ent.data.fontSize as number) || ER_ENTITY_FONT)
+  const cellW = Math.max(0, ...grid.map(entWOf))
+  const entities = !packed && automatic
+    ? fitGrid(grid, () => ({ w: cellW, h: 44 }), 132, 138) : grid
   const pos = placeErEntities(entities, entWOf)
   const { relations } = collectERRelations(
     diamonds.map((d) => ({ id: d.id, label: String(d.data.label || '') })),
@@ -626,8 +652,8 @@ function prepareEr(nodes: DNode[], edges: Edge[], packed?: DiagramConfig) {
 }
 
 /** 表示法二：只有实体连接 —— 不画菱形，实体之间直接连线，两端标基数，线中段标联系名 */
-function layoutDirect(nodes: DNode[], edges: Edge[], packed?: DiagramConfig) {
-  const { entities, pos, relations, routed } = prepareEr(nodes, edges, packed)
+function layoutDirect(nodes: DNode[], edges: Edge[], packed?: DiagramConfig, automatic = false) {
+  const { entities, pos, relations, routed } = prepareEr(nodes, edges, packed, automatic)
   const entH = 44
 
   const placer = makeLabelPlacer(
@@ -671,6 +697,7 @@ function layoutDirect(nodes: DNode[], edges: Edge[], packed?: DiagramConfig) {
   }
 
   const bb = bounds([
+    ...frames,
     ...Array.from(pos.values()).map((p) => ({ x: p.x, y: p.y, w: p.w, h: entH })),
     ...routed.flatMap((rd) => rd.points.map((pt) => ({ x: pt[0], y: pt[1], w: 0, h: 0 }))),
   ])
@@ -713,7 +740,7 @@ export function prepareAttributeScene({ nodes, edges }: DiagramConfig) {
     // Ambiguous comments should never make distinct fields indistinguishable.
     return [e.id, new Set(names).size === names.length ? names : fieldsOf(e).map(f => f.name)]
   }))
-  const rxOf = (text: string) => Math.max(28, Math.ceil(erTextWidth(text, 13) / 2) + 10)
+  const rxOf = (text: string) => Math.max(27, Math.ceil(erTextWidth(text, 13) / 2) + 9)
   const ENT_H = 36
   const entWOf = (ent: DNode) => Math.max(76, erTextWidth(String(ent.data.label || '')) + 22)
   const { relations } = collectERRelations(diamonds.map(n => ({ id: n.id, label: n.data.label })), edges)
@@ -730,14 +757,18 @@ export function prepareAttributeScene({ nodes, edges }: DiagramConfig) {
     const unitOf = new Map(entities.map(e =>
       [e.id, fieldRing(pos.get(e.id)!, widths.get(e.id)!, degree.get(e.id) ?? 0, scales.get(e.id))]))
     // 按字段环的外接框展开网格，保持整行、整列对齐，给分组标题留出空隙。
-    const compact = automatic && compactIslands(entities,relations,unitOf,44,36,true)
+    const compact = automatic && compactIslands(entities, relations, unitOf, 28, 20, true)
     if (compact) recenter(pos,compact)
     const star = !compact && automatic && arrangeStar(pos, unitOf, relations)
     if (!compact && !star && entities.every(e => e.data.x == null && e.data.y == null && (e.data.row != null || entities.length <= 2))) {
       const cols = Math.max(2, Math.ceil(Math.sqrt(entities.length)))
+      const grid = automatic ? fitGrid(entities, e => {
+        const { hw, hh } = unitOf.get(e.id)!
+        return { w: 2 * hw, h: 2 * hh }
+      }, 48, 42) : entities
       const axis = (axis: 'row' | 'col', gap: number) => {
         const sizes = new Map<number, number>()
-        const keys = entities.map(({ id, data }, i) => {
+        const keys = grid.map(({ id, data }, i) => {
           const key = data[axis] ?? (axis === 'col' ? i % cols : Math.floor(i / cols))
           const half = unitOf.get(id)![axis === 'col' ? 'hw' : 'hh']
           sizes.set(key, Math.max(sizes.get(key) ?? 0, half))
@@ -975,7 +1006,10 @@ function layoutTable(nodes: DNode[], edges: Edge[], automatic = false) {
   }
   const heightOf = (ent: DNode) => HEAD + fieldsOf(ent).length * ROW + 6
 
-  const entities = nodes.filter((n) => n.type === 'erEntity')
+  const tables = nodes.filter((n) => n.type === 'erEntity')
+  const entities = automatic
+    ? fitGrid(tables, n => ({ w: widthOf(n), h: Math.max(120, heightOf(n)) }), 82, 74)
+    : tables
   const diamonds = nodes.filter((n) => n.type === 'erDiamond')
 
   // ── 正方排布（√n 列）+ 中心向外填位 ──
@@ -1111,18 +1145,24 @@ function layoutTable(nodes: DNode[], edges: Edge[], automatic = false) {
     }
   }
 
-  if (automatic) {
+  const custom = nodes.some(n => n.data.views?.table)
+  const star = automatic && !custom && !entities.some(e => e.data.group) ? tableStar(pos, relations) : undefined
+  if (star) recenter(pos, star.centers)
+  else if (automatic) {
     const compact = compactIslands(entities, relations,
-      new Map([...pos].map(([id,p]) => [id,{hw:p.w/2,hh:p.h/2}])), 86,78)
+      new Map([...pos].map(([id,p]) => [id,{hw:p.w/2,hh:p.h/2}])), 72, 60)
     if (compact) recenter(pos,compact)
   }
-  const routed = nodes.some(n => n.data.views?.table) ? viewRoutes(boxesOf(pos), relations, nodes, 'table') : routeSpread(boxesOf(pos), relations)
+  const routed = custom ? viewRoutes(boxesOf(pos), relations, nodes, 'table')
+    : star?.routes ?? routeSpread(boxesOf(pos), relations)
 
   const placer = makeLabelPlacer(
     entities.map((ent) => {
       const p = pos.get(ent.id)!
       return { x: p.x, y: p.y, w: p.w, h: p.h }
     }),
+    'alphabetic',
+    routed.flatMap(({ points }) => points.slice(1).map((p, i): [number[], number[]] => [points[i], p])),
   )
 
   const paths: Primitive[] = []
@@ -1142,8 +1182,11 @@ function layoutTable(nodes: DNode[], edges: Edge[], automatic = false) {
       labels.push(erText(at.x, at.y, targetLabel(rel), 13))
     }
     if (rel?.label) {
-      const mid = midOfPolyline(rd.points)
-      const at = placer.place(mid[0], mid[1] - 10, rel.label, 12, labelAltPoints(rd.points))
+      const mid = star?.mids.get(rd.id) ?? midOfPolyline(rd.points)
+      const vertical = rd.points.every(point => point[0] === rd.points[0][0])
+      const at = vertical
+        ? placer.place(mid[0] + textWidth(rel.label, 12) / 2 + 8, mid[1] + 4, rel.label, 12, labelAltPoints(rd.points))
+        : placer.place(mid[0], mid[1] - 10, rel.label, 12, labelAltPoints(rd.points))
       labels.push(erText(at.x, at.y, rel.label, 12))
     }
   }
@@ -1176,6 +1219,7 @@ function layoutTable(nodes: DNode[], edges: Edge[], automatic = false) {
   const frames = erGroupFrames(entities, pos)
 
   const bb = bounds([
+    ...frames,
     ...Array.from(pos.values()).map((p) => ({ x: p.x, y: p.y, w: p.w, h: p.h })),
     ...routed.flatMap((rd) => rd.points.map((pt) => ({ x: pt[0], y: pt[1], w: 0, h: 0 }))),
   ])
@@ -1195,7 +1239,7 @@ function topologyGrid(nodes: DNode[], edges: Edge[], notation: ERNotation, packe
   const { relations } = collectERRelations(diamonds.map(n => ({ id: n.id, label: n.data.label })), edges)
   const widths = new Map(entities.map(n => [n.id, estimateEntityWidth(n.data.label, n.data.fontSize)]))
   const gridLimit = notation === 'attribute' && relations.length >= entities.length ? 28 : 16
-  const tree = !packed && notation === 'attribute' ? treeCells([...widths.keys()], relations) : undefined
+  const tree = !packed ? treeCells([...widths.keys()], relations) : undefined
   const cells = !tree && !packed && entities.length <= gridLimit && gridCandidates(widths, relations, 56, false).next().value
   const points = tree ?? new Map<string, { x: number; y: number }>()
   if (cells) {
@@ -1252,7 +1296,7 @@ export function erScene({ nodes, edges }: DiagramConfig, notation: ERNotation) {
   if (notation !== 'chen' && !(packed && notation === 'entity')) nodes = topologyGrid(nodes, edges, notation, packed)
   switch (notation) {
     case 'entity':
-      return layoutDirect(packed?.nodes ?? nodes, edges, packed)
+      return layoutDirect(packed?.nodes ?? nodes, edges, packed, automatic)
     case 'table':
       return layoutTable(nodes, edges, automatic)
     default:

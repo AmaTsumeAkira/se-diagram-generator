@@ -41,12 +41,13 @@ for (const config of [cases, sharedCase, placedCase]) {
   assert.equal(xml.split(anchor).length - 1, config.edges.length)
 }
 
-// Guard compactness without prescribing an orientation or exact coordinates.
+// Keep the overview suitable for a portrait Word page, from square to
+// moderately landscape, without imposing exact coordinates or excess margins.
 const preset = initialConfigs.er
 for (const mode of ['chen', 'entity', 'attribute', 'table'] as const) {
   const scene = erScene(preset, mode)
-  assert.ok(Math.max(scene.w, scene.h) / Math.min(scene.w, scene.h) < 2, mode)
-  assert.ok(Math.max(scene.w, scene.h) < 1600, mode)
+  assert.ok(scene.w >= scene.h && scene.w / scene.h <= 1.5, mode)
+  assert.ok(scene.w <= (mode === 'chen' || mode === 'entity' ? 850 : 1250), mode)
   const canvas = canvasScene('er', preset, mode)
   const issues = checkDiagram('er', preset, canvas)
   assert.deepEqual(

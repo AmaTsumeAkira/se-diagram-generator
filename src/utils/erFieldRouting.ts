@@ -10,38 +10,6 @@ type Ring = { a: number; b: number; hw: number; hh: number }
 export const FIELD_RY = 15
 export const LINK_RY = 18
 
-/** Compact H-tree layout. Alternating the split axis leaves a clear path
- * to each child without giving every internal vertex its own column. */
-export function treeCells(ids: string[], relations: ERRelationInput[]) {
-  if (ids.length < 12 || relations.length !== ids.length - 1) return
-  const children = new Map(ids.map(id => [id, [] as string[]]))
-  const parents = new Set<string>()
-  for (const { srcId, tgtId } of relations) {
-    const branch = children.get(srcId)
-    if (!branch || branch.length >= 2 || !children.has(tgtId) || parents.has(tgtId)) return
-    parents.add(tgtId)
-    branch.push(tgtId)
-  }
-  const root = ids.find(id => !parents.has(id))!
-  const levels = [{ id: root, depth: 0 }]
-  // Each child has exactly one parent. A separate cycle cannot be reached from root.
-  for (const { id, depth } of levels) {
-    for (const child of children.get(id)!.sort()) levels.push({ id: child, depth: depth + 1 })
-  }
-  const height = levels.at(-1)!.depth
-  // Keep the existing arrangement for chains and sparse, unbalanced trees.
-  if (levels.length !== ids.length || 2 ** height > ids.length) return
-  const cells = new Map([[root, { x: 0, y: 0 }]])
-  for (const { id, depth } of levels) {
-    const p = cells.get(id)!, remaining = height - depth
-    for (const [i, child] of children.get(id)!.entries()) {
-      const step = (i ? 1 : -1) * 2 ** Math.floor((remaining - 1) / 2)
-      cells.set(child, remaining % 2 ? { x: p.x, y: p.y + step } : { x: p.x + step, y: p.y })
-    }
-  }
-  return cells
-}
-
 /** Reserve an ellipse around the entity. Adjacent boxes are disjoint if
  * their chord is longer than the box diagonal in normalized circle space. */
 export function fieldRing(owner: ErPlaced, widths: number[], exits: number, scale = 1): Ring {
@@ -51,10 +19,10 @@ export function fieldRing(owner: ErPlaced, widths: number[], exits: number, scal
   // Keep a full orbit. The widest field only needs room beside its neighbours,
   // not a slot of the same width at every point around the ellipse.
   const pair = Math.max(...widths.map((r,i) => (r + widths[(i+1)%widths.length])/2))
-  const aspect = Math.min(.82,Math.max(.54, Math.sqrt(FIELD_RY / pair)))
+  const aspect = Math.min(.75, Math.max(.5, .9 * Math.sqrt(FIELD_RY / pair)))
   const chord = Math.hypot(pair + 3, (FIELD_RY + 3) / aspect) / Math.sin(Math.PI / slots)
-  const a = Math.ceil(scale * Math.max(owner.w / 2 + rx + 18, 76, chord, exits > 4 ? exits * 12 + rx : 0))
-  const b = Math.ceil(Math.max(owner.h / 2 + FIELD_RY + 19, a * aspect))
+  const a = Math.ceil(scale * Math.max(owner.w / 2 + rx + 14, 74, chord, exits > 4 ? exits * 12 + rx : 0))
+  const b = Math.ceil(Math.max(owner.h / 2 + FIELD_RY + 15, a * aspect))
   return { a, b, hw: a + rx, hh: b + FIELD_RY }
 }
 
@@ -132,7 +100,7 @@ function cardAt([x, y]: number[], [tx, ty]: number[]) {
   const alts: [number, number][] = []
   for (const along of [20, 13, 31, 44, 56, 70, 84, 98]) {
     if (along > 20 && along > dist - 10) break
-    for (const across of [14, -14, 20, -20]) {
+    for (const across of [14, -14, 20, -20, 9, -9]) {
       alts.push([x + along * dx + across * dy, y + along * dy - across * dx])
     }
   }

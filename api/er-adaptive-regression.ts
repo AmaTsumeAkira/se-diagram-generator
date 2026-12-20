@@ -84,6 +84,9 @@ function physicalScene(id: string, notation: 'entity' | 'table' | 'attribute') {
   const scene = erScene(parseDiagram(JSON.stringify(raw)), notation)
   const boxes = scene.boxes.filter(b => b.nodeId && b.kind === 'rectangle')
   const paths = scene.paths.slice(-endpoints.length)
+  if (id === 'star13' || id === 'star20' || id === 'library') {
+    assert.ok(scene.w >= scene.h && scene.w <= 1.65 * scene.h, id + ' / ' + notation)
+  }
   const label = id + ' / ' + notation
   const ports = paths.flatMap(path => [path[0], path.at(-1)!])
   assert.equal(new Set(ports.map(p => [p.x, p.y].join(','))).size, 2 * endpoints.length, label)
@@ -102,7 +105,14 @@ for (const notation of ['entity', 'table', 'attribute'] as const) {
   assert.ok(original.reduce((n, path) => n + path.length - 2, 0) <= 4)
   for (const id of ['long', 'library', 'star13', 'star20']) physicalScene(id, notation)
 }
-console.log('PASS physical ER views retain distinct, exact ports and stable warehouse routes')
+for (const id of ['tree15', 'tree31', 'tree63']) {
+  const raw = parseDiagram(JSON.stringify(sqlToERConfig(parseSql(fixture(id).sql))))
+  for (const mode of ['chen', 'entity', 'attribute', 'table'] as const) {
+    const scene = erScene(raw, mode)
+    assert.ok(scene.w >= scene.h && scene.w <= 1.6 * scene.h, id + ' / ' + mode)
+  }
+}
+console.log('PASS compact tree layouts, exact ER ports and stable warehouse routes')
 
 // Reproducible stress cases with unequal label widths and varying fan-out.
 let seed = 321123

@@ -32,6 +32,10 @@ a{color:#0f766e;text-underline-offset:4px}h1,h2{line-height:1.4}
 h1{font-size:clamp(22px,4vw,30px);margin:1em 0 .4em;text-wrap:balance}h2{font-size:20px;margin-top:2em}
 h1+div,h1+div+p{font-size:14px;color:#526968}hr{border:0;border-top:1px solid #d6e2df;margin:2em 0 1em}
 aside{background:#eff9f6;padding:12px 16px;border-left:3px solid #0f766e}
+@media (prefers-color-scheme:dark){
+body{background:#101918;color:#edf6f4}a{color:#64deca}h1+div,h1+div+p{color:#a0b6b2}
+aside{background:#193f39;border-color:#64deca}hr{border-color:#304341}
+}
 </style></head><body>${body}</body></html>\n`
 }
 

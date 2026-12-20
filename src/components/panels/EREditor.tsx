@@ -435,7 +435,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
               onChange={e=>setReportSettings({...reportSettings,font:e.target.value as ReportSettings['font']})}>
               {['宋体','仿宋','微软雅黑'].map(font=><option key={font}>{font}</option>)}
             </select></label>
-            <p>{enReport?'A4 · Uses the full SQL and matching approved relationships.':'A4 纸张，按完整 SQL 生成，沿用匹配的手改名称和已确认关系。'}</p>
+            <p>{enReport?'A4 · Uses the full SQL and matching approved relationships. Diagrams include SVG with a PNG fallback.':'按完整 SQL 生成 A4 文档，沿用匹配的手改名称和已确认关系。总图和实体属性图嵌入 SVG，不支持时显示 PNG。'}</p>
           </div>
         </details>
         {word?.status==='working' && <div className="er-sql-more"><span role="status">{wordProgress}</span>

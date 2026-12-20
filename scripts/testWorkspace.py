@@ -768,6 +768,50 @@ def split_download(ctx):
     page.close()
 
 
+def entity_vectors(ctx):
+    page = start(ctx)
+    tab(page, 'entity')
+    page.locator('#editor').get_by_text('快速导入', exact=True).click()
+    modal = page.get_by_role('dialog')
+    modal.locator('textarea').fill('图书 图书编号 书名\n读者 读者编号 姓名')
+    modal.locator('.dm-primary').click()
+    apply(page)
+    button(page, '导出图片').click()
+    svg = download(page, '下载分图 · 图书 · SVG')
+    diagram = ElementTree.fromstring(svg)
+    assert len(diagram.findall('{*}ellipse')) == 2
+    assert '图书编号' in list(diagram.itertext()) and diagram.find('.//{*}image') is None
+    with ZipFile(io.BytesIO(download(page, '下载分图 SVG ZIP'))) as parts:
+        assert all(n.endswith('.svg') for n in parts.namelist())
+        assert parts.read(next(n for n in parts.namelist() if n.endswith('-图书.svg'))) == svg
+    assert download(page, '下载分图 · 图书 · PNG').startswith(b'\x89PNG')
+    page.keyboard.press('Escape')
+
+    tab(page, 'er')
+    page.locator('.er-code').fill("CREATE TABLE users (id INT PRIMARY KEY, name TEXT COMMENT '姓名');"
+                                  "CREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users(id));")
+    with ZipFile(io.BytesIO(download(page, '数据库设计 Word'))) as doc:
+        types = ElementTree.fromstring(doc.read('[Content_Types].xml'))
+        assert types.find('{*}Default[@Extension="svg"]').get('ContentType') == 'image/svg+xml'
+        rels = ElementTree.fromstring(doc.read('word/_rels/document.xml.rels'))
+        targets = {r.get('Id'): 'word/' + r.get('Target') for r in rels}
+        embed = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed'
+        blips = ElementTree.fromstring(doc.read('word/document.xml')).findall('.//{*}blip')
+        assert len(blips) == 3
+        for i, blip in enumerate(blips):
+            assert doc.read(targets[blip.get(embed)]).startswith(b'\x89PNG')
+            extension = blip.find('.//{http://schemas.microsoft.com/office/drawing/2016/SVG/main}svgBlip')
+            data = doc.read(targets[extension.get(embed)])
+            assert b'paint-order' not in data and b'data-er-' not in data
+            fig = ElementTree.fromstring(data)
+            assert fig.find('.//{*}image') is None
+            if i == 0:
+                assert {'1', 'N'} <= set(fig.itertext())
+            else:
+                assert len(fig.findall('{*}ellipse')) == 2
+    page.close()
+
+
 def bundle(ctx):
     page = start(ctx)
     picker = page.locator('.project-picker')
@@ -906,7 +950,8 @@ if __name__ == '__main__':
             browser = getattr(playwright, engine).launch()
             try:
                 for case in [legacy_migration, drafts_and_export, flow_canvas, projects, simultaneous_edits, storage,
-                             interrupted, no_storage, delayed_import, review_names, review_class_relations, split_download, bundle]:
+                             interrupted, no_storage, delayed_import, review_names, review_class_relations, split_download,
+                             entity_vectors, bundle]:
                     ctx, errors = context(browser, dist)
                     try:
                         case(ctx)

@@ -1,3 +1,4 @@
+import { erFootprint, erRows } from './erAspect'
 import type { DiagramConfig } from '../types/diagram'
 import type { ERRelationInput } from './erRouting'
 import { clearSlot, isPlaced, union, type Point, type Rect } from './canvasGeometry'
@@ -6,7 +7,7 @@ import { textWidth } from './diagramGeometry'
 type Node = DiagramConfig['nodes'][number]
 type Extent = { hw: number; hh: number }
 type Centers = Map<string, Point>
-type Part = { cells: Centers; w: number; h: number }
+type Part = { cells: Centers; w: number; h: number; obstacles: Rect[] }
 const shift = (map: Centers, other: Centers, dx: number, dy: number) => {
   for (const [id, p] of other) map.set(id, { x: p.x + dx, y: p.y + dy })
 }
@@ -59,7 +60,7 @@ export function compactIslands(
       // Attached tables extend down into their own empty column. Only the
       // first table sets row pitch, the full column counts in final bounds.
       const h = horizontal ? Math.max(...members.map(m => m.hh)) : members[0].hh
-      clusters.set(id, { hw: w + (group ? 24 : 0), hh: h + (group ? 46 : 0) })
+      clusters.set(id, { hw: w + (group ? (rings ? 54 : 26) : 0), hh: h + (group ? 46 : 0) })
     }
     function coords(axis: 'x' | 'y', dim: 'hw' | 'hh', gap: number) {
       const radii = new Map<number, number>()
@@ -88,7 +89,7 @@ export function compactIslands(
     }
     // In a hub, centre paired satellites over the hub. Two short diagonals
     // use the empty middle of the row without reserving two extra columns.
-    if (rings && cells.size >= 5 && [...cells.keys()].every(id => !byId.get(id)?.data.group)) {
+    if (rings && cells.size === nodes.length && cells.size >= 5 && [...cells.keys()].every(id => !byId.get(id)?.data.group)) {
       const hub = [...cells.keys()].find(id => degree(id) === cells.size - 1)
       if (hub) {
         const mid = centers.get(hub)!
@@ -102,17 +103,37 @@ export function compactIslands(
         }
       }
     }
-    const bounds = union(
-      [...centers].map(([id, p]) => {
-        const { hw, hh } = sizes.get(id)!
-        const title = byId.get(id)?.data.group
-        const px = title ? Math.max(24, textWidth(title, 12) / 2 + 20 - hw) : 0
-        return { x: p.x - hw - px, y: p.y - hh - (title ? 42 : 0), w: 2 * (hw + px), h: 2 * hh + (title ? 60 : 0) }
-      })
-    )
+    const obstacles: Rect[] = []
+    const grouped = new Map<string, Rect[]>()
+    for (const [id, p] of centers) {
+      const { hw, hh } = sizes.get(id)!
+      const box = { x: p.x - hw, y: p.y - hh, w: 2 * hw, h: 2 * hh }
+      const title = byId.get(id)!.data.group
+      if (!title) obstacles.push(box)
+      else {
+        const members = grouped.get(title) ?? []
+        members.push(box)
+        grouped.set(title, members)
+      }
+    }
+    for (const [title, members] of grouped) {
+      const b = union(members)
+      const pad = rings ? 15 : 26, top = rings ? 40 : 52
+      const w = Math.max(b.w + 2 * pad, textWidth(title, 12) + 40)
+      obstacles.push({ x: b.x + (b.w - w) / 2, y: b.y - top, w, h: b.h + top + pad })
+    }
+    const bounds = union(obstacles)
     const placed: Centers = new Map()
     shift(placed, centers, -bounds.x, -bounds.y)
-    return { cells: placed, w: bounds.w, h: bounds.h }
+    // Reserve each relation corridor as well as the boxes on either end.
+    for (const [id, p] of centers) for (const other of adj.get(id)!) {
+      const q = centers.get(other)
+      if (id >= other || !q) continue
+      obstacles.push({ x: Math.min(p.x, q.x) - 32, y: Math.min(p.y, q.y) - 20,
+        w: Math.abs(p.x - q.x) + 64, h: Math.abs(p.y - q.y) + 40 })
+    }
+    for (const o of obstacles) { o.x -= bounds.x; o.y -= bounds.y }
+    return { cells: placed, w: bounds.w, h: bounds.h, obstacles }
   }
 
   for (const { id } of nodes) {
@@ -138,7 +159,8 @@ export function compactIslands(
             seen.add(other)
           }
       const m = Math.ceil(Math.sqrt(n))
-      for (const cols of new Set(n <= 3 ? [1, m, n] : [m, Math.max(2, m - 1), Math.min(n, m + 1)])) {
+      const columns = n === 2 ? [2] : Array.from({ length: Math.min(n, m + 2) }, (_, i) => i + 1)
+      for (const cols of columns) {
         variants.push(
           new Map(
             order.map((k, i) => {
@@ -168,6 +190,14 @@ export function compactIslands(
         })
         variants.push(cells)
       }
+      // A three-way junction may also run horizontally. An attached
+      // module on its right can then share a row with the other leaves.
+      if (leaves.length === 3) {
+        for (const dy of [-1, 1]) variants.push(new Map([
+          [hub, { x: 0, y: 0 }], [leaves[0], { x: 1, y: 0 }],
+          [leaves[1], { x: -1, y: 0 }], [leaves[2], { x: 0, y: dy }],
+        ]))
+      }
     } else return
     const variantsMeasured: Part[] = []
     for (const cells of variants) {
@@ -189,53 +219,68 @@ export function compactIslands(
     if (!variantsMeasured.length) return
     parts.push(variantsMeasured)
   }
-  // Try a few shelf widths and both orientations. Penalise page overflow
-  // more than whitespace so the result remains legible at fit-to-page scale.
   parts.sort((a, b) => a[0].w - b[0].w)
-  const goal = 1.28
-  const total = parts.reduce((s, list) => s + list[0].w * list[0].h, 0)
-  let best: Centers | undefined,
-    least = Infinity
-  for (const aspect of [0.65, 1, goal, 2.25, 3])
+  const space = 22
+  let best: Centers | undefined, least = Infinity
+  function pack(chosen: Part[]) {
+    const { offsets, score } = erRows(chosen, space, chosen.length <= 2 ? [0, Infinity] : undefined)
+    if (score >= least) return
+    const centers: Centers = new Map()
+    chosen.forEach((part, i) => shift(centers, part.cells, offsets[i].x, offsets[i].y))
+    best = centers
+    least = score
+  }
+  // Slide a second module into the free corners of the first. Only
+  // consider offsets at which the horizontal overlap of two boxes changes.
+  function nest(a: Part, b: Part) {
+    const shifts = new Set([0, a.w - b.w, (a.w - b.w) / 2])
+    // Keep field columns aligned across modules so A4 cuts can fall
+    // between complete orbits. Table rows can interleave more freely.
+    if (!rings) {
+      for (const u of a.obstacles) for (const v of b.obstacles) {
+        shifts.add(u.x + u.w + space - v.x)
+        shifts.add(u.x - v.x - v.w - space)
+      }
+    }
+    for (const dx of shifts) {
+      const w = Math.max(a.w, dx + b.w) - Math.min(0, dx)
+      if (w > least || dx >= a.w || dx + b.w <= 0) continue
+      let dy = 0
+      for (const u of a.obstacles) for (const v of b.obstacles) {
+        if (v.x + dx < u.x + u.w + space && v.x + dx + v.w + space > u.x) {
+          dy = Math.max(dy, u.y + u.h + space - v.y)
+        }
+      }
+      if (dy >= a.h || w * Math.max(a.h, dy + b.h) > Math.max(a.w, b.w) * (a.h + b.h + space)) continue
+      const score = erFootprint(w, Math.max(a.h, dy + b.h))
+      if (score >= least) continue
+      const centers: Centers = new Map()
+      shift(centers, a.cells, Math.max(0, -dx), 0)
+      shift(centers, b.cells, Math.max(0, dx), dy)
+      best = centers
+      least = score
+    }
+  }
+  // Try forest combinations exactly for small inputs. For many components
+  // limit the number of candidates to keep edits responsive.
+  if (parts.length === 1) for (const p of parts[0]) pack([p])
+  else if (parts.length === 2) {
+    for (const a of parts[0]) for (const b of parts[1]) {
+      pack([a, b])
+      if (nodes.length <= 20) {
+        nest(a, b)
+        nest(b, a)
+      }
+    }
+  } else {
     for (const weight of [0.55, 1, 1.5, 2.25, 3]) {
       const chosen = parts.map(variants => {
         const score = (p: Part) => Math.max(p.w, p.h * weight) + 0.2 * (p.w + p.h)
         return variants.reduce((a, b) => (score(a) <= score(b) ? a : b))
       })
-      const widest = Math.max(...chosen.map(c => c.w))
-      const limit = Math.max(Math.sqrt(total * aspect), widest)
-      const centers: Centers = new Map()
-      const space = 26
-      let width = 0,
-        height = 0
-      for (let i = 0; i < chosen.length; ) {
-        let end = i,
-          w = 0,
-          h = 0
-        while (
-          end < chosen.length &&
-          (end === i || w + space + chosen[end].w <= limit || (aspect === 3 && parts.length === 2))
-        ) {
-          w += chosen[end].w + (end === i ? 0 : space)
-          h = Math.max(h, chosen[end].h)
-          end++
-        }
-        let x = Math.max(0, widest - w) / 2
-        width = Math.max(width, w)
-        for (; i < end; i++) {
-          const block = chosen[i]
-          shift(centers, block.cells, x, height + (h - block.h) / 2)
-          x += block.w + space
-        }
-        height += h + space
-      }
-      height -= space
-      const score = Math.max(width, height * goal) + 0.32 * Math.sqrt(width * height)
-      if (score < least) {
-        best = centers
-        least = score
-      }
+      pack(chosen)
     }
+  }
   return best
 }
 
@@ -290,4 +335,66 @@ export function retainedOrbits(
     occupied.push({ ...bounds, ...slot })
   }
   return result
+}
+
+/** Wide table boxes fit more naturally in side columns than in two long
+ * rows. Keep one or two neighbours above and below the hub and route the
+ * side branches through separate vertical lanes in order of distance. */
+export function tableStar(boxes: Map<string, Rect>, relations: ERRelationInput[]) {
+  if (relations.length < 9 || boxes.size !== relations.length + 1) return
+  const first = relations[0]
+  const hub = [first.srcId, first.tgtId].find(id =>
+    relations.every(r => (r.srcId === id) !== (r.tgtId === id)))
+  if (!hub || !boxes.has(hub)) return
+  const leaves = relations.map(r => r.srcId === hub ? r.tgtId : r.srcId)
+  if (new Set(leaves).size !== leaves.length || !leaves.every(id => boxes.has(id))) return
+  const root = boxes.get(hub)!
+  const width = Math.max(...leaves.map(id => boxes.get(id)!.w))
+  const height = Math.max(...leaves.map(id => boxes.get(id)!.h))
+  const caption = Math.max(...relations.map(r => textWidth(r.label, 12)))
+  const candidate = (top: number) => {
+    const n = Math.ceil(leaves.length / 2) - top
+    const reach = Math.max(root.w / 2, top === 1 ? width / 2 : width + 10)
+    const channel = reach + 84 + caption + Math.floor(n / 2) * 26
+    const w = 2 * (channel + width)
+    const h = Math.max(n * (height + 22) - 22, root.h + 2 * (height + 72))
+    return { top, reach, channel, score: erFootprint(w, h) }
+  }
+  const { top, reach, channel } = [candidate(1), candidate(2)].reduce((a,b) => a.score <= b.score ? a : b)
+  const centers: Centers = new Map([[hub, { x: 0, y: 0 }]])
+  const routes = []
+  const mids = new Map<string, number[]>()
+  for (const [i, leaf] of leaves.entries()) {
+    const r = relations[i], box = boxes.get(leaf)!
+    const sign = i % 2 ? 1 : -1
+    const row = Math.floor(i / 2)
+    let points: number[][]
+    if (row < top) {
+      const side = top === 1 ? 0 : row ? 1 : -1
+      const port = side * (Math.min(root.w / 2, box.w) - 12)
+      centers.set(leaf, { x: side * (box.w / 2 + 10), y: sign * ((root.h + box.h) / 2 + 72) })
+      points = [[port, sign * root.h / 2], [port, sign * (root.h / 2 + 72)]]
+    } else {
+      const count = Math.ceil((leaves.length - i % 2) / 2) - top
+      const j = row - top
+      const offset = j - (count - 1) / 2
+      const y = offset * (height + 22)
+      const port = offset * (root.h - 20) / (count - 1)
+      const lane = sign * (reach + 22 + Math.min(j, count - j - 1) * 26)
+      centers.set(leaf, { x: sign * (channel + box.w / 2), y })
+      points = [[sign * root.w / 2, port]]
+      if (offset) points.push([lane, port], [lane, y])
+      points.push([sign * channel, y])
+    }
+    // Put both multiplicities and the verb on the clear terminal leg.
+    // The short parallel segments by the central table have no label room.
+    const [x, y] = points.at(-2)!, [u, v] = points.at(-1)!
+    mids.set(r.id, [(x + u) / 2, (y + v) / 2])
+    const nearHub = x === u ? { x: x - 14, y: y + sign * 18 + 4 } : { x: x + sign * 14, y: y - 10 }
+    const nearLeaf = x === u ? { x: u - 14, y: v - sign * 18 + 4 } : { x: u - sign * 14, y: v - 10 }
+    routes.push(r.srcId === hub
+      ? { id: r.id, points, srcCardAt: nearHub, tgtCardAt: nearLeaf }
+      : { id: r.id, points: points.reverse(), srcCardAt: nearLeaf, tgtCardAt: nearHub })
+  }
+  return { centers, routes, mids }
 }

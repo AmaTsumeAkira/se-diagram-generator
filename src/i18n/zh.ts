@@ -309,6 +309,7 @@ CREATE TABLE orders (
     splitExport: '下载分图',
     fullLabel: '全图',
     splitLabel: '分图',
+    entitySvgHint: '插入 Word 时，下载 SVG，再在 Word 中选择「插入 → 图片」。放大后文字和线条仍然清晰。右键复制预览会得到位图。',
     generating: '生成中...',
     copyHint: '右键图片 → 复制图片，直接在论文/文档中粘贴即可。分图下载较多时浏览器可能拦截，请留意地址栏提示。',
   },

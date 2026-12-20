@@ -1,3 +1,4 @@
+import { erRows } from './erAspect'
 import { diamondsByEdge, indexErDiamonds } from './erRelationNormalize'
 import { measureErLayout } from './erLayoutQuality'
 import { gridChenLayout } from './erCompactLayout'
@@ -380,13 +381,11 @@ function packComponents(config: Placement) {
     const minX = Math.min(...bounds.map((box) => box.x)), minY = Math.min(...bounds.map((box) => box.y))
     return { members, minX, minY, w: Math.max(...bounds.map((box) => box.x + box.w)) - minX, h: Math.max(...bounds.map((box) => box.y + box.h)) - minY }
   }).sort((a, b) => b.members.length - a.members.length || b.w * b.h - a.w * a.h)
-  const targetWidth = Math.max(boxes[0].w, Math.sqrt(boxes.reduce((sum, box) => sum + (box.w + 64) * (box.h + 64), 0)) * 1.4)
+  const { offsets } = erRows(boxes, 44)
   const shifts = new Map<string, { x: number; y: number }>()
-  let x = 0, y = 0, rowHeight = 0
-  for (const box of boxes) {
-    if (x && x + box.w > targetWidth) { x = 0; y += rowHeight + 64; rowHeight = 0 }
+  for (const [i, box] of boxes.entries()) {
+    const { x, y } = offsets[i]
     for (const node of box.members) shifts.set(node.id, { x: x - box.minX, y: y - box.minY })
-    x += box.w + 64; rowHeight = Math.max(rowHeight, box.h)
   }
   return {
     nodes: config.nodes.map((node) => { const shift = shifts.get(node.id)!; return { ...node, data: { ...node.data, x: Number(node.data.x) + shift.x, y: Number(node.data.y) + shift.y } } }),

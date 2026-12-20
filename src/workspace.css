@@ -12,7 +12,7 @@
 .app-bar {
   padding: 0 20px;
   min-height: 64px;
-  background-color: white;
+  background-color: var(--surface);
   border-bottom: 1px solid var(--line);
   z-index: 12;
 }
@@ -43,23 +43,23 @@
   font-weight: 540;
   gap: 7px;
   white-space: nowrap;
-  color: #374f50;
+  color: var(--body-text);
 }
 .toolbar-action { padding: 0 14px; }
 .toolbar-icon { width: 36px; list-style: none; }
 .toolbar-icon::-webkit-details-marker { display: none; }
-.toolbar-icon:hover:not(:disabled), .app-actions details[open] summary, .editor-hide:hover, .contact-action:hover { background: #f0f5f4; }
+.toolbar-icon:hover:not(:disabled), .app-actions details[open] summary, .editor-hide:hover, .contact-action:hover { background: var(--raised); }
 .app-bar button:disabled { opacity: .4; }
 .contact-action { padding: 0 6px; color: var(--muted); }
-.import-action { border: 1px solid #d6e2df; box-shadow: 0 1px 2px #0b3f3a09; }
-.import-action:hover { color: var(--accent); border-color: #a8ded3; background: #f4faf8; }
+.import-action { border: 1px solid var(--line); box-shadow: 0 1px 2px #0b3f3a09; }
+.import-action:hover { color: var(--accent); border-color: var(--accent-border); background: var(--subtle); }
 .export-action {
-  background-color: var(--accent);
+  background-color: var(--primary);
   color: white;
   box-shadow: inset 0 1px 0 #ffffff26, 0 2px 4px #0f766e22;
   padding: 0 16px;
 }
-.export-action:not(:disabled):hover { background-color: var(--accent-hover); }
+.export-action:not(:disabled):hover { background-color: var(--primary-hover); }
 
 .workbench, #diagram-workspace { display: flex; position: relative; min-width: 0; min-height: 0; flex: 1; }
 .diagram-rail {
@@ -67,7 +67,7 @@
   flex-direction: column;
   flex: none;
   width: 90px;
-  background: #fbfdfc;
+  background: var(--subtle);
   border-right: 1px solid var(--line);
 }
 .diagram-rail nav {
@@ -78,7 +78,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #c9dad6 transparent;
+  scrollbar-color: var(--border-strong) transparent;
   padding: 14px 8px;
 }
 .diagram-rail :is(a, button) {
@@ -90,14 +90,14 @@
   padding: 6px 2px;
   flex: none;
   min-height: clamp(54px, 7.5vh, 68px);
-  color: #526968;
+  color: var(--body-text);
   border-radius: 11px;
   font-size: 12px;
   font-weight: 500;
   line-height: 1.25;
 }
-.diagram-rail :is(a, button):hover { color: var(--accent); background: #f4faf8; }
-.diagram-rail :is(a, button)[aria-selected="true"] { color: var(--accent); font-weight: 650; background: #daf3ec; }
+.diagram-rail :is(a, button):hover { color: var(--accent); background: var(--subtle); }
+.diagram-rail :is(a, button)[aria-selected="true"] { color: var(--accent); font-weight: 650; background: var(--selected-bg); }
 .diagram-rail .rail-settings { margin: 6px 8px 14px; }
 .diagram-rail .rail-settings:hover { color: var(--accent); }
 #editor {
@@ -105,25 +105,25 @@
   flex: none;
   width: clamp(352px, 28vw, 410px);
   border-right: 1px solid var(--line);
-  background: white;
+  background: var(--surface);
 }
 .editor-hide { position: absolute; right: 13px; top: 14px; height: 30px; width: 30px; color: var(--muted); }
 .workspace-canvas {
   min-width: 0;
   flex: 1;
   position: relative;
-  background-color: white;
+  background-color: var(--blank-canvas);
   container-type: inline-size;
   overflow: hidden;
 }
 .workspace-canvas[data-grid="true"] {
-  background-color: #f6f9f8;
-  background-image: radial-gradient(circle, #d6e2df .8px, transparent 1.05px);
+  background-color: var(--canvas);
+  background-image: radial-gradient(circle, var(--dot) .8px, transparent 1.05px);
   background-size: 20px 20px;
 }
-.canvas-content { position: absolute; inset: 0; color: black; }
+.canvas-content { position: absolute; inset: 0; color: var(--drawing); }
 .canvas-content .react-flow { --xy-background-color-default: transparent; }
-.canvas-content .react-flow__attribution { font-size: 9px; color: #697e7c; }
+.canvas-content .react-flow__attribution { font-size: 9px; color: var(--muted); }
 .canvas-tools {
   display: flex;
   align-items: center;
@@ -137,21 +137,21 @@
 }
 .tool-group {
   pointer-events: auto;
-  background: white;
+  background: var(--surface);
   display: flex;
   align-items: center;
   padding: 4px;
   gap: 2px;
   border-radius: 11px;
   border: 1px solid var(--line);
-  color: #526968;
+  color: var(--body-text);
   box-shadow: var(--floating);
   font-size: 13px;
   font-weight: 520;
 }
 .canvas-tools button { display: flex; justify-content: center; align-items: center; white-space: nowrap; }
 .tool-group button { border-radius: 7px; height: 30px; padding: 0 12px; }
-.tool-group button:hover, .canvas-tools .open-editor:hover { background: #eff9f6; color: var(--accent); }
+.tool-group button:hover, .canvas-tools .open-editor:hover { background: var(--accent-soft); color: var(--accent); }
 .tool-group button[aria-pressed="true"] { background-color: var(--accent-soft); color: var(--accent); font-weight: 620; }
 .canvas-tools .open-editor { gap: 7px; height: 40px; padding: 0 12px; }
 .view-tools { margin-left: auto; }
@@ -163,7 +163,7 @@
 .attribute-tools :is(span, button) { display: flex; align-items: center; gap: 6px; }
 .attribute-tools span { padding: 0 10px; font-size: 12px; }
 .attribute-tools button { color: var(--accent); background: var(--accent-soft); }
-.attribute-tools button:disabled { background: transparent; color: #819693; cursor: default; }
+.attribute-tools button:disabled { background: transparent; color: var(--quiet); cursor: default; }
 @container (max-width: 600px) {
   .attribute-tools { left: 12px; }
   .attribute-tools span { display: none; }
@@ -222,7 +222,7 @@
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  border: 2px solid #cdebe4;
+  border: 2px solid var(--selected-bg);
   border-top-color: var(--accent);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -236,18 +236,18 @@
   margin-left: 24px;
   padding: 5px 10px;
   color: var(--accent);
-  background: #f4faf8;
-  border: 1px solid #e9f0ef;
+  background: var(--subtle);
+  border: 1px solid var(--hover);
   border-radius: 9px;
   text-align: left;
 }
-.project-picker:hover { background: var(--accent-soft); border-color: #a8ded3; }
+.project-picker:hover { background: var(--accent-soft); border-color: var(--accent-border); }
 .project-picker svg { flex: none; }
 .project-picker span { min-width: 78px; max-width: min(16vw, 185px); line-height: 1.35; }
 .project-picker :is(small, b) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-picker small { color: var(--muted); font-size: 11px; }
 .project-picker b { color: var(--ink); font-size: 13px; font-weight: 600; }
-.project-picker i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #d97706; }
+.project-picker i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--warning-text); }
 @media(max-width: 1100px) {
   .project-picker { margin-left: 14px; gap: 6px; }
   .project-picker span { min-width: 56px; max-width: 110px; }

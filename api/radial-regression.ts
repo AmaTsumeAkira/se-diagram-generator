@@ -226,7 +226,9 @@ for (let n = 3; n <= 12; n++) {
   if (n >= 4) assert.ok(leaves.some(p => p.x < hub.x) && leaves.some(p => p.x > hub.x))
 }
 const chain = expectCompact(graph([[1, 0], [2, 1], [2, 3], [3, 4]]))
-assert.equal(new Set(chain.boxes.filter(b => b.nodeId).map(b => center(b).x)).size, 1)
+assert.ok(chain.w >= chain.h && chain.w <= chain.h * 1.5, 'Wrap a long single column to fit a Word page')
+assert.ok(chain.paths.every(path => path.length === 2), 'A chain can wrap without adding elbows')
+assert.ok(chain.paths.some(([a, b]) => near(a.y, b.y)) && chain.paths.some(([a, b]) => near(a.x, b.x)))
 expectCompact(graph([[0,1],[1,2],[1,3],[3,4],[3,5],[4,6]]))
 for (const edges of [[[0,1],[1,2],[2,0]], [[1,1],[1,0],[1,2]], [[1,0],[1,0],[1,2]]] as [number, number][][]) {
   assert.equal(compactChenLayout(graph(edges)), undefined, 'Use the obstacle router for cycles, self-links and parallel edges')

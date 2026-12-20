@@ -3,7 +3,7 @@ import { erScene } from './erScene'
 import type { Primitive } from './erPrimitives'
 import { esc, wrapSvg } from './svgCommon'
 
-function draw(item: Primitive): string {
+function draw(item: Primitive, office = false): string {
   if (item.kind === 'path') {
     const { points, weight, bridge, decorative } = item
     if (points.length === 2 && weight <= 1.2) {
@@ -19,12 +19,16 @@ function draw(item: Primitive): string {
     const { origin, anchor, centered, bold, halo, family, underline, fontSize, label } = item
     const font = family || "'SimHei', 'Microsoft YaHei', sans-serif"
     const attrs = [
-      centered && 'dominant-baseline="middle"',
+      centered && !office && 'dominant-baseline="middle"',
       bold && 'font-weight="bold"',
-      halo && 'stroke-linejoin="round" stroke-linecap="round" stroke-width="4" stroke="#fff" paint-order="stroke fill"',
+      halo && !office && 'stroke-linejoin="round" stroke-linecap="round" stroke-width="4" stroke="#fff" paint-order="stroke fill"',
       underline && 'text-decoration="underline"',
     ].filter(Boolean).join(' ')
-    return `<text x="${origin!.x}" y="${origin!.y}" font-family="${esc(font)}" font-size="${fontSize}" text-anchor="${anchor || 'middle'}" fill="${fill || '#000'}" ${attrs}>${esc(label)}</text>`
+    // Some office readers paint the white stroke over the text. Use a
+    // separate backing and an explicit baseline for portable SVG labels.
+    const backing = office && halo ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff"/>` : ''
+    const baseline = origin!.y + (office && centered ? fontSize! * 0.35 : 0)
+    return backing + `<text x="${origin!.x}" y="${baseline}" font-family="${esc(font)}" font-size="${fontSize}" text-anchor="${anchor || 'middle'}" fill="${fill || '#000'}" ${attrs}>${esc(label)}</text>`
   }
   const cx = x + w / 2, cy = y + h / 2
   const stroke = item.decorative ? '' : ` stroke="#000" stroke-width="${weight ?? 1.5}"`
@@ -36,6 +40,10 @@ function draw(item: Primitive): string {
     return `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" ${style}${dashed ? ' stroke-dasharray="5,3"' : ''}/>`
   }
   return `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${style}${dashed ? ' stroke-dasharray="6,4"' : ''}/>`
+}
+
+export function erOfficeSvg({ items, x, y, w, h }: ReturnType<typeof erScene>) {
+  return wrapSvg(items.map(item => draw(item, true)).join(''), x, y, w, h)
 }
 
 /** Drag handles are only present on the live canvas. All file formats use the same scene. */

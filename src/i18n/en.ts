@@ -309,6 +309,7 @@ CREATE TABLE orders (
     splitExport: 'Download Split',
     fullLabel: 'Full Image',
     splitLabel: 'Split Images',
+    entitySvgHint: 'Download SVG and use Insert → Pictures in Word to keep labels and lines sharp at any size. Copying the preview gives you a bitmap.',
     generating: 'Generating...',
     copyHint: 'Right-click image → Copy image, paste directly into papers/docs. Browser may block multiple downloads; please check the address bar.',
   },

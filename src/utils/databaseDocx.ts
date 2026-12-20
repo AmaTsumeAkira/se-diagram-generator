@@ -3,13 +3,13 @@ import { chenProjection } from './erEditor'
 import { relConfig } from './canvasActions'
 import { prepareSqlUpdate, defaultOptions } from './sqlUpdate'
 import { sqlDictionary } from './sqlDocx'
-import { packageWord, run, wordTables, type DocumentOptions, type WordColumn } from './wordThreeLine'
+import { packageWord, run, wordImageFill, wordTables, type DocumentOptions, type WordColumn } from './wordThreeLine'
 import { runErWorker } from './browserErLayout'
 import { canArrangeChen } from './erPlacement'
 import { compactChenLayout } from './erCompactLayout'
 import { loadLocalRoles } from './loadLocalRoles'
 import { erScene } from './erScene'
-import { erSceneSvg } from './erSvg'
+import { erOfficeSvg } from './erSvg'
 import { svgToPng } from './browserPng'
 
 export type ReportSettings = { chapter: number; font: DocumentOptions['font']; margin: number }
@@ -42,8 +42,8 @@ function picture(id: number, w: number, h: number, caption: string, number: stri
 <wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent ${size}/><wp:docPr id="${id}" name="Figure ${id}"/>
 <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>
 <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
-<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="figure${id}.png"/><pic:cNvPicPr/></pic:nvPicPr>
-<pic:blipFill><a:blip r:embed="rPic${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="figure${id}.svg"/><pic:cNvPicPr/></pic:nvPicPr>
+${wordImageFill(id)}
 <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
 </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
 <w:p><w:pPr><w:pStyle w:val="Caption"/><w:keepNext w:val="0"/><w:spacing w:before="60" w:after="180"/></w:pPr>${run(number)}<w:fldSimple w:instr="SEQ Figure">${run(String(id))}</w:fldSimple>${run('　' + caption)}</w:p>`
@@ -56,7 +56,7 @@ export async function databaseDocx({ sql, en, current, settings, signal, model, 
   const chapter = Math.min(99, Math.max(1, Math.trunc(settings.chapter) || 4))
   const margin = Math.round((Math.min(35, Math.max(12, settings.margin || 22)) * 1440) / 25.4)
   const width = 11906 - margin * 2
-  const images: string[] = []
+  const images: DocumentOptions['images'] = []
   const predictor = model ? await loadLocalRoles(signal) : undefined
   signal.throwIfAborted()
   const old = {
@@ -82,16 +82,21 @@ export async function databaseDocx({ sql, en, current, settings, signal, model, 
     heading(name + '1.1　' + (en ? 'Overall ER diagram' : '总体 ER 图'), 3)
   const add = async (scene: ReturnType<typeof erScene>, title: string) => {
     signal.throwIfAborted()
-    progress(images.length + 1 + ' / ' + (tableCount + 1))
-    const { url } = await svgToPng(erSceneSvg(scene), signal, Math.min(3, 3200 / Math.max(scene.w, scene.h)))
-    images.push(url.slice(url.indexOf(',') + 1))
+    const id = images.length + 1
+    progress(id + ' / ' + (tableCount + 1))
     const scale = Math.min(
       (width * 635) / scene.w,
       ((16838 - 2 * margin - 2850) * 635) / scene.h,
-      images.length === 1 ? 23000 : 13400
+      id === 1 ? 23000 : 13400
     )
+    const svg = erOfficeSvg(scene)
+    // Word uses 914400 EMUs per inch. Size the fallback for 300 dpi at
+    // the actual printed size and bound the canvas for large schemas.
+    const fallbackScale = Math.min(scale * 300 / 914400, 3200 / Math.max(scene.w, scene.h))
+    const { url } = await svgToPng(svg, signal, fallbackScale)
+    images.push({ svg, pngBase64: url.slice(url.indexOf(',') + 1) })
     body += picture(
-      images.length,
+      id,
       Math.round(scene.w * scale),
       Math.round(scene.h * scale),
       title,

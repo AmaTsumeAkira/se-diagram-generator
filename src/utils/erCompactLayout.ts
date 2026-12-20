@@ -1,7 +1,10 @@
+import { treeCells } from './erTreeGrid'
+import { ER_ASPECT, erFootprint, erRows } from './erAspect'
 import type { DiagramConfig } from '../types/diagram'
 import { bounds, textWidth, erGroupBox } from './diagramGeometry'
 import { ER_ENT_H, estimateEntityWidth } from './erLayout'
 import { gridCandidates, type GridChoice } from './erGridLayout'
+import { measureErLayout } from './erLayoutQuality'
 import { canArrangeChen } from './erPlacement'
 import { indexErDiamonds } from './erRelationNormalize'
 import { collectERRelations, diamondOnPath, type ERRelationInput } from './erRouting'
@@ -44,9 +47,17 @@ function chain(nodes: Entity[], adj: Map<string, Link[]>, pitch: number, standal
   const block: Block = new Map()
   const widest = Math.max(...nodes.map(width))
   const diamond = Math.max(...nodes.flatMap(n => adj.get(n.id)!.map(l => diamondHalfWidth(l.relation.label))))
-  const stride = widest + (diamond * 2 + 72) * pitch / 164
-  const cols = nodes.length === 3 && !standalone ? 1 : Math.max(2, Math.round(Math.sqrt(nodes.length * pitch * 1.25 / stride)))
-  const rows = nodes.length === 2 ? 1 : Math.ceil(nodes.length / cols)
+  const stride = widest + (diamond * 2 + 56) * pitch / 148
+  // Evaluate integral row counts: rounding column counts makes long chains
+  // jump from landscape to portrait when one table is added.
+  let rows = 1, best = Infinity
+  for (let n = 1; n <= nodes.length; n++) {
+    const cols = Math.ceil(nodes.length / n)
+    const score = erFootprint((cols - 1) * stride + widest, (n - 1) * pitch + ER_ENT_H)
+    if (score < best) { rows = n; best = score }
+  }
+  if (nodes.length === 2) rows = 1
+  if (nodes.length === 3 && !standalone) rows = 3
   let next: Entity | undefined = nodes.find(node => adj.get(node.id)!.length === 1)
   while (next) {
     const id: string = next.id
@@ -59,21 +70,23 @@ function chain(nodes: Entity[], adj: Map<string, Link[]>, pitch: number, standal
 }
 
 /** Surround the hub with two aligned rows and one neighbor on either side. */
-function ring(hub: Entity, links: Link[], pitch: number, scale: number) {
+function ring(hub: Entity, links: Link[], pitch: number, scale: number, narrow: boolean) {
   const ordered = [...links].sort((a, b) =>
     Number(a.relation.srcId === hub.id) - Number(b.relation.srcId === hub.id))
   const block: Block = new Map([[hub.id, centered(hub, 0, 0)]])
   const span = (node: Entity) => node.data.group
     ? erGroupBox([centered(node, 0, 0)], node.data.group).w : width(node)
-  const side = (leaf: Entity, sign: number) => {
-    const x = (width(hub) + span(leaf)) / 2 + 122 * scale
+  const side = ({ other: leaf, relation }: Link, sign: number) => {
+    const room = Math.max(52, (span(leaf) - width(leaf)) / 2 + 24)
+    const x = (width(hub) + span(leaf)) / 2 + (2 * diamondHalfWidth(relation.label) + room) * scale
     block.set(leaf.id, centered(leaf, sign * x, 0))
   }
   const row = (leaves: Link[], sign: number) => {
     const count = leaves.length
     // For a pair, keep the inner edges close enough to project onto the hub even with unequal labels.
-    const gap = 26
-    const y = sign * (pitch + Math.max(0, count - 2) * 30 * scale)
+    const gap = count === 3 ? 14 : 18
+    const frameGap = leaves.some(l => l.other.data.group) ? 20 : 0
+    const y = sign * (pitch + (frameGap + Math.max(0, count - 2) * 30) * scale)
     const step = Math.max(...leaves.map(l => span(l.other))) + gap
     leaves.forEach(({ other }, i) => {
       const x = (i - (count - 1) / 2) * (count === 2 ? span(other) + gap : step)
@@ -82,15 +95,26 @@ function ring(hub: Entity, links: Link[], pitch: number, scale: number) {
   }
   if (ordered.length === 3) {
     ordered.sort((a, b) => Number(!!a.other.data.group) - Number(!!b.other.data.group))
-    row([ordered[0]], -1)
-    row([ordered[1]], 1)
-    side(ordered[2].other, 1)
+    if (narrow) {
+      // A fork makes room for neighbouring components. Enter a group from
+      // below to leave its heading clear, with two leaves on the other side.
+      row([ordered[2]], -1)
+      row(ordered.slice(0, 2), 1)
+    } else {
+      row([ordered[0]], -1)
+      row([ordered[1]], 1)
+      side(ordered[2], 1)
+    }
+  } else if (narrow && ordered.length <= 6 && !ordered.some(l => l.other.data.group)) {
+    const upper = Math.ceil(ordered.length / 2)
+    row(ordered.slice(0, upper), -1)
+    row(ordered.slice(upper).reverse(), 1)
   } else {
     const upper = Math.ceil((ordered.length - 2) / 2)
     row(ordered.slice(0, upper), -1)
-    side(ordered[upper].other, 1)
+    side(ordered[upper], 1)
     row(ordered.slice(upper + 1, -1).reverse(), 1)
-    side(ordered[ordered.length - 1].other, -1)
+    side(ordered[ordered.length - 1], -1)
   }
   return block
 }
@@ -147,13 +171,14 @@ function pack(blocks: Block[], entities: Entity[], singles: Entity[]) {
     const block = owners[0] ?? new Map<string, Box>()
     const anchor = members.find(e => block.has(e.id))
     const origin = anchor ? center(block.get(anchor.id)!) : { x: 0, y: 0 }
+    const sign = anchor && origin.y < 0 ? -1 : 1
     let offset = 1
     const colWidth = Math.max(...members.map(width)) + 40
     const cols = Math.ceil(Math.sqrt(members.length))
     for (const [i, e] of members.entries()) {
       if (block.has(e.id)) continue
       const x = anchor ? origin.x : i % cols * colWidth
-      const y = anchor ? origin.y + offset++ * 82 : Math.floor(i / cols) * 82
+      const y = anchor ? origin.y + sign * offset++ * 70 : Math.floor(i / cols) * 70
       block.set(e.id, centered(e, x, y))
     }
     if (!anchor) loose.push(block)
@@ -175,43 +200,52 @@ function pack(blocks: Block[], entities: Entity[], singles: Entity[]) {
     const columns = parts.slice(0, blocks.length)
     for (const extra of parts.slice(blocks.length)) {
       const col = columns.reduce((a, b) => a.h < b.h || (a.h === b.h && a.w < b.w) ? a : b)
-      const combined = col.h + 52 + extra.h
+      // A wide, short module fits beside the narrow column and leaves
+      // the same free corner as an attached module.
+      const beside = columns.length === 2 && col === columns[0] && extra.w > col.w &&
+        extra.h < col.h && frames.has(extra.block) && !frames.has(col.block)
+      const combined = beside ? col.h : col.h + 28 + extra.h
       if (combined > Math.max(...columns.map(c => c.h)) * 1.55) break
-      const dx = col.x + (col.w - extra.w) / 2 - extra.x
-      const dy = col.y + col.h + 52 - extra.y
+      const dx = col.x + (beside ? col.w + 48 : (col.w - extra.w) / 2) - extra.x
+      const dy = col.y + (beside ? (col.h - extra.h) / 2 : col.h + 28) - extra.y
+      if (beside) frames.set(col.block, [{ x: extra.x + dx, y: extra.y + dy, w: extra.w, h: extra.h }])
       for (const [id, box] of extra.block) col.block.set(id, { ...box, x: box.x + dx, y: box.y + dy })
       col.x = Math.min(col.x, extra.x + dx)
-      col.w = Math.max(col.w, extra.w)
+      col.w = Math.max(col.w, extra.x + dx + extra.w - col.x)
       col.h = combined
       parts.splice(blocks.length, 1)
     }
   }
   const placed: Block = new Map()
-  const gap = 48
-  const place = (part: typeof parts[number], x: number, y: number) => {
-    for (const [id, box] of part.block) placed.set(id, { ...box, x: x + box.x - part.x, y: y + box.y - part.y })
+  const { offsets, score } = erRows(parts, 24)
+  // A linked module on the side of a column leaves the corner above it
+  // free. Slip a second component into that corner, including its full
+  // bounding box, without moving the connected entities within either.
+  if (parts.length === 2 && blocks.length === 2 && !frames.has(parts[1].block)) {
+    const [a, b] = parts
+    for (const frame of frames.get(a.block) ?? []) {
+      const outside = [...a.block.values()].filter(box => !overlaps(frame, box, 0))
+      if (!outside.length) continue
+      let x = Math.max(...outside.map(box => box.x + box.w)) - a.x + 24
+      const y = frame.y - a.y - 24 - b.h
+      if (x >= frame.x - a.x || y > 0) continue
+      // Let the overhanging leaf share horizontal space with a lower
+      // column, while keeping both components ordered and clear.
+      const tight = Math.ceil(Math.max(x / 2, ER_ASPECT * (a.h - y) - b.w))
+      if (tight < x && ![...b.block.values()].some(box => overlaps(
+        { ...box, x: box.x - b.x + tight, y: box.y - b.y + y },
+        { x: 0, y: 0, w: x - 24, h: a.h }, 20
+      ))) x = tight
+      if (erFootprint(Math.max(a.w, x + b.w), a.h - y) >= score) continue
+      offsets[0] = { x: 0, y: -y }
+      offsets[1] = { x, y: 0 }
+      break
+    }
   }
-  const totalArea = parts.reduce((sum, part) => sum + (part.w + gap) * (part.h + gap), 0)
-  const widestPart = Math.max(...parts.map(p => p.w))
-  const limit = Math.max(Math.sqrt(totalArea * 2), widestPart)
-  let y = 60
-  for (let i = 0; i < parts.length;) {
-    let end = i, rowW = 0, above = 0, below = 0
-    while (end < parts.length) {
-      const part = parts[end]
-      if (end > i && rowW + part.w > limit && !(i === 0 && end === 1 && blocks.length === 2 && rowW + part.w < 2.15 * Math.max(parts[0].h,part.h))) break
-      rowW += part.w + gap
-      above = Math.max(above, part.axis)
-      below = Math.max(below, part.h - part.axis)
-      end++
-    }
-    let x = 60 + Math.max(0, widestPart - rowW + gap) / 2
-    for (; i < end; i++) {
-      const part = parts[i]
-      place(part, x, y + above - part.axis)
-      x += part.w + gap
-    }
-    y += above + below + 60
+  for (const [i, part] of parts.entries()) {
+    const dx = 60 + offsets[i].x - part.x
+    const dy = 60 + offsets[i].y - part.y
+    for (const [id, box] of part.block) placed.set(id, { ...box, x: box.x + dx, y: box.y + dy })
   }
   const borders: Box[] = []
   for (const [title, members] of groups) {
@@ -343,7 +377,7 @@ function routedDiagram(nodes: Entity[], placed: Block, borders: Box[], relations
     const w = textWidth(text, 14) + 4
     const side = Math.abs(dx) < 0.01 ? Math.sign(dy) : Math.sign(dx)
     const clearance = Math.max(24, w / 2 + 6)
-    for (const along of dense ? [106, 116] : [22, 32, 42, 52]) {
+    for (const along of dense ? [106, 116] : gridLines ? [22, 32, 42, 52] : [20, 16, 14, 32, 42, 52]) {
       if (along > len - 10) break
       for (const normal of [side * 14, -side * 14, side * clearance, -side * clearance]) {
         const p = { x: x + dx * along + dy * normal, y: y + dy * along - dx * normal }
@@ -451,18 +485,56 @@ export function compactChenLayout(config: DiagramConfig, centerId?: string): Dia
     if (centerId && part.some(n => n.id === centerId) &&
         (hub.id !== centerId || links.length !== part.length - 1)) return
     if (links.length <= 2) return (pitch: number) => chain(part, adj, pitch, parts.length === 1)
-    if (links.length === part.length - 1) return (pitch: number, scale: number) => ring(hub, links, pitch, scale)
+    if (links.length === part.length - 1) return (pitch: number, scale: number, narrow: boolean) => ring(hub, links, pitch, scale, narrow)
+    const cells = parts.length === 1 && treeCells(part.map(n => n.id), relations)
+    if (cells) {
+      const stride = Math.max(...part.map(width)) + 2 * Math.max(...relations.map(r => diamondHalfWidth(r.label))) + 56
+      return (pitch: number, scale: number) => {
+        const dx = stride * scale, dy = Math.max(pitch, dx / ER_ASPECT)
+        return new Map(part.map(n => {
+          const p = cells.get(n.id)!
+          return [n.id, centered(n, p.x * dx, p.y * dy)]
+        }))
+      }
+    }
     return (pitch: number, scale: number) => layeredTree(part, adj, pitch, scale)
   })
   if (trees.some(t => !t) || !parts.some(part => part.length >= 3)) return
-  for (const scale of [1, 1.12, 1.35, 1.7, 2.15]) {
-    const pitch = 164 * scale
-    // Keep narrow chains to the left of wider hubs regardless of table declaration order.
-    const blocks = trees.map(layout => layout!(pitch, scale))
-      .sort((a, b) => bounds([...a.values()]).w - bounds([...b.values()]).w)
-    const result = pack(blocks, entities, singles)
-    if (!result) return
-    const routed = routedDiagram(nodes, result.placed, result.borders, relations, index)
-    if (routed) return routed
+  // Try a narrower fan when several trees must share one page. Retain
+  // the original arrangement whenever its fit or routing is better.
+  let best: DiagramConfig | undefined, lowest = Infinity, elongated = false
+  const grouped = trees.length > 1 && entities.some(e => e.data.group)
+  for (const narrow of trees.length > 1 && !grouped ? [false, true] : [false]) {
+    for (const scale of [1, 1.12, 1.32, 1.58, 1.96, 2.5]) {
+      const pitch = (grouped ? 136 : 148) * scale
+      const blocks = trees.map(layout => layout!(pitch, scale, narrow))
+        .sort((a, b) => bounds([...a.values()]).w - bounds([...b.values()]).w)
+      const result = pack(blocks, entities, singles)
+      if (!result) break
+      const routed = routedDiagram(nodes, result.placed, result.borders, relations, index)
+      if (!routed) continue
+      const { w, h } = bounds([...result.placed.values(), ...result.borders])
+      const score = erFootprint(w, h)
+      if (score < lowest) {
+        best = routed
+        lowest = score
+        elongated = w > h * 2 || h > w * 1.2
+      }
+      break
+    }
   }
+  // A layered tree with multiple hubs can spread every leaf along one
+  // row. Try a bounded orthogonal grid before accepting such a strip.
+  if (elongated && !centerId && parts.length === 1 && entities.length <= 16 &&
+      entities.filter(e => adj.get(e.id)!.length >= 3).length > 1) {
+    const grid = gridChenLayout(config, true)
+    if (grid) {
+      const { w, h } = bounds(grid.nodes.filter(n => n.type === 'erEntity').map(n => ({
+        x: n.data.x!, y: n.data.y!, w: width(n), h: ER_ENT_H,
+      })))
+      const q = measureErLayout(grid)
+      if (!q.violations && !q.sharedLength && !q.portCongestion && !q.crossings && erFootprint(w, h) < lowest) return grid
+    }
+  }
+  return best
 }
