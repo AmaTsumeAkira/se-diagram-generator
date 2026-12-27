@@ -24,12 +24,12 @@
 }
 .studio-btn.primary {
   background: var(--primary);
-  color: white;
+  color: var(--on-primary);
   border-color: transparent;
 }
 .studio-btn.primary:hover:not(:disabled) {
   background: var(--primary-hover);
-  color: white;
+  color: var(--on-primary);
 }
 .studio-btn:disabled,
 .er-sql-more button:disabled {
@@ -178,7 +178,7 @@
   border: 1px solid var(--line);
   padding: 5px;
   background: var(--surface);
-  box-shadow: 0 10px 34px #0b3f3a24;
+  box-shadow: 0 10px 34px #0002;
   color: var(--body-text);
   max-height: calc(100dvh - 20px);
   overflow-y: auto;

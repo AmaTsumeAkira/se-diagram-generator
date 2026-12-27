@@ -114,10 +114,10 @@
 }
 
 .dm-button.dm-primary {
-  color: #fff;
+  color: var(--on-primary);
   background: var(--primary);
   border-color: var(--dm-brand);
-  box-shadow: 0 2px 4px rgb(15 118 110 / 16%);
+  box-shadow: 0 2px 4px #0001;
 }
 
 .dm-button.dm-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--accent-hover); }
@@ -220,7 +220,7 @@
   box-shadow: 0 1px 3px rgb(15 23 42 / 18%);
 }
 
-.dm-toggle:checked::before { transform: translateX(15px); }
+.dm-toggle:checked::before { background: var(--on-primary); transform: translateX(15px); }
 
 .diagram-modal .dm-quick-text {
   field-sizing: content;

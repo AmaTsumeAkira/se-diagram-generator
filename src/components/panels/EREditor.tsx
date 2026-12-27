@@ -385,7 +385,7 @@ export default function EREditor({ state: initial, onApply, mergeMn, onMergeMnCh
           <button
             onClick={() => handleParseSql()}
             disabled={!sqlText.trim() || isParsing || readingSql}
-            className="er-generate text-white"
+            className="er-generate"
           >
             {isParsing ? <LoaderCircle size={15} className="motion-safe:animate-spin" /> : <Network size={15} />}
             {isParsing ? t(useAi ? 'editor.sqlAiParsing' : 'editor.sqlLocalParsing') : t('editor.sqlGenerate')}

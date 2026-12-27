@@ -23,7 +23,7 @@
   color: var(--ink);
   white-space: nowrap;
 }
-.brand img { flex: none; border-radius: 10px; box-shadow: 0 2px 4px #0f766e26; }
+.brand img { flex: none; border-radius: 10px; box-shadow: 0 2px 4px #0002; }
 .history-actions { gap: 3px; }
 .history-actions::before, .divider {
   content: "";
@@ -51,12 +51,12 @@
 .toolbar-icon:hover:not(:disabled), .app-actions details[open] summary, .editor-hide:hover, .contact-action:hover { background: var(--raised); }
 .app-bar button:disabled { opacity: .4; }
 .contact-action { padding: 0 6px; color: var(--muted); }
-.import-action { border: 1px solid var(--line); box-shadow: 0 1px 2px #0b3f3a09; }
+.import-action { border: 1px solid var(--line); box-shadow: 0 1px 2px #00000009; }
 .import-action:hover { color: var(--accent); border-color: var(--accent-border); background: var(--subtle); }
 .export-action {
   background-color: var(--primary);
-  color: white;
-  box-shadow: inset 0 1px 0 #ffffff26, 0 2px 4px #0f766e22;
+  color: var(--on-primary);
+  box-shadow: inset 0 1px 0 #ffffff26, 0 2px 4px #0001;
   padding: 0 16px;
 }
 .export-action:not(:disabled):hover { background-color: var(--primary-hover); }
@@ -67,7 +67,7 @@
   flex-direction: column;
   flex: none;
   width: 90px;
-  background: var(--subtle);
+  background: var(--rail);
   border-right: 1px solid var(--line);
 }
 .diagram-rail nav {
@@ -78,7 +78,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-color: var(--rail-hover) transparent;
   padding: 14px 8px;
 }
 .diagram-rail :is(a, button) {
@@ -90,16 +90,16 @@
   padding: 6px 2px;
   flex: none;
   min-height: clamp(54px, 7.5vh, 68px);
-  color: var(--body-text);
+  color: var(--rail-text);
   border-radius: 11px;
   font-size: 12px;
   font-weight: 500;
   line-height: 1.25;
 }
-.diagram-rail :is(a, button):hover { color: var(--accent); background: var(--subtle); }
-.diagram-rail :is(a, button)[aria-selected="true"] { color: var(--accent); font-weight: 650; background: var(--selected-bg); }
+.diagram-rail :is(a, button):hover { color: white; background: var(--rail-hover); }
+.diagram-rail :is(a, button)[aria-selected="true"] { color: var(--rail-active-text); font-weight: 650; background: var(--rail-selected); }
 .diagram-rail .rail-settings { margin: 6px 8px 14px; }
-.diagram-rail .rail-settings:hover { color: var(--accent); }
+.diagram-rail :is(a, button):focus-visible { outline-color: var(--rail-text); }
 #editor {
   position: relative;
   flex: none;

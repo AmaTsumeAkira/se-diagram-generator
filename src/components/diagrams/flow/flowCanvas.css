@@ -7,24 +7,24 @@
 .flow-board .react-flow__node.flow-source .flow-shape { fill: var(--accent-soft); }
 .flow-board .react-flow__handle.flow-port {
   width: 10px; height: 10px; min-height: 10px; min-width: 10px;
-  border: 1.6px solid white; background-color: var(--primary); box-shadow: 0 0 0 1px var(--accent);
+  border: 1.6px solid var(--surface); background-color: var(--primary); box-shadow: 0 0 0 1px var(--accent);
   opacity: 0; z-index: 4; cursor: crosshair;
 }
 .flow-port::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
 .flow-board .react-flow__node:is(.selected,:hover,:focus-within) .flow-port,
 .flow-board[data-connecting="true"] .flow-port { opacity: 1; }
-.flow-board .react-flow__handle.flow-port:is(:hover,.connectingto,.valid) { background: #0a987a; box-shadow: 0 0 0 4px #19ae8840; }
-.flow-board .react-flow__resize-control.handle { width: 8px; height: 8px; border: 1px solid var(--accent); background: white !important; }
+.flow-board .react-flow__handle.flow-port:is(:hover,.connectingto,.valid) { background: var(--accent-hover); box-shadow: 0 0 0 4px var(--focus-ring); }
+.flow-board .react-flow__resize-control.handle { width: 8px; height: 8px; border: 1px solid var(--accent); background: var(--surface) !important; }
 .flow-board .react-flow__resize-control.handle:not(.top):not(.bottom),
 .flow-board .react-flow__resize-control.handle:not(.left):not(.right) { display: none; }
 .flow-board .react-flow__resize-control.line { border-color: var(--accent) !important; border-style: dashed; }
 .flow-board .react-flow__edge { cursor: pointer; }
 .flow-board .react-flow__edge:hover .flow-edge { stroke: var(--accent) !important; }
-.flow-board .flow-drop-target .flow-edge { stroke: #0a987a !important; stroke-width: 3 !important; }
+.flow-board .flow-drop-target .flow-edge { stroke: var(--accent-hover) !important; stroke-width: 3 !important; }
 .flow-guides { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
 .flow-guides i { position: absolute; border: 0 dashed var(--accent); }
 .flow-board .flow-edge-label { pointer-events: all; user-select: none; cursor: text; font-family: sans-serif; paint-order: stroke; stroke: var(--subtle); stroke-width: 3px; }
-.flow-board .react-flow__edgeupdater { fill: var(--accent); stroke: white; stroke-width: 1.6; r: 5px; }
+.flow-board .react-flow__edgeupdater { fill: var(--accent); stroke: var(--surface); stroke-width: 1.6; r: 5px; }
 .flow-board .react-flow__connection-path { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 5 3; }
 .flow-board :where(.flow-modes,.flow-actions,.flow-text-editor,.flow-empty,.flow-prompt) { position: absolute; z-index: 3; }
 .flow-board .flow-modes { bottom: 20px; left: 20px; }
@@ -35,7 +35,7 @@
 .flow-text-editor { z-index: 5; }
 .flow-edit {
   display: block; width: 100%; padding: 7px 8px; border-radius: 6px; line-height: 1.45; text-align: center;
-  background: var(--surface); border: 1.5px solid var(--accent); outline: none; box-shadow: 0 0 0 3px #0f766e1a, var(--floating); resize: none;
+  background: var(--surface); border: 1.5px solid var(--accent); outline: none; box-shadow: 0 0 0 3px var(--focus-ring), var(--floating); resize: none;
 }
 .flow-empty { display: grid; justify-items: center; text-align: center; gap: 13px; top: 50%; left: 50%; pointer-events: none; color: var(--muted); font-size: 14px; }
 .flow-empty svg { color: var(--accent); }

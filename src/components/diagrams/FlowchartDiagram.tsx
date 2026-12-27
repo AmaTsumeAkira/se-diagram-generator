@@ -297,7 +297,7 @@ function Board({ config, tools, onChange }: Props) {
       sourceHandle: closestPort(scene.placed.get(edge.source)!, points[0]),
       targetHandle: closestPort(scene.placed.get(edge.target)!, points.at(-1)!),
       selected: active, reconnectable: active, ariaLabel: route.caption?.text ?? t('flowSteps.link'),
-      markerEnd: { type: MarkerType.ArrowClosed, width: 13, height: 13, color: active ? '#0f766e' : '#111827' } }
+      markerEnd: { type: MarkerType.ArrowClosed, width: 13, height: 13, color: active ? 'var(--accent)' : '#111827' } }
   })
   return <div ref={root} className="flow-board" data-connecting={joining || connect} tabIndex={-1} onKeyDownCapture={keyDown}
     onPointerDownCapture={e => { if (!(e.target as Element).closest('.studio-menu')) setMenu(undefined); pressedPane.current = (e.target as Element).classList.contains('react-flow__pane') }}>

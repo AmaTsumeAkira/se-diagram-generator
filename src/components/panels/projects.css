@@ -49,7 +49,7 @@
 .shelf-example:hover { border-color: var(--accent); }
 .shelf-gallery { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
 .shelf-template { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; text-align: left; }
-.shelf-template:hover { border-color: var(--accent); box-shadow: 0 3px 10px #115e5911; }
+.shelf-template:hover { border-color: var(--accent); box-shadow: 0 3px 10px #0001; }
 .shelf-template img { width: 100%; height: 140px; padding: 9px; object-fit: contain; display:block; }
 .shelf-template span { border-top: 1px solid var(--line); justify-content: space-between; gap: 4px; padding: 10px; background: var(--subtle); }
 .shelf-template small { flex-shrink: 0; }

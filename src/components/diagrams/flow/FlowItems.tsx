@@ -18,7 +18,7 @@ export function FlowSymbolNode({ id, data: { box }, selected }: NodeProps<BoardN
   return <>
     <svg className="flow-symbol" width={box.w} height={box.h} viewBox={[box.x, box.y, box.w, box.h].join(' ')}
       aria-hidden="true" dangerouslySetInnerHTML={markup} />
-    <NodeResizer isVisible={selected} color="#0f766e" minWidth={minimum.w} minHeight={minimum.h}
+    <NodeResizer isVisible={selected} color="var(--accent)" minWidth={minimum.w} minHeight={minimum.h}
       maxWidth={4096} maxHeight={4096} keepAspectRatio={box.symbol === 'connector'}
       onResize={(_, params) => resize(id, params, false)}
       onResizeEnd={(_, params) => resize(id, params, true)} />
@@ -36,8 +36,8 @@ export function FlowConnector({ id, data, selected, markerEnd }: EdgeProps<Board
   return <>
     <BaseEdge id={id} className={cls} data-from={edge.source} data-to={edge.target}
       path={flowLine(points)} markerEnd={markerEnd} interactionWidth={16}
-      style={{ stroke: selected ? '#0f766e' : '#111827', strokeWidth: selected ? 2 : 1.2 }} />
+      style={{ stroke: selected ? 'var(--accent)' : '#111827', strokeWidth: selected ? 2 : 1.2 }} />
     {caption && <text className="flow-edge-label" x={caption.x} y={caption.y} textAnchor={caption.anchor}
-      fontSize={10} fill={selected ? '#0f766e' : '#555'}>{caption.text}</text>}
+      fontSize={10} fill={selected ? 'var(--accent)' : '#555'}>{caption.text}</text>}
   </>
 }

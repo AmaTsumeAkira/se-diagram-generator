@@ -42,12 +42,14 @@
 .editor-scroll :is(select, input, textarea):focus {
   outline: 0;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px #0f766e16;
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .editor-scroll :where(input,textarea)::placeholder { color: var(--quiet); }
 .editor-scroll select { cursor: pointer; }
-.editor-scroll :is(.bg-black, .editor-apply) { background-color: var(--primary); border-radius: 8px; }
-.editor-scroll :is(.bg-black, .editor-apply):hover:not(:disabled) { background-color: var(--primary-hover); }
+.editor-scroll :is(.bg-black, .editor-apply) { color: var(--on-primary); border-radius: 8px; }
+.editor-scroll .bg-black { background-color: var(--secondary); }
+.editor-scroll .bg-black:hover:not(:disabled) { background-color: var(--secondary-hover); }
+.editor-scroll .editor-apply:hover:not(:disabled) { background-color: var(--primary-hover); }
 .editor-scroll .editor-apply {
   display: flex;
   align-items: center;
@@ -57,8 +59,8 @@
   width: 100%;
   font-size: 14px;
   font-weight: 550;
-  color: white;
-  box-shadow: 0 1px 3px #0f766e20;
+  background-color: var(--primary);
+  box-shadow: 0 1px 3px #0001;
 }
 .editor-scroll .apply-bar {
   background: var(--surface);
@@ -72,11 +74,11 @@
 .editor-scroll > div > :has(+ .apply-bar) { margin-bottom: 18px; }
 .editor-scroll button.border-dashed {
   font-weight: 550;
-  color: var(--accent);
+  color: var(--ink);
   font-size: 13px;
   border-radius: 8px;
-  border: 1px dashed var(--accent-border);
-  background: var(--accent-soft);
+  border: 1px dashed var(--border-strong);
+  background: var(--subtle);
 }
 .editor-scroll button.border-dashed:hover { border-color: var(--accent); background: var(--accent-soft); }
 .editor-scroll button.border-gray-300:not(.border-dashed) {
@@ -110,7 +112,7 @@
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: 0 2px 4px #0b3f3a06;
+  box-shadow: 0 2px 4px #00000006;
   margin-bottom: 14px;
 }
 .node-card-head {
@@ -130,7 +132,7 @@
   justify-content: center;
   align-items: center;
 }
-.node-symbol { background: var(--accent-soft); color: var(--accent); height: 25px; width: 25px; border-radius: 7px; }
+.node-symbol { background: var(--raised); color: var(--ink); height: 25px; width: 25px; border-radius: 7px; }
 .item-count { min-width: 21px; height: 20px; padding: 0 5px; color: var(--muted); background: var(--hover); border-radius: 6px; font-size: 11px; font-weight: 600; }
 .node-card-head button, .row-delete { height: 25px; width: 25px; border-radius: 6px; color: var(--quiet); }
 .node-card-head button:hover { color: var(--body-text); background-color: var(--hover); }
@@ -152,7 +154,7 @@
 }
 .item-row .drag-icon, .drag-icon { flex: none; color: var(--quiet); cursor: grab; }
 .node-card .item-row:hover { background: var(--raised); }
-.node-card .item-row:focus-within { outline: none; border-color: var(--accent-border); box-shadow: 0 0 0 2px #0f766e10; }
+.node-card .item-row:focus-within { outline: none; border-color: var(--accent-border); box-shadow: 0 0 0 2px var(--focus-ring); }
 .item-row .row-delete { color: var(--quiet); }
 .node-card .item-row input.border { height: 26px; padding: 0 5px; }
 .uml-node { padding: 10px 12px; border-radius: 11px; overflow-wrap: anywhere; }

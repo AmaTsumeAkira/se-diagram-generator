@@ -26,15 +26,15 @@ export function licensePage(dev: boolean) {
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,follow"><title>非商用许可 · 软件工程图生成器</title>
 <style>
-body{margin:0;color:#162d2c;font:16px/1.8 system-ui,sans-serif}
+body{margin:0;color:#23211f;font:16px/1.8 system-ui,sans-serif}
 main{max-width:46rem;margin:auto;padding:clamp(20px,5vw,64px) 22px;overflow-wrap:anywhere}
-a{color:#0f766e;text-underline-offset:4px}h1,h2{line-height:1.4}
+a{color:#a53e19;text-underline-offset:4px}h1,h2{line-height:1.4}
 h1{font-size:clamp(22px,4vw,30px);margin:1em 0 .4em;text-wrap:balance}h2{font-size:20px;margin-top:2em}
-h1+div,h1+div+p{font-size:14px;color:#526968}hr{border:0;border-top:1px solid #d6e2df;margin:2em 0 1em}
-aside{background:#eff9f6;padding:12px 16px;border-left:3px solid #0f766e}
+h1+div,h1+div+p{font-size:14px;color:#68645f}hr{border:0;border-top:1px solid #e2ded7;margin:2em 0 1em}
+aside{background:#fbece3;padding:12px 16px;border-left:3px solid #a53e19}
 @media (prefers-color-scheme:dark){
-body{background:#101918;color:#edf6f4}a{color:#64deca}h1+div,h1+div+p{color:#a0b6b2}
-aside{background:#193f39;border-color:#64deca}hr{border-color:#304341}
+body{background:#15161a;color:#f5f5f8}a{color:#c5b4ff}h1+div,h1+div+p{color:#b5b5c1}
+aside{background:#353044;border-color:#c5b4ff}hr{border-color:#3c3d47}
 }
 </style></head><body>${body}</body></html>\n`
 }

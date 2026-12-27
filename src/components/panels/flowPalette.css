@@ -17,7 +17,7 @@
 .flow-symbols button:active { cursor: grabbing; }
 .flow-ghost {
   position: fixed; z-index: 100; pointer-events: none; color: var(--accent);
-  transform: translate(-50%, -50%) scale(1.5); filter: drop-shadow(0 3px 4px #0f766e24);
+  transform: translate(-50%, -50%) scale(1.5); filter: drop-shadow(0 3px 4px #0002);
 }
 .flow-ghost svg path { fill: var(--accent-soft); }
 .flow-help { font-size: 12px; display: flex; align-items: flex-start; gap: 7px; color: var(--muted); line-height: 1.7; }
@@ -35,7 +35,7 @@
 .flow-utilities details p { color: var(--muted); font-size: 12px; margin: 4px 0 7px; }
 .flow-utilities details [role="alert"] { color: var(--danger); }
 .flow-utilities textarea { width: 100%; border: 1px solid var(--line); min-height: 126px; border-radius: 8px; padding: 7px; font: 12px/1.6 monospace; resize: vertical; }
-.flow-utilities details button { background: var(--primary); color: white; width: 100%; font-size: 13px; border-radius: 7px; padding: 8px; margin: 6px 0; }
+.flow-utilities details button { background: var(--primary); color: var(--on-primary); width: 100%; font-size: 13px; border-radius: 7px; padding: 8px; margin: 6px 0; }
 .flow-utilities details button:disabled { opacity: .48; }
 @media (max-width: 820px) {
   .flow-mobile { display: inline; }

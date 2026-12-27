@@ -119,7 +119,7 @@
 .er-editor :is(.er-action, .er-examples button, .er-mode):enabled:hover { background: var(--accent-soft); color: var(--accent-hover); }
 .er-editor .er-sql-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
 .er-editor .er-sql-actions button { min-height: 36px; padding: 5px; font-weight: 600; font-size: 13px; text-wrap: balance; }
-.er-editor .er-generate { background: var(--primary); }
+.er-editor .er-generate { color: var(--on-primary); background: var(--primary); }
 .er-editor .er-generate:enabled:hover { background: var(--primary-hover); }
 .er-editor .er-word { color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); }
 .er-editor .er-word:enabled:hover { background: var(--selected-bg); border-color: var(--accent-border); }
@@ -194,7 +194,7 @@
   background: white;
 }
 .er-editor [aria-pressed="true"] .er-switch { background: var(--primary); }
-.er-editor [aria-pressed="true"] .er-switch::after { margin-left: auto; }
+.er-editor [aria-pressed="true"] .er-switch::after { background: var(--on-primary); margin-left: auto; }
 .er-editor .er-section-heading { margin-bottom: 8px; }
 .er-editor .er-section-heading [aria-expanded] { padding: 4px 0; }
 .er-editor .er-section-heading [aria-expanded="false"] svg { transform: rotate(-90deg); }
