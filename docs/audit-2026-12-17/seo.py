@@ -137,8 +137,7 @@ def check_site(browser, base):
         expect(page).to_have_title(content[path][0])
         assert page.locator('link[rel="license"]').evaluate('a => a.href') == base + 'license/'
         # Wait for lazy chunks and, for ER diagrams, the layout worker.
-        shape = '.react-flow__node' if PAGES[path] in ('usecase', 'entity') else 'svg text'
-        page.locator('.canvas-content ' + shape).first.wait_for(timeout=32000)
+        page.locator('.canvas-content svg text').first.wait_for(timeout=32000)
         assert metadata(page, path) == content[path], ('Rendered page differs from static HTML', page.url)
         links = page.locator('a[role="tab"]').evaluate_all('tabs => tabs.map(a => a.href)')
         assert set(links) == {base + key for key in PAGES if key}, (page.url, links)

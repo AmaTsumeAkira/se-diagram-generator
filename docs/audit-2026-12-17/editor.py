@@ -55,7 +55,7 @@ def png_width(p, name):
     p.wait_for_timeout(600)
     click(p, '导出图片')
     with p.expect_download() as dl:
-        p.get_by_role('button', name=re.compile('PNG$')).click()
+        click(p, '下载全图 PNG')
     path = OUT / (name + '.png')
     dl.value.save_as(path)
     p.get_by_role('dialog').get_by_role('button', name='关闭', exact=True).click()
@@ -159,7 +159,7 @@ def run(browser):
     before = len(saved(p)['usecase']['nodes'])
     click(p, '应用修改')
     after = len(saved(p)['usecase']['nodes'])
-    p.locator('.react-flow__node').filter(has_text='orphan').first.wait_for()
+    p.locator('.canvas-content svg text').filter(has_text='orphan').first.wait_for()
     check('U7', before == after == 3, f'{before} -> {after}')
     ctx.close()
 
@@ -168,12 +168,19 @@ def run(browser):
         ctx = new_session(browser)
         p = page(ctx)
         tab(p, name)
-        p.locator('.react-flow__node').first.wait_for()
+        p.locator('.canvas-content svg text').first.wait_for()
         before = png_width(p, key + '-base')
-        p.mouse.move(820, 440)
+        # Drag from the empty right margin so we pan the view instead of moving a node.
+        canvas = p.locator('.canvas-content').bounding_box()
+        drawing = p.locator('.canvas-content svg:has(text)').first
+        start = drawing.bounding_box()['x']
+        x = canvas['x'] + canvas['width'] - 8
+        y = canvas['y'] + canvas['height'] / 2
+        p.mouse.move(x, y)
         p.mouse.down()
-        p.mouse.move(130, 440, steps=18)
+        p.mouse.move(x - 690, y, steps=18)
         p.mouse.up()
+        assert drawing.bounding_box()['x'] < start - 600, key
         after = png_width(p, key + '-pan')
         check('U8-' + key, before > 0 and abs(after - before) < 5, f'{before} -> {after} nonwhite width')
         ctx.close()
@@ -182,7 +189,7 @@ def run(browser):
 def check_workspace(browser):
     ctx = new_session(browser)
     p = page(ctx)
-    p.locator('.react-flow__node').first.wait_for()
+    p.locator('.canvas-content svg text').first.wait_for()
     click(p, '折叠 管理员')
     click(p, '展开 管理员')
     draft = p.get_by_role('textbox', name='角色', exact=True).first
@@ -202,7 +209,7 @@ def check_workspace(browser):
     p.set_viewport_size({'width': 390, 'height': 844})
     click(p, '编辑图表')
     click(p, '应用修改')
-    p.locator('.react-flow__node').filter(has_text='未提交角色').wait_for()
+    p.locator('.canvas-content svg text').filter(has_text='未提交角色').wait_for()
     assert not p.locator('#editor').is_visible()
     tab(p, '总体ER图')
     click(p, '编辑图表')
@@ -220,21 +227,23 @@ def check_workspace(browser):
 
 
 def check_downloads(browser):
-    ctx = new_session(browser)
-    p = page(ctx)
-    errors = []
-    p.on('pageerror', lambda e: errors.append(str(e)))
-    p.on('console', lambda m: errors.append(m.text) if '[React Flow]' in m.text else None)
-    tabs = p.get_by_role('tab')
-    assert tabs.count() == 9 and tabs.nth(2).inner_text() == '程序流程图'
+    # Isolate downloads so browser limits on repeated downloads cannot affect later diagrams.
     for i in range(9):
+        ctx = new_session(browser)
+        p = page(ctx)
+        errors = []
+        p.on('pageerror', lambda e: errors.append(str(e)))
+        p.on('console', lambda m: errors.append(m.text) if '[React Flow]' in m.text else None)
+        tabs = p.get_by_role('tab')
+        assert tabs.count() == 9 and tabs.nth(2).inner_text() == '程序流程图'
         tabs.nth(i).click()
         name = tabs.nth(i).inner_text()
-        p.locator('.react-flow__node' if i in [0, 3] else 'svg text').first.wait_for(timeout=32000)
+        p.locator('.canvas-content svg text').first.wait_for(timeout=32000)
         click(p, '导出图片')
         for kind in ['PNG', 'SVG', 'Drawio', 'Visio']:
+            print('Exporting', name, kind)
             with p.expect_download(timeout=20000) as dl:
-                p.get_by_role('button', name=re.compile(kind + '$')).click()
+                click(p, '下载全图 ' + kind)
             file = dl.value.path()
             if kind == 'PNG':
                 with Image.open(file) as im:
@@ -249,8 +258,8 @@ def check_downloads(browser):
                 assert b'NaN' not in data and b'Infinity' not in data, name
         p.get_by_role('dialog').get_by_role('button', name='关闭', exact=True).click()
         print('PASS browser PNG/SVG/draw.io/Visio', name)
-    assert not errors, errors
-    ctx.close()
+        assert not errors, errors
+        ctx.close()
 
 
 def check_sql_word(browser):
