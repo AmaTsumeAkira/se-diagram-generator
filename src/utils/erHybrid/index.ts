@@ -5,6 +5,7 @@ import { assignSites } from './assignment'
 import { beam } from './beam'
 import { buildGraph, type LayoutGraph, type LayoutResult } from './graph'
 import { rootOrder } from './order'
+import { adjacentMoves, compactRoutes, exploreSites } from './optimize'
 import { predictCenters } from './predict'
 import { fixed } from './router'
 
@@ -121,7 +122,8 @@ export async function refineHybrid(
 ) {
   const g = buildGraph(input)
   if (!g) return base
-  const xy = predictCenters(g, await load())
+  const weights = await load()
+  const xy = predictCenters(g, weights)
   const quality = base ? measureErLayout(base) : undefined
   let best = base,
     cost = quality?.cost ?? Infinity
@@ -129,7 +131,9 @@ export async function refineHybrid(
     if (p && p.q.cost < cost && (!quality || beatsBaseline(p.q, quality))) {
       best = p.result
       cost = p.q.cost
+      return true
     }
+    return false
   }
 
   const roots = rootOrder(g)
@@ -151,5 +155,26 @@ export async function refineHybrid(
       xy.map(([x, y]) => [y, x]),
     ),
   )
+  // An easy drawing needs no additional search. When edges still cross,
+  // allow local swaps to escape greedy placements of shared neighbors.
+  if (!best || measureErLayout(best).crossings) {
+    const search = g.projected ? g : buildGraph(input, true)!
+    const initial = g.projected ? snapped : assignSites(predictCenters(search, weights))
+    let winner: number[][] | undefined
+    for (const sites of exploreSites(search, initial)) {
+      const trial = fixed(search, sites, true)
+      if (trial && consider(trial)) {
+        if (!trial.q.crossings) return compactRoutes(trial.result)
+        winner = sites
+      }
+    }
+    if (winner) {
+      for (const sites of adjacentMoves(winner)) {
+        const trial = fixed(search, sites, true)
+        if (trial && consider(trial) && !trial.q.crossings) break
+      }
+    }
+    if (best && best !== base) return compactRoutes(best)
+  }
   return best
 }

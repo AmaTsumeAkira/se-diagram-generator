@@ -1,7 +1,8 @@
 import { refineHybrid } from './erHybrid'
+import { compactRoutes } from './erHybrid/optimize'
 import { erRows } from './erAspect'
 import { diamondsByEdge, indexErDiamonds } from './erRelationNormalize'
-import { measureErLayout } from './erLayoutQuality'
+import { measureErLayout, type ErLayoutQuality } from './erLayoutQuality'
 import { diamondHalfWidth, gridChenLayout, hubChenLayout } from './erCompactLayout'
 import { canArrangeChen } from './erPlacement'
 import { routeRanker, type RouteRanker } from './erRouteRank'
@@ -20,11 +21,11 @@ type Direction = 'RIGHT' | 'DOWN'
 type Mode = 'layered' | 'nearest' | 'balanced' | 'coherent'
 type Layers = { depth: Map<string, number>; seed: number }
 
-// Large hubs cannot put every connection on the four side midpoints. Try
+// Busy hubs cannot put every connection on the four side midpoints. Try
 // layers radiating from the busiest vertices and from one peripheral vertex.
 function* branchLayers(input: Placement): Generator<Layers> {
   const entities = input.nodes.filter(n => n.type === 'erEntity')
-  if (entities.length <= 28 || entities.some(n => n.data.group) || !canArrangeChen(input)) return
+  if (entities.length < 3 || entities.some(n => n.data.group) || !canArrangeChen(input)) return
   const diamonds = input.nodes.filter(n => n.type === 'erDiamond')
   const { relations } = collectERRelations(diamonds.map(n => ({ id: n.id, label: n.data.label })), input.edges)
   if (diamonds.length !== relations.length || input.edges.length !== 2 * relations.length) return
@@ -67,6 +68,8 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
   useModel = true, onBest?: (layout: Placement) => void, loadCoordinates?: () => Promise<Float32Array>): Promise<Placement> {
   if (!nodes.some((node) => node.type === 'erEntity')) return { nodes, edges }
   const directions: Direction[] = preferredDirection ? [preferredDirection] : ['RIGHT', 'DOWN']
+  const input = { nodes, edges }
+  const small = nodes.filter(n => n.type === 'erEntity').length <= 28
   let best: Placement | undefined
   let bestCost = Infinity
   let separatePorts = false
@@ -84,8 +87,21 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
       return quality
     }
   }
+  async function spreadPorts(base?: ErLayoutQuality) {
+    for (const layers of branchLayers(input)) {
+      const prepared = await prepareLayered(elk, nodes, edges, 'DOWN', layers)
+      const routed = await layeredPlacement(elk, prepared, 'layered')
+      const candidate = packComponents(small ? compactRoutes(routed) : routed)
+      if (base) {
+        const q = measureErLayout(candidate)
+        if (q.crossings > base.crossings || q.bends > base.bends || q.portCongestion || q.sharedLength ||
+            q.crowdedLength > base.crowdedLength || q.shortSegments > base.shortSegments) continue
+      }
+      const next = consider(candidate, true)
+      if (next && separatePorts && !next.crossings) break
+    }
+  }
   if (!preferredDirection) {
-    const input = { nodes, edges }
     const grid = gridChenLayout(input, false, useModel ? gridRanker(gridWeights) : undefined)
     // Keep a validated candidate available even if the worker stops during loading.
     let quality = grid && consider(grid)
@@ -106,12 +122,7 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
         degree.set(id, (degree.get(id) ?? 0) + 1)
       if (separatePorts && [...degree.values()].some(d => d > 4)) return best
     }
-    for (const layers of branchLayers(input)) {
-      const prepared = await prepareLayered(elk, nodes, edges, 'DOWN', layers)
-      const candidate = await layeredPlacement(elk, prepared, 'layered')
-      const next = consider(candidate)
-      if (next && separatePorts && !next.crossings) break
-    }
+    if (!small) await spreadPorts()
     if (!quality && best && separatePorts) return best
   }
   for (const direction of directions) {
@@ -137,6 +148,12 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
   for (const seed of [42, 43, 44, 45]) {
     const candidate = await layoutStressCandidate(elk, nodes, edges, 100, seed)
     for (const variant of variants(candidate)) consider(rerouteWholeGraph(variant))
+  }
+  // A dense or disconnected schema may not admit a grid candidate even
+  // when small. Keep the midpoint result as the reference for this pass.
+  if (!preferredDirection && small && !separatePorts) {
+    const base = best && measureErLayout(best)
+    if (!base || base.crossings || base.indirectRelations) await spreadPorts(base)
   }
   if (!best) throw new Error('No valid ER layout satisfying midpoint and collision constraints')
   if (useModel && best.edges.length <= 15) {

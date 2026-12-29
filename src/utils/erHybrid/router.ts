@@ -112,7 +112,7 @@ function detour(
         ])
       }
     }
-  if (!best && level) {
+  if ((!best || cost >= 10000) && level) {
     const [ax, ay] = center(a),
       [bx, by] = center(b)
     for (const A of pa)
@@ -175,8 +175,9 @@ function route(g: LayoutGraph, xy: number[][], mode = 0, spacing = 1) {
       if (used.has(c.points[0].join()) || used.has(c.points.at(-1)!.join())) continue
       if (!choice || c.score < choice.score) choice = c
     }
-    if (!choice) {
-      choice = detour(boxes[a], boxes[b], degree[a], degree[b], occupied, used, sx, sy, mode)
+    if (!choice || choice.score >= 10000) {
+      const alt = detour(boxes[a], boxes[b], degree[a], degree[b], occupied, used, sx, sy, mode)
+      if (alt && (!choice || alt.score < choice.score)) choice = alt
       if (!choice) return null
     }
     used.add(choice.points[0].join())
