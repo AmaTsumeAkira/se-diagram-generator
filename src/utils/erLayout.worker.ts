@@ -5,7 +5,8 @@ import type { DiagramConfig } from '../types/diagram'
 import { layoutErWithElk } from './erLayoutSearch'
 
 async function loadCoordinates() {
-  const response = await fetch(weightsUrl, { signal: AbortSignal.timeout(4000) })
+  // Allow a cold 2 MB transfer while reserving most of the 30 s worker budget for layout.
+  const response = await fetch(weightsUrl, { signal: AbortSignal.timeout(8000) })
   if (!response.ok) throw new Error('ER coordinate weights unavailable')
   return new Float32Array(await response.arrayBuffer())
 }
