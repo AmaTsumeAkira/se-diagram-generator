@@ -1,3 +1,4 @@
+import { refineHybrid } from './erHybrid'
 import { erRows } from './erAspect'
 import { diamondsByEdge, indexErDiamonds } from './erRelationNormalize'
 import { measureErLayout } from './erLayoutQuality'
@@ -28,7 +29,7 @@ function* variants(candidate: Placement) {
 
 /** Bounded search over complete layouts; no table-specific post-placement moves. */
 export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges: Edge[], preferredDirection?: Direction,
-  useModel = true, onBest?: (layout: Placement) => void): Promise<Placement> {
+  useModel = true, onBest?: (layout: Placement) => void, loadCoordinates?: () => Promise<Float32Array>): Promise<Placement> {
   if (!nodes.some((node) => node.type === 'erEntity')) return { nodes, edges }
   const directions: Direction[] = preferredDirection ? [preferredDirection] : ['RIGHT', 'DOWN']
   let best: Placement | undefined
@@ -49,18 +50,22 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
     }
   }
   if (!preferredDirection) {
-    const grid = gridChenLayout({ nodes, edges }, false, useModel ? gridRanker(gridWeights) : undefined)
-    if (grid) {
-      const quality = consider(grid)
-      if (quality && best) {
-        if (!quality.crossings) return best
-        // ELK is constrained to four side midpoints. With higher degree it
-        // cannot improve the crossing count without reusing those ports.
-        const degree = new Map<string, number>()
-        for (const edge of grid.edges) for (const id of [edge.source, edge.target])
-          degree.set(id, (degree.get(id) ?? 0) + 1)
-        if (separatePorts && [...degree.values()].some(d => d > 4)) return best
-      }
+    const input = { nodes, edges }
+    const grid = gridChenLayout(input, false, useModel ? gridRanker(gridWeights) : undefined)
+    // Keep a validated candidate available even if the worker stops during loading.
+    let quality = grid && consider(grid)
+    if (useModel && loadCoordinates) {
+      const refined = await refineHybrid(input, grid, loadCoordinates).catch(() => grid)
+      if (refined && refined !== grid) quality = consider(refined) ?? quality
+    }
+    if (quality && best) {
+      if (!quality.crossings) return best
+      // ELK is constrained to four side midpoints. With higher degree it
+      // cannot improve the crossing count without reusing those ports.
+      const degree = new Map<string, number>()
+      for (const edge of best.edges) for (const id of [edge.source, edge.target])
+        degree.set(id, (degree.get(id) ?? 0) + 1)
+      if (separatePorts && [...degree.values()].some(d => d > 4)) return best
     }
   }
   for (const direction of directions) {

@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import { gridSample } from '../scripts/train/gridSamples.ts'
 import type { DiagramConfig } from '../src/types/diagram.ts'
 import { gridChenLayout } from '../src/utils/erCompactLayout.ts'
+import { layoutErWithElk } from '../src/utils/erElkLayout.ts'
 import { beatsBaseline, gridRanker } from '../src/utils/erGridRank.ts'
+import { buildGraph } from '../src/utils/erHybrid/graph.ts'
+import { predictCenters } from '../src/utils/erHybrid/predict.ts'
 import { measureErLayout } from '../src/utils/erLayoutQuality.ts'
 import weights from '../src/models/grid.json'
 import { parseDiagram } from '../src/utils/configSerialize.ts'
@@ -25,6 +28,23 @@ assert.deepEqual(gridChenLayout(fixture, false, () => { throw new Error('ranking
 
 const semantics = ({ edges }: DiagramConfig) => edges.map(e =>
   [e.id, e.source, e.target, e.data?.sourceCard, e.data?.targetCard, e.data?.sourceRole, e.data?.targetRole])
+
+// Frozen PyTorch reference in grid units. The API should select the guided
+// candidate without changing the relationships or reusing a port.
+const cyclic = gridSample(451039711)
+const graph = buildGraph(cyclic)!
+const binary = readFileSync(new URL('../src/models/er-xy-v1.bin', import.meta.url))
+const xy = predictCenters(graph, new Float32Array(binary.buffer, binary.byteOffset, binary.byteLength / 4))
+assert.ok(Math.abs(xy[0][0] + 1.250404) < 1e-4 && Math.abs(xy[0][1] + 0.900888) < 1e-4)
+const originalGrid = gridChenLayout(cyclic, false, rank)!
+const guided = await layoutErWithElk(cyclic.nodes, cyclic.edges)
+const quality = measureErLayout(guided)
+assert.deepEqual(semantics(guided), semantics(originalGrid))
+assert.ok(beatsBaseline(quality, measureErLayout(originalGrid)))
+assert.equal(quality.bends, 2)
+assert.equal(quality.portCongestion, 0)
+console.log('PASS hybrid coordinate inference and guarded ER layout')
+
 const total = 180
 const shortest = gridRanker([0, 0, 0, 1, 0, 0])
 let eligible = 0, improved = 0, beforeBends = 0, afterBends = 0, beforeLength = 0, afterLength = 0

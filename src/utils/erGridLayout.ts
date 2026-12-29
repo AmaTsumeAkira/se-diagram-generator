@@ -167,3 +167,7 @@ export function* gridCandidates(widths: Map<string, number>, relations: ERRelati
     yield { boxes, lines, crossings }
   }
 }
+
+// The coordinate solver uses the same clearances and short routes as the grid solver.
+export { choices, near, segment }
+export type { Box, Choice }

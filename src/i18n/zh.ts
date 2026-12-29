@@ -236,7 +236,7 @@ CREATE TABLE orders (
     localModel: '本地模型',
     localModelOn: '辅助命名与排线',
     localModelOff: '仅使用规则',
-    localModelHint: '本机运行，SQL 不上传。重新生成时补全关系名，自动布局时筛选排线方案。模型不可用时自动使用规则。',
+    localModelHint: '在本机补全关系名、预测实体位置并筛选布线方案，SQL 不上传。模型不可用时自动使用规则。',
     localLabels: '模型补全 {{count}} 处',
     reviewLabels: '复核关系名', suggestedName: '模型建议，可直接修改', useRuleName: '改用规则「{{name}}」',
     localModelFallback: '关系模型暂不可用，已用本地规则解析。',

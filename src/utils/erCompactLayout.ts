@@ -317,7 +317,7 @@ function hits(points: number[][], box: Box, pad: number) {
   return false
 }
 
-function routedDiagram(nodes: Entity[], placed: Block, borders: Box[], relations: ERRelationInput[],
+export function routedDiagram(nodes: Entity[], placed: Block, borders: Box[], relations: ERRelationInput[],
   diamonds: Map<string, Entity>, gridLines?: Map<string, number[][]>): DiagramConfig | undefined {
   const lines = gridLines ?? orthogonalLines(placed, relations)
   const boxes = new Map(placed)

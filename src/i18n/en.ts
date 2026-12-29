@@ -236,7 +236,7 @@ CREATE TABLE orders (
     localModel: 'Local model',
     localModelOn: 'Labels and routing',
     localModelOff: 'Rules only',
-    localModelHint: 'SQL stays on this device. Suggest labels on import and rank automatic layouts. Falls back to local rules when unavailable.',
+    localModelHint: 'Suggest labels, predict entity positions and rank routes on this device. SQL stays local. Falls back to rules when unavailable.',
     localLabels: '{{count}} model labels',
     reviewLabels: 'Review names', suggestedName: 'Suggested name · Editable', useRuleName: 'Use rule “{{name}}”',
     localModelFallback: 'The role model is unavailable. Local rules were used.',
