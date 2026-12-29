@@ -13,7 +13,7 @@ export interface SqlLayoutCase {
 }
 
 // The answer key comes from the schema definition, never from the parser or renderer.
-function schema(family: Family, id: string, title: string, names: string[] | number, links: Link[],
+export function schema(family: Family, id: string, title: string, names: string[] | number, links: Link[],
   options: { reverse?: boolean; sql?: string } = {}): SqlLayoutCase {
   const tables = typeof names === 'number' ? Array.from({ length: names }, (_, i) => 't' + i) : names
   const ddl = tables.map((table, i) => {

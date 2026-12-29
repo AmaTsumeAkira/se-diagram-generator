@@ -1,4 +1,5 @@
 import { treeCells } from './erTreeGrid'
+import { fitHubPorts, hubGrid } from './erHubLayout'
 import { ER_ASPECT, erFootprint, erRows } from './erAspect'
 import type { DiagramConfig } from '../types/diagram'
 import { bounds, textWidth, erGroupBox } from './diagramGeometry'
@@ -375,7 +376,8 @@ export function routedDiagram(nodes: Entity[], placed: Block, borders: Box[], re
     const len = Math.hypot(tx - x, ty - y)
     const dx = (tx - x) / len, dy = (ty - y) / len
     const w = textWidth(text, 14) + 4
-    const side = Math.abs(dx) < 0.01 ? Math.sign(dy) : Math.sign(dx)
+    const inward = line.length === 4 && line[0][1] === line[3][1] && !dx
+    const side = inward ? Math.sign(dy * (line[end ? 0 : 3][0] - x)) : Math.sign(dx || dy)
     const clearance = Math.max(24, w / 2 + 6)
     for (const along of dense ? [106, 116] : gridLines ? [22, 32, 42, 52] : [20, 16, 14, 32, 42, 52]) {
       if (along > len - 10) break
@@ -446,6 +448,34 @@ export function gridChenLayout({ nodes, edges }: DiagramConfig, allowMultigraph 
   }
 }
 
+/** Keep nearby branches on the same axis, including pairs of parallel relations.
+ * Test the completed drawing with actual diamond widths and role labels. */
+export function directBranches(nodes: Entity[], entities: Entity[], relations: ERRelationInput[], index: Map<string, Entity>,
+  placed?: Block) {
+  if (entities.length > 28 || entities.some(n => n.data.group)) return
+  const span = Math.max(28, ...relations.map(r => diamondHalfWidth(r.label))) * 2 + 68
+  const layout = hubGrid(new Map(entities.map(n => [n.id, width(n)])), relations, span)
+  if (!layout || (placed && !fitHubPorts(layout, placed, relations))) return
+  const sized = nodes.map(n => {
+    const box = layout.boxes.get(n.id)
+    return box && box.w > width(n) ? { ...n, data: { ...n.data, nodeW: box.w } } : n
+  })
+  const candidate = routedDiagram(sized, layout.boxes, [], relations, index, layout.lines)
+  if (!candidate) return
+  const q = measureErLayout(candidate)
+  if (!q.violations && !q.crossings && !q.portCongestion && !q.sharedLength && !q.crowdedLength) return candidate
+}
+
+export function hubChenLayout(input: DiagramConfig) {
+  const { nodes, edges } = input
+  const entities = nodes.filter(n => n.type === 'erEntity')
+  if (entities.length < 4 || entities.length > 28 || !canArrangeChen(input)) return
+  const diamonds = nodes.filter(n => n.type === 'erDiamond')
+  const { relations } = collectERRelations(diamonds.map(d => ({ id: d.id, label: d.data.label })), edges)
+  if (relations.length !== diamonds.length || edges.length !== 2 * diamonds.length) return
+  return directBranches(nodes, entities, relations, indexErDiamonds(diamonds))
+}
+
 /** Try forests and small multigraphs synchronously. Hand harder cases to the layout worker. */
 export function compactChenLayout(config: DiagramConfig, centerId?: string): DiagramConfig | undefined {
   const { nodes, edges } = config
@@ -469,7 +499,9 @@ export function compactChenLayout(config: DiagramConfig, centerId?: string): Dia
   if (multigraph) {
     // Four midpoint ports suffice on low-degree graphs. Where sharing would
     // be unavoidable, try separated ports within the synchronous search budget.
-    if (!centerId && entities.length <= 12 && entities.some(e => adj.get(e.id)!.length > 4)) return gridChenLayout(config, true)
+    if (!centerId && entities.length <= 12 && entities.some(e => adj.get(e.id)!.length > 4)) {
+      return directBranches(nodes, entities, relations, index) ?? gridChenLayout(config, true)
+    }
     return
   }
   const parts = components(entities, adj)
@@ -500,6 +532,13 @@ export function compactChenLayout(config: DiagramConfig, centerId?: string): Dia
     return (pitch: number, scale: number) => layeredTree(part, adj, pitch, scale)
   })
   if (trees.some(t => !t) || !parts.some(part => part.length >= 3)) return
+  if (!centerId && parts.some(part => {
+    const degree = Math.max(...part.map(e => adj.get(e.id)!.length))
+    return degree > 6 || (degree >= 3 && degree < part.length - 1)
+  })) {
+    const straight = directBranches(nodes, entities, relations, index)
+    if (straight) return straight
+  }
   // Try a narrower fan when several trees must share one page. Retain
   // the original arrangement whenever its fit or routing is better.
   let best: DiagramConfig | undefined, lowest = Infinity, elongated = false

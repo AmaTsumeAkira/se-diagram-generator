@@ -13,6 +13,7 @@ export interface ERState {
     sqlOrigin?: SqlOrigin
     id: string
     label: string
+    nodeW?: number
     row?: number
     col?: number
     group?: string
@@ -58,7 +59,7 @@ export function labelKey(rel: Relation) {
 
 export function configToERState(cfg: ConfigLike): ERState {
   const entities = cfg.nodes.filter(n => n.type === 'erEntity').map(({ id, data }) => ({
-    id, label: data.label, row: data.row, col: data.col, group: data.group,
+    id, label: data.label, nodeW: data.nodeW, row: data.row, col: data.col, group: data.group,
     x: data.x, y: data.y, views: data.views, sqlOrigin: data.sqlOrigin, fields: data.fields, junction: data.junction === true || undefined,
     junctionRelation: data.junctionRelation, attributeOffset: data.attributeOffset,
   }))
@@ -188,7 +189,7 @@ export function erToJson(state: ERState, clearAttributeMoves = false): string {
   state.entities.forEach((ent) => {
     const fields = ent.fieldsText === undefined ? ent.fields : withFieldMoves(parseFieldsText(ent.fieldsText), ent.fields)
     nodes.push({
-      id: ent.id, type: 'erEntity', label: ent.label, row: ent.row, col: ent.col,
+      id: ent.id, type: 'erEntity', label: ent.label, nodeW: ent.nodeW, row: ent.row, col: ent.col,
       group: ent.group?.trim() || undefined, x: ent.x, y: ent.y, fields,
       attributeOffset: ent.attributeOffset, views: ent.views, sqlOrigin: ent.sqlOrigin,
       junction: ent.fieldsText === undefined ? ent.junction : undefined,
@@ -232,7 +233,7 @@ export function layoutErState(s: ERState, center: string): ERState {
   const clean: ERState = {
     ...s,
     relationships: s.relationships.map(rel => ({ ...rel, line: undefined, diamondX: undefined, diamondY: undefined, sourceCardAt: undefined, targetCardAt: undefined })),
-    entities: s.entities.map(e => ({ ...e, row: undefined, col: undefined, x: undefined, y: undefined })),
+    entities: s.entities.map(e => ({ ...e, row: undefined, col: undefined, x: undefined, y: undefined, nodeW: undefined })),
   }
   if (center === 'auto') return clean
 
@@ -241,13 +242,13 @@ export function layoutErState(s: ERState, center: string): ERState {
   const compact = compactChenLayout(parseDiagram(erToJson(clean)), center)
   const pinned = compact && configToERState(compact)
   const placed = pinned?.entities ?? layoutErEntities(clean.entities, clean.relationships, { centerId: center })
-  const pos = new Map(placed.map(p => [p.id, p]))
+  const pos = new Map<string, { x?: number; y?: number; nodeW?: number }>(placed.map(p => [p.id, p]))
   return {
     ...clean,
     relationships: pinned?.relationships ?? clean.relationships,
     entities: clean.entities.map(e => {
       const p = pos.get(e.id)
-      return { ...e, x: p?.x, y: p?.y }
+      return { ...e, x: p?.x, y: p?.y, nodeW: p?.nodeW }
     }),
   }
 }

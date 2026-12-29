@@ -11,7 +11,7 @@ import { safeLabel, fontFamily, textWidth, bounds, erGroupBox } from './diagramG
 import { indexErDiamonds } from './erRelationNormalize'
 import { arrangeFields, arrangeStar, connect, fieldLine, fieldRing, intersects, planLinks, FIELD_RY, LINK_RY } from './erFieldRouting'
 import { hasOrthogonalAnchors, isOrtho, diamondOnPath, collectERRelations, routeRelations, scoreLayout, anchorOutside, type ERRelationInput, type ERBoxInput } from './erRouting'
-import { erTextWidth, estimateEntityWidth, ringOrderedCells, ER_ENTITY_FONT } from './erLayout'
+import { chenEntityWidth, erTextWidth, estimateEntityWidth, ringOrderedCells, ER_ENTITY_FONT } from './erLayout'
 import { rectangle, path, centeredShape, textBox, scene, type ErBox, type Primitive } from './erPrimitives'
 
 type DNode = Node<DiagramNodeData>
@@ -214,8 +214,7 @@ function resolveChenRoutes(nodes: DNode[], edges: Edge[]) {
   const diamonds = nodes.filter(n => n.type === 'erDiamond')
 
   // 框宽与布局端共用同一套估算（字号 14），避免"算出来的宽度"和"画出来的宽度"不一致
-  const entWOf = (ent: DNode) =>
-    estimateEntityWidth(String(ent.data.label || ''), (ent.data.fontSize as number) || ER_ENTITY_FONT)
+  const entWOf = (ent: DNode) => chenEntityWidth(ent.data)
 
   // ====== 1. 实体位置（四种表示法共用）======
   const entityPos = placeErEntities(entities, entWOf)
@@ -628,8 +627,7 @@ function routeSpread(boxes: ERBoxInput[], relations: ERRelationInput[], avoidDia
 function prepareEr(nodes: DNode[], edges: Edge[], packed?: DiagramConfig, automatic = false) {
   const grid = autoErGrid(nodes.filter((n) => n.type === 'erEntity'), edges)
   const diamonds = nodes.filter((n) => n.type === 'erDiamond')
-  const entWOf = (ent: DNode) =>
-    estimateEntityWidth(String(ent.data.label || ''), (ent.data.fontSize as number) || ER_ENTITY_FONT)
+  const entWOf = (ent: DNode) => chenEntityWidth(ent.data)
   const cellW = Math.max(0, ...grid.map(entWOf))
   const entities = !packed && automatic
     ? fitGrid(grid, () => ({ w: cellW, h: 44 }), 132, 138) : grid

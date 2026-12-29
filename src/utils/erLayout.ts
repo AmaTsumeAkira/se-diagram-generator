@@ -124,6 +124,12 @@ export function estimateEntityWidth(label: string, fontSize = ER_ENTITY_FONT): n
   return Math.max(MIN_W, erTextWidth(label, fontSize) + 36)
 }
 
+/** A Chen hub may need extra width for parallel, individually anchored branches. */
+export function chenEntityWidth(data: { label: string; fontSize?: number; nodeW?: number }) {
+  const natural = estimateEntityWidth(data.label, data.fontSize)
+  return Number.isFinite(data.nodeW) ? Math.max(natural, data.nodeW!) : natural
+}
+
 const oddAtLeast = (v: number) => (v % 2 === 1 ? v : v + 1)
 
 interface Cell {

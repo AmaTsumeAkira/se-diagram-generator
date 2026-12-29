@@ -3,7 +3,7 @@ import weights from '../models/routes.json'
 import type { DiagramConfig, ERNotation } from '../types/diagram'
 import { indexErDiamonds } from './erRelationNormalize'
 import { routeRelations, type ERBoxInput, type ERRelationInput, type ERRoutedRelation } from './erRouting'
-import { diamondHalfWidth } from './erCompactLayout'
+import { diamondHalfWidth, directBranches } from './erCompactLayout'
 import { center, isPlaced, overlap } from './canvasGeometry'
 
 const ranked = routeRanker(weights)
@@ -23,7 +23,7 @@ export function manualErView(nodes: Nodes, mode: ERNotation) {
   return nodes.map(n => {
     const view = n.data.views?.[mode]
     const xy = isPlaced(view) && n.type === 'erEntity' ? view : undefined
-    return { ...n, data: { ...n.data, x: xy?.x, y: xy?.y, row: undefined, col: undefined } }
+    return { ...n, data: { ...n.data, x: xy?.x, y: xy?.y, nodeW: xy?.nodeW ?? n.data.nodeW, row: undefined, col: undefined } }
   })
 }
 
@@ -44,6 +44,20 @@ export function viewRoutes(boxes: ERBoxInput[], relations: ERRelationInput[], no
   const obstacles = [...boxes, ...fixed.values()]
   const ordinary = links.filter(r => !fixed.has(r.id))
   const explicit = links.some(r => r.sourceSide || r.targetSide)
+  if (mode === 'chen' && !explicit && !fixed.size && boxes.length >= 4 && boxes.length <= 28) {
+    const entities = nodes.filter(n => n.type === 'erEntity')
+    if (entities.every(n => n.data.views?.chen?.nodeW)) {
+      const fit = directBranches(nodes, entities, links, diamonds, new Map(boxes.map(b => [b.id, b])))
+      if (fit) {
+        const positions = indexErDiamonds(fit.nodes.filter(n => n.type === 'erDiamond'))
+        return links.map(({ id, label }, i): ERRoutedRelation => {
+          const d = positions.get(id)!.data, data = fit.edges[i].data!
+          return { id, label, points: data.line as number[][], diamond: { x: d.x!, y: d.y! },
+            srcCardAt: data.sourceCardAt as { x: number; y: number }, tgtCardAt: data.targetCardAt as { x: number; y: number } }
+        })
+      }
+    }
+  }
   const routes = routeRelations(obstacles, ordinary, {
     rankRoutes: localRoutes(),
     separateOverlaps: true,

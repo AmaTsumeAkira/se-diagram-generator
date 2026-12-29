@@ -130,6 +130,7 @@ function validDiagram(value: unknown, key: DiagramType) {
     if (node.views !== undefined && (!record(node.views) || Object.entries(node.views).some(([mode, v]) =>
       !['main', 'chen', 'entity', 'attribute', 'table'].includes(mode) || !record(v) ||
       ((v.x !== undefined || v.y !== undefined) && !validOffset(v)) ||
+      (v.nodeW !== undefined && !Number.isFinite(v.nodeW)) ||
       (v.fieldStyle !== undefined && !['auto','name','type'].includes(String(v.fieldStyle))) ||
       (v.locked !== undefined && typeof v.locked !== 'boolean') ||
       [v.sourceSide, v.targetSide].some(s => s !== undefined && !['NORTH', 'EAST', 'SOUTH', 'WEST'].includes(String(s)))))) return false

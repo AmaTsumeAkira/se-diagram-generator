@@ -2,7 +2,8 @@ import { refineHybrid } from './erHybrid'
 import { erRows } from './erAspect'
 import { diamondsByEdge, indexErDiamonds } from './erRelationNormalize'
 import { measureErLayout } from './erLayoutQuality'
-import { gridChenLayout } from './erCompactLayout'
+import { diamondHalfWidth, gridChenLayout, hubChenLayout } from './erCompactLayout'
+import { canArrangeChen } from './erPlacement'
 import { routeRanker, type RouteRanker } from './erRouteRank'
 import routeWeights from '../models/routes.json'
 import { beatsBaseline, gridRanker } from './erGridRank'
@@ -11,12 +12,46 @@ import type { ELK, ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api'
 import type { Node, Edge } from '@xyflow/react'
 import type { DiagramNodeData } from '../types/diagram'
 import { routeRelations, diamondOnPath, collectERRelations } from './erRouting'
-import { estimateEntityWidth } from './erLayout'
+import { chenEntityWidth, estimateEntityWidth } from './erLayout'
 
 
 type Placement = { nodes: Node<DiagramNodeData>[]; edges: Edge[] }
 type Direction = 'RIGHT' | 'DOWN'
 type Mode = 'layered' | 'nearest' | 'balanced' | 'coherent'
+type Layers = { depth: Map<string, number>; seed: number }
+
+// Large hubs cannot put every connection on the four side midpoints. Try
+// layers radiating from the busiest vertices and from one peripheral vertex.
+function* branchLayers(input: Placement): Generator<Layers> {
+  const entities = input.nodes.filter(n => n.type === 'erEntity')
+  if (entities.length <= 28 || entities.some(n => n.data.group) || !canArrangeChen(input)) return
+  const diamonds = input.nodes.filter(n => n.type === 'erDiamond')
+  const { relations } = collectERRelations(diamonds.map(n => ({ id: n.id, label: n.data.label })), input.edges)
+  if (diamonds.length !== relations.length || input.edges.length !== 2 * relations.length) return
+  const adj = new Map(entities.map(n => [n.id, [] as string[]]))
+  for (const { srcId, tgtId } of relations) {
+    if (!adj.has(srcId) || !adj.has(tgtId)) return
+    adj.get(srcId)!.push(tgtId)
+    adj.get(tgtId)!.push(srcId)
+  }
+  const order = [...adj.keys()].sort((a, b) => adj.get(b)!.length - adj.get(a)!.length || (a === b ? 0 : a < b ? -1 : 1))
+  if (adj.get(order[0])!.length <= 4) return
+  const distances = (root: string) => {
+    const depth = new Map([[root, 0]])
+    const queue = [root]
+    for (const id of queue) for (const child of adj.get(id)!) if (!depth.has(child)) {
+      depth.set(child, depth.get(id)! + 1)
+      queue.push(child)
+    }
+    return depth
+  }
+  const first = distances(order[0])
+  const far = order.reduce((a, b) => (first.get(a) ?? -1) >= (first.get(b) ?? -1) ? a : b)
+  for (const id of new Set([order[0], order[1], far])) {
+    const depth = id === order[0] ? first : distances(id)
+    for (const seed of [42, 43]) yield { depth, seed }
+  }
+}
 
 /** Avoid routing identical geometry twice when snapping leaves all centers unchanged. */
 function* variants(candidate: Placement) {
@@ -35,8 +70,8 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
   let best: Placement | undefined
   let bestCost = Infinity
   let separatePorts = false
-  function consider(candidate: Placement) {
-    const packed = packComponents(candidate)
+  function consider(candidate: Placement, alreadyPacked = false) {
+    const packed = alreadyPacked ? candidate : packComponents(candidate)
     const quality = measureErLayout(packed)
     // A cheaper drawing can hide multiple links behind one port. Once a
     // complete drawing with distinct exits exists, keep that property.
@@ -58,6 +93,10 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
       const refined = await refineHybrid(input, grid, loadCoordinates).catch(() => grid)
       if (refined && refined !== grid) quality = consider(refined) ?? quality
     }
+    if (!quality || quality.bends || quality.crossings || quality.portCongestion) {
+      const straight = hubChenLayout(input)
+      if (straight) quality = consider(straight, true) ?? quality
+    }
     if (quality && best) {
       if (!quality.crossings) return best
       // ELK is constrained to four side midpoints. With higher degree it
@@ -67,6 +106,13 @@ export async function layoutErWithElk(elk: ELK, nodes: Placement['nodes'], edges
         degree.set(id, (degree.get(id) ?? 0) + 1)
       if (separatePorts && [...degree.values()].some(d => d > 4)) return best
     }
+    for (const layers of branchLayers(input)) {
+      const prepared = await prepareLayered(elk, nodes, edges, 'DOWN', layers)
+      const candidate = await layeredPlacement(elk, prepared, 'layered')
+      const next = consider(candidate)
+      if (next && separatePorts && !next.crossings) break
+    }
+    if (!quality && best && separatePorts) return best
   }
   for (const direction of directions) {
     const prepared = await prepareLayered(elk, nodes, edges, direction)
@@ -110,7 +156,7 @@ export async function layoutCandidate(elk: ELK, nodes: Placement['nodes'], edges
 }
 
 /** Each direction shares one initial layout. Port selection only changes the second pass. */
-async function prepareLayered(elk: ELK, nodes: Placement['nodes'], edges: Edge[], direction: Direction) {
+async function prepareLayered(elk: ELK, nodes: Placement['nodes'], edges: Edge[], direction: Direction, layers?: Layers) {
   const entities = nodes.filter((node) => node.type === 'erEntity')
   const diamonds = nodes.filter((node) => node.type === 'erDiamond')
   const { relations } = collectERRelations(diamonds.map((node) => ({ id: node.id, label: String(node.data.label || '') })), edges)
@@ -118,7 +164,7 @@ async function prepareLayered(elk: ELK, nodes: Placement['nodes'], edges: Edge[]
   const selfDiamondIds = new Set(relations.filter((relation) => relation.srcId === relation.tgtId).map((relation) => diamondById.get(relation.id)?.id))
   const vertical = direction === 'DOWN'
   const children: ElkNode[] = [...entities, ...diamonds.filter((node) => !selfDiamondIds.has(node.id))].map((node) => {
-    const width = node.type === 'erEntity' ? estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14) : 56
+    const width = node.type === 'erEntity' ? chenEntityWidth(node.data) : layers ? diamondHalfWidth(node.data.label) * 2 : 56
     const height = node.type === 'erEntity' ? 44 : 32
     return { id: node.id, width, height,
       layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
@@ -128,6 +174,7 @@ async function prepareLayered(elk: ELK, nodes: Placement['nodes'], edges: Edge[]
       ] }
   })
   const elkEdges: ElkExtendedEdge[] = []
+  const reversed = new Set<string>()
   for (const relation of relations) {
     const diamond = diamondById.get(relation.id)
     if (!diamond) continue
@@ -137,8 +184,12 @@ async function prepareLayered(elk: ELK, nodes: Placement['nodes'], edges: Edge[]
           layoutOptions: { 'elk.edgeLabels.placement': 'CENTER', 'elk.edgeLabels.inline': 'true' } }] })
       continue
     }
-    elkEdges.push({ id: `${relation.id}:a`, sources: [`${relation.srcId}:out`], targets: [`${diamond.id}:in`] })
-    elkEdges.push({ id: `${relation.id}:b`, sources: [`${diamond.id}:out`], targets: [`${relation.tgtId}:in`] })
+    // Only orient the temporary solver graph. Restore the original FK direction
+    // before attaching the endpoint cardinalities and roles.
+    const flip = layers && (layers.depth.get(relation.srcId) ?? 0) > (layers.depth.get(relation.tgtId) ?? 0)
+    if (flip) reversed.add(relation.id)
+    elkEdges.push({ id: `${relation.id}:a`, sources: [`${flip ? relation.tgtId : relation.srcId}:out`], targets: [`${diamond.id}:in`] })
+    elkEdges.push({ id: `${relation.id}:b`, sources: [`${diamond.id}:out`], targets: [`${flip ? relation.srcId : relation.tgtId}:in`] })
   }
   // Distinct ports may share the exact midpoint coordinate. Giving every
   // relationship its own port prevents ELK from treating them as a hyperedge.
@@ -169,9 +220,25 @@ async function prepareLayered(elk: ELK, nodes: Placement['nodes'], edges: Edge[]
     'elk.separateConnectedComponents': 'true', 'elk.spacing.componentComponent': '70',
     'elk.padding': '[top=36,left=36,bottom=36,right=36]',
   } }
-  const initial = await elk.layout(structuredClone(input))
   const entityIds = new Set(entities.map((node) => node.id))
-  return { initial, input, nodes, direction, relations, diamondById, entityIds }
+  if (layers) {
+    const byId = (a: { id: string }, b: { id: string }) => a.id === b.id ? 0 : a.id < b.id ? -1 : 1
+    children.sort(byId)
+    elkEdges.sort(byId)
+    for (const child of children) {
+      child.ports!.sort(byId)
+      if (!entityIds.has(child.id)) continue
+      child.layoutOptions = { 'elk.portConstraints': 'FIXED_SIDE' }
+      child.width = Math.max(child.width!, (child.ports!.length + 1) * 28)
+      for (const port of child.ports!) { delete port.x; delete port.y }
+    }
+    Object.assign(input.layoutOptions!, {
+      'elk.randomSeed': String(layers.seed), 'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+      'elk.layered.thoroughness': '18', 'elk.spacing.portPort': '28',
+    })
+  }
+  const initial = await elk.layout(structuredClone(input))
+  return { initial, input, nodes, direction, relations, diamondById, entityIds, reversed, layers }
 }
 
 type Prepared = Awaited<ReturnType<typeof prepareLayered>>
@@ -233,14 +300,17 @@ function selectPorts({ initial, input, direction, relations, entityIds }: Prepar
 }
 
 async function layeredPlacement(elk: ELK, prepared: Prepared, mode: Mode): Promise<Placement> {
-  const { nodes, initial, relations, diamondById } = prepared
+  const { nodes, initial, relations, diamondById, reversed, layers } = prepared
   const graph = mode === 'layered' ? initial : await elk.layout(selectPorts(prepared, mode))
   const positions = new Map((graph.children || []).map((node) => [node.id, node]))
   const routed = new Map((graph.edges || []).map((edge) => [edge.id, edge]))
+  // Equally spaced ports can be fractional. Eliminate machine precision
+  // differences between a bend and the adjacent port on the same axis.
+  const snap = (n: number) => layers ? Math.round(n * 100) / 100 : n
   const pointsOf = (id: string) => {
     const section = routed.get(id)?.sections?.[0]
     if (!section) throw new Error(`Missing ELK route: ${id}`)
-    return [section.startPoint, ...(section.bendPoints || []), section.endPoint].map((point) => [point.x, point.y])
+    return [section.startPoint, ...(section.bendPoints || []), section.endPoint].map((point) => [snap(point.x), snap(point.y)])
   }
   const loopCenters = new Map<string, { x: number; y: number }>()
   for (const relation of relations.filter((item) => item.srcId === item.tgtId)) {
@@ -257,8 +327,9 @@ async function layeredPlacement(elk: ELK, prepared: Prepared, mode: Mode): Promi
     }
     const isDiamond = node.type === 'erDiamond'
     return { ...node, data: { ...node.data, row: undefined, col: undefined,
-      x: (position.x || 0) + (isDiamond ? (position.width || 56) / 2 : 0),
-      y: (position.y || 0) + (isDiamond ? (position.height || 32) / 2 : 0) } }
+      ...(layers && !isDiamond && position.width! > chenEntityWidth(node.data) && { nodeW: position.width }),
+      x: snap((position.x || 0) + (isDiamond ? (position.width || 56) / 2 : 0)),
+      y: snap((position.y || 0) + (isDiamond ? (position.height || 32) / 2 : 0)) } }
   })
   const nextEdges: Edge[] = []
   for (const relation of relations) {
@@ -276,8 +347,10 @@ async function layeredPlacement(elk: ELK, prepared: Prepared, mode: Mode): Promi
       continue
     }
     const position = positions.get(diamond.id)!
-    const a = pointsOf(`${relation.id}:a`), b = pointsOf(`${relation.id}:b`)
-    const line = [...a, [(position.x || 0) + 28, (position.y || 0) + 16], ...b]
+    const flip = reversed.has(relation.id)
+    const a = flip ? pointsOf(`${relation.id}:b`).reverse() : pointsOf(`${relation.id}:a`)
+    const b = flip ? pointsOf(`${relation.id}:a`).reverse() : pointsOf(`${relation.id}:b`)
+    const line = [...a, [snap((position.x || 0) + (position.width || 56) / 2), snap((position.y || 0) + 16)], ...b]
     nextEdges.push({ id: `e_${relation.id}`, source: relation.srcId, target: relation.tgtId,
       data: { line, sourceCard: relation.srcCard, targetCard: relation.tgtCard, sourceRole: relation.sourceRole, targetRole: relation.targetRole, sourceCardAt: cardNearDiamond(a, true, relation.sourceRole), targetCardAt: cardNearDiamond(b, false, relation.targetRole) } })
   }
@@ -376,7 +449,7 @@ function packComponents(config: Placement) {
   const boxes = [...components.values()].map((members) => {
     const bounds = members.map((node) => {
       const diamond = node.type === 'erDiamond'
-      const w = diamond ? 56 : estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14), h = diamond ? 32 : 44
+      const w = diamond ? diamondHalfWidth(node.data.label) * 2 : chenEntityWidth(node.data), h = diamond ? 32 : 44
       return { x: Number(node.data.x) - (diamond ? w / 2 : 0), y: Number(node.data.y) - (diamond ? h / 2 : 0), w, h }
     })
     const ids = new Set(members.map((node) => node.id))

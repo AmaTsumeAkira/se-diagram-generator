@@ -141,7 +141,8 @@ export function pinBoxes(
     const prior = views.get(b.id)
     const p = b.locked ? undefined : positions.get(b.id)
     if (b.kind === 'diamond' && !p && !isPlaced(prior)) continue
-    changes.set(b.id, { ...prior, x: coordinate(p ? p.x + dx : b.x), y: coordinate(p ? p.y + dy : b.y) })
+    const keepWidth = (mode === 'chen' || mode === 'entity') && b.kind === 'rectangle'
+    changes.set(b.id, { ...prior, ...(keepWidth && { nodeW: b.w }), x: coordinate(p ? p.x + dx : b.x), y: coordinate(p ? p.y + dy : b.y) })
   }
   return setViews(config, mode, changes)
 }

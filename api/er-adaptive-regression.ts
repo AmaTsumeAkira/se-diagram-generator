@@ -4,7 +4,7 @@ import { measureErLayout } from '../src/utils/erLayoutQuality.ts'
 import { erScene } from '../src/utils/erScene.ts'
 import { parseSql, sqlToERConfig } from '../src/utils/sqlParser.ts'
 import { render } from './engine.ts'
-import { orderCases, sqlLayoutCases, type SqlLayoutCase } from './sql-layout-cases.ts'
+import { orderCases, schema, sqlLayoutCases, type SqlLayoutCase } from './sql-layout-cases.ts'
 
 const fixture = (id: string) => sqlLayoutCases.find(c => c.id === id)!
 
@@ -49,6 +49,21 @@ for (const n of [6, 8, 12, 13, 20]) {
   const { q } = await check(fixture('star' + n))
   assert.ok(q.bends <= 2 * (n - 2))
 }
+// Two roles on one endpoint pair, second-tier leaves and a detached table.
+const fan = schema('多路径', 'branches', '双端口与二级分支', 14, [
+  [0, 1, 'from_id'], [0, 1, 'to_id'], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6], [0, 7], [0, 8],
+  [1, 9], [2, 10], [3, 11], [4, 12],
+])
+const branches = await check(fan)
+assert.equal(branches.q.bends, 0)
+assert.ok(branches.scene.w < branches.scene.h * 2)
+// Solver edges can point away from the hub. Exports must still follow the
+// declared foreign keys, including a unique link and a reversed pair.
+const large = schema('规模', 'layered-hub', '跨层外键方向', 31, [
+  [1, 0, 'owner_id', true], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6], [2, 1],
+  ...Array.from({ length: 24 }, (_, i): [number, number] => [i + 1, i + 7]),
+])
+await check(large)
 for (const n of [25, 45, 46, 50, 100]) {
   const { q, scene } = await check(fixture('chain' + n))
   assert.equal(q.bends, 0)

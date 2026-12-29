@@ -45,6 +45,7 @@ export type PortSide = 'NORTH' | 'EAST' | 'SOUTH' | 'WEST'
 export interface ShapeView {
   x?: number
   y?: number
+  nodeW?: number
   locked?: boolean
   fieldStyle?: 'auto' | 'name' | 'type'
   sourceSide?: PortSide

@@ -1,6 +1,6 @@
 import { diamondsByEdge } from './erRelationNormalize'
 import type { DiagramConfig } from '../types/diagram'
-import { estimateEntityWidth } from './erLayout'
+import { chenEntityWidth } from './erLayout'
 import { hasOrthogonalAnchors } from './erRouting'
 
 export interface ErLayoutQuality {
@@ -20,7 +20,7 @@ export interface ErLayoutQuality {
 export function measureErLayout(config: DiagramConfig): ErLayoutQuality {
   const boxes = config.nodes.filter((node) => node.type === 'erEntity' || node.type === 'erDiamond').map((node) => {
     const diamond = node.type === 'erDiamond'
-    const w = diamond ? 56 : estimateEntityWidth(String(node.data.label || ''), Number(node.data.fontSize) || 14)
+    const w = diamond ? 56 : chenEntityWidth(node.data)
     const h = diamond ? 32 : 44
     return { id: node.id, x: Number(node.data.x) - (diamond ? w / 2 : 0), y: Number(node.data.y) - (diamond ? h / 2 : 0), w, h }
   })
