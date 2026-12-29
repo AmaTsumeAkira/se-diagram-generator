@@ -10,12 +10,15 @@ import { collectERRelations } from '../erRouting'
 export type LayoutResult = { q: ErLayoutQuality; result: DiagramConfig }
 export type LayoutGraph = NonNullable<ReturnType<typeof buildGraph>>
 
+const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
 // The coordinate checkpoint expects a connected simple graph and four non-constant spectral modes.
 export function buildGraph(input: DiagramConfig) {
+  // Node indices are model features, and edge order breaks ties in the router.
+  // Both must be independent of the order of CREATE TABLE statements.
   const ent = input.nodes.filter((n) => n.type === 'erEntity'),
     diam = input.nodes.filter((n) => n.type === 'erDiamond')
-  const ids = ent.map((n) => n.id),
-    n = ids.length
+  const n = ent.length
   if (
     n < 5 ||
     n > 28 ||
@@ -24,13 +27,22 @@ export function buildGraph(input: DiagramConfig) {
     !canArrangeChen(input)
   )
     return
-  const w = ent.map((e) => estimateEntityWidth(e.data.label, e.data.fontSize)),
-    h = ER_ENT_H
   const index = indexErDiamonds(diam)
-  const rels = collectERRelations(
+  const { relations } = collectERRelations(
     diam.map((d) => ({ id: d.id, label: d.data.label })),
     input.edges,
-  ).relations
+  )
+  const rels = relations.slice().sort(byId)
+  // Use the same degree-first convention as the original grid search.
+  const counts = new Map<string, number>()
+  for (const { srcId, tgtId } of rels) {
+    counts.set(srcId, (counts.get(srcId) ?? 0) + 1)
+    counts.set(tgtId, (counts.get(tgtId) ?? 0) + 1)
+  }
+  ent.sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0) || byId(a, b))
+  const ids = ent.map((e) => e.id)
+  const w = ent.map((e) => estimateEntityWidth(e.data.label, e.data.fontSize)),
+    h = ER_ENT_H
   const edges = rels.map((r) => [ids.indexOf(r.srcId), ids.indexOf(r.tgtId)]),
     m = edges.length
   if (m !== diam.length || input.edges.length !== 2 * m || m < n - 1) return
@@ -103,6 +115,7 @@ export function buildGraph(input: DiagramConfig) {
       blockSizes.push(q.length)
     }
   const order = Array.from({ length: n }, (_, i) => i)
+  const originalOrder = relations.map((relation) => rels.indexOf(relation))
   const place = (boxes: Box[], lines: number[][][]): LayoutResult | undefined => {
     const result = routedDiagram(
       input.nodes,
@@ -115,6 +128,7 @@ export function buildGraph(input: DiagramConfig) {
     if (!result) return
     const q = measureErLayout(result)
     if (q.violations || q.portCongestion || q.sharedLength || q.crowdedLength || q.shortSegments) return
+    result.edges = originalOrder.map((i) => result.edges[i])
     return { q, result }
   }
 

@@ -37,7 +37,7 @@ function spectral({ n, adj, degree, order }: LayoutGraph) {
     if (!changed) break
   }
   // Symmetric graphs can tie in both eigenvalue and absolute amplitude.
-  // Break numerical ties by input order so the browser and API agree.
+  // Break numerical ties by canonical node order so the browser and API agree.
   const modes = order
     .slice()
     .sort((i, j) => Math.round(a[j][j] * 1e11) - Math.round(a[i][i] * 1e11))

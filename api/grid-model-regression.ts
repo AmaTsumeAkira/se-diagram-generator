@@ -29,13 +29,13 @@ assert.deepEqual(gridChenLayout(fixture, false, () => { throw new Error('ranking
 const semantics = ({ edges }: DiagramConfig) => edges.map(e =>
   [e.id, e.source, e.target, e.data?.sourceCard, e.data?.targetCard, e.data?.sourceRole, e.data?.targetRole])
 
-// Frozen PyTorch reference in grid units. The API should select the guided
+// PyTorch reference in canonical degree/ID order. The API should select the guided
 // candidate without changing the relationships or reusing a port.
 const cyclic = gridSample(451039711)
 const graph = buildGraph(cyclic)!
 const binary = readFileSync(new URL('../src/models/er-xy-v1.bin', import.meta.url))
 const xy = predictCenters(graph, new Float32Array(binary.buffer, binary.byteOffset, binary.byteLength / 4))
-assert.ok(Math.abs(xy[0][0] + 1.250404) < 1e-4 && Math.abs(xy[0][1] + 0.900888) < 1e-4)
+assert.ok(Math.abs(xy[0][0] - 0.12138146) < 1e-4 && Math.abs(xy[0][1] - 0.02176756) < 1e-4)
 const originalGrid = gridChenLayout(cyclic, false, rank)!
 const guided = await layoutErWithElk(cyclic.nodes, cyclic.edges)
 const quality = measureErLayout(guided)
